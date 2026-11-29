@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>webgme-viz Phase 1 Playground</title>
+    <style>
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        height: 100vh;
+        display: grid;
+        grid-template-rows: 46px 1fr;
+        grid-template-columns: 220px 1fr;
+        font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+        color: #1e293b;
+        background: #f8fafc;
+      }
+      header {
+        grid-column: 1 / -1;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 0 14px;
+        background: #0f172a;
+        color: #f8fafc;
+        font-size: 13px;
+      }
+      header strong { font-size: 14px; margin-right: 6px; }
+      header select, header button, header input {
+        font-size: 12px;
+        padding: 4px 8px;
+        border-radius: 4px;
+        border: 1px solid #475569;
+        background: #1e293b;
+        color: #f8fafc;
+        cursor: pointer;
+      }
+      header input { width: 150px; cursor: text; }
+      header .metrics { margin-left: auto; font-family: monospace; color: #94a3b8; }
+      aside {
+        border-right: 1px solid #cbd5e1;
+        padding: 12px;
+        background: #f1f5f9;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        font-size: 12px;
+      }
+      aside h3 { margin: 0 0 4px; font-size: 11px; text-transform: uppercase; color: #475569; letter-spacing: 0.05em; }
+      .palette-item {
+        padding: 8px 10px;
+        background: #ffffff;
+        border: 1px solid #cbd5e1;
+        border-radius: 5px;
+        cursor: grab;
+        box-shadow: 0 1px 2px rgba(0,0,0,0.04);
+      }
+      .palette-item:hover { border-color: #3b82f6; }
+      .hint { color: #64748b; line-height: 1.4; font-size: 11px; }
+      main { position: relative; overflow: hidden; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <strong>webgme-viz</strong>
+      <label>Flavor:
+        <select id="flavor-select">
+          <option value="model">ModelEditor (SVG + Fixed/Dynamic Ports)</option>
+          <option value="meta">MetaEditor (Predefined Flavor · Pure SVG UML)</option>
+        </select>
+      </label>
+      <label>Router:
+        <select id="router-select">
+          <option value="ortho">Orthogonal Manhattan</option>
+          <option value="bezier">Bezier</option>
+          <option value="straight">Straight</option>
+        </select>
+      </label>
+      <input id="search-input" placeholder="Search nodes..." />
+      <button id="add-port-btn" type="button">+ Dynamic Port</button>
+      <button id="export-svg-btn" type="button">Export SVG</button>
+      <span class="metrics" id="metrics">ready</span>
+    </header>
+    <aside>
+      <h3>External PartBrowser</h3>
+      <div class="palette-item" draggable="true" data-meta="/meta/Processor">Processor (SVG + Ports)</div>
+      <div class="palette-item" draggable="true" data-meta="/meta/Sensor">Sensor (Output Port)</div>
+      <div class="palette-item" draggable="true" data-meta="/meta/Actuator">Actuator (Input Port)</div>
+      <p class="hint">
+        • Drag items from this external widget onto the canvas (standardized <code>application/x-webgme-drag+json</code> + <code>DragSession</code>).<br/>
+        • Drag from any yellow/white port pin to see <strong>meta-aware valid endpoint highlighting</strong>.<br/>
+        • Shift+drag to marquee-select; scroll to zoom; drag background to pan.
+      </p>
+    </aside>
+    <main>
+      <gme-diagram-canvas id="canvas"></gme-diagram-canvas>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

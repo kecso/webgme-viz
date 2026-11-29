@@ -1,0 +1,34 @@
+# `webgme-viz`
+
+A compact, framework-agnostic, **pure-SVG visualization engine** refreshing WebGME's standard `ModelEditor` (unified with `SVGDecorator`) and `MetaEditor` visualizations.
+
+> **Note on npm scope:** npm allows only a single slash in scoped package names (`@scope/package`), so packages use `@webgme-viz/*` (and can trivially be aliased to `@webgme/viz-*` if published under `@webgme`).
+
+## Architectural Pillars
+
+1. **One Pure-SVG Visualization Engine, Multiple Flavors:** Both `ModelEditor` and `MetaEditor` run on the same `<gme-diagram-canvas>` Web Component and headless TypeScript core—zero UI framework runtime dependencies, dual ESM + AMD/UMD builds for both modern frameworks (React/Vue/Svelte/Angular/Vanilla) and classic WebGME (`Visualizers.json`).
+2. **Pluggable Node Scope + Visualizer-Owned Territory (`@webgme-viz/visualizer`):** The visualizer owns the `gme-client` territory lifecycle (`addUI` / `updateTerritory` / `removeUI`, multi-stage pattern expansion, canonical diffing, batch stabilization), while `INodeScope` plugs in *what* nodes are visualized, *how* they project to nodes/edges, and meta-aware interaction helpers (valid connection endpoint filtering, reconnection filtering, drop validation, search).
+3. **Pluggable Connection Management & WASM Routing (`@webgme-viz/routing-core`):** Strict `IRouteEngine` protocol over zero-copy transferable `Float32Array` / `Uint32Array` buffers in a Web Worker, with sync micro-routers (Straight, Bezier, Orthogonal Manhattan), line-jump crossing arcs, and epoch cancellation.
+4. **Unified SVG Nodes with Fixed & Dynamic Ports:** Declarative SVG slots (`data-gme-port`) and guide areas (`data-gme-port-area`) with 3-tier designer assignment rules (`PortSlot` → `PortLayoutRules` → SVG hints / legacy `PortOrientation` fallback).
+5. **Standardized Cross-Widget Drag & Drop:** Native HTML5 `application/x-webgme-drag+json` MIME format + same-window `DragSession` channel enabling real-time `dragover` accept/reject validation across pure Web Components, external framework widgets, and classic WebGME `DropTarget` bridges.
+
+## Workspace Packages
+
+- [`packages/diagram-core`](packages/diagram-core) (`@webgme-viz/diagram-core`): Headless scene engine, camera/viewport, selection, alignment, highlight/search, meta-aware connection drawing session, fixed/dynamic port solver, and standardized cross-widget DnD protocol.
+- [`packages/routing-core`](packages/routing-core) (`@webgme-viz/routing-core`): `IRouteEngine` contract, zero-copy TypedArray codec, Worker/WASM bridge with epoch cancellation, sync Straight/Bezier/Orthogonal micro-routers, and SVG path + jump-crossing post-processor.
+- [`packages/visualizer`](packages/visualizer) (`@webgme-viz/visualizer`): Unified `WebGMEVisualizer`, visualizer-owned `TerritoryController` (1-stage & multi-stage pattern expansion), and `INodeScope` contract.
+- [`packages/diagram-canvas`](packages/diagram-canvas) (`@webgme-viz/diagram-canvas`): `<gme-diagram-canvas>` zero-dep pure-SVG Web Component + `themes/webgme-classic.css`.
+- [`apps/playground`](apps/playground): Interactive browser sandbox demonstrating pure-SVG nodes with fixed/dynamic ports, meta-aware connection endpoint highlighting, external cross-widget drag-and-drop, pure-SVG MetaEditor UML class cards, and hot-swappable JS/Worker routers.
+
+## Documentation
+
+See [`docs/ARCHITECTURE_AND_PLAN.md`](docs/ARCHITECTURE_AND_PLAN.md) for the complete feasibility study, WebGME codebase audit, specifications, and phased roadmap.
+
+## Development
+
+```bash
+pnpm install
+pnpm test
+pnpm build
+pnpm dev:playground
+```

@@ -1,0 +1,17 @@
+{
+  "name": "@webgme-viz/playground",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@webgme-viz/diagram-canvas": "workspace:*",
+    "@webgme-viz/diagram-core": "workspace:*",
+    "@webgme-viz/routing-core": "workspace:*",
+    "@webgme-viz/visualizer": "workspace:*"
+  }
+}

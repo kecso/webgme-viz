@@ -1,0 +1,24 @@
+{
+  "name": "@webgme-viz/routing-core",
+  "version": "0.1.0",
+  "description": "Pluggable connection routing protocol, zero-copy TypedArray codec, Web Worker/WASM bridge, sync micro-routers, and SVG path post-processor",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    }
+  },
+  "dependencies": {
+    "@webgme-viz/diagram-core": "workspace:*"
+  },
+  "scripts": {
+    "build": "tsup src/index.ts --format esm,cjs --dts --sourcemap --clean",
+    "typecheck": "tsc --noEmit"
+  }
+}

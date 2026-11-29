@@ -1,0 +1,33 @@
+/* Classic WebGME visual identity expressed through CSS Custom Properties */
+:root,
+gme-diagram-canvas {
+  --gme-font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --gme-bg: #ffffff;
+  --gme-grid-color: #eceff4;
+  --gme-node-fill: #f5f5f5;
+  --gme-node-header-fill: #e6ecf5;
+  --gme-node-stroke: #333333;
+  --gme-node-text: #1f2937;
+  --gme-selection-color: #3b82f6;
+  --gme-selection-fill: rgba(59, 130, 246, 0.12);
+  --gme-valid-target: #16a34a;
+  --gme-invalid-target: #dc2626;
+  --gme-search-match: #f59e0b;
+  --gme-edge-color: #1f2937;
+  --gme-edge-shadow: #b9dcf7;
+  --gme-port-fill: #ffffff;
+  --gme-port-stroke: #1f2937;
+  --gme-meta-header-fill: #dbeafe;
+  --gme-meta-section-fill: #f8fafc;
+}
+
+gme-diagram-canvas {
+  display: block;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--gme-bg);
+  font-family: var(--gme-font-family);
+  user-select: none;
+}

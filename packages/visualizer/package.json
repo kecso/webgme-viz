@@ -1,0 +1,25 @@
+{
+  "name": "@webgme-viz/visualizer",
+  "version": "0.1.0",
+  "description": "Unified WebGME visualizer owning gme-client territory lifecycle with pluggable INodeScope, meta-aware helpers, and pluggable routing",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    }
+  },
+  "dependencies": {
+    "@webgme-viz/diagram-core": "workspace:*",
+    "@webgme-viz/routing-core": "workspace:*"
+  },
+  "scripts": {
+    "build": "tsup src/index.ts --format esm,cjs --dts --sourcemap --clean",
+    "typecheck": "tsc --noEmit"
+  }
+}

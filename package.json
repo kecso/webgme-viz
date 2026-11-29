@@ -1,0 +1,27 @@
+{
+  "name": "webgme-viz",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Framework-agnostic, pure-SVG visualization engine for WebGME (ModelEditor, MetaEditor, pluggable scopes & WASM routing)",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kecso/webgme-viz.git"
+  },
+  "scripts": {
+    "build": "pnpm -r --filter './packages/*' build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "dev:playground": "pnpm --filter @webgme-viz/playground dev"
+  },
+  "devDependencies": {
+    "tsup": "^8.4.0",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0",
+    "vitest": "^3.0.9"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

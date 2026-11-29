@@ -1,0 +1,182 @@
+export interface Point {
+  x: number;
+  y: number;
+}
+
+export interface Size {
+  w: number;
+  h: number;
+}
+
+export interface Rect extends Point, Size {}
+
+export interface ViewportState {
+  tx: number;
+  ty: number;
+  scale: number;
+}
+
+/** Bitmask of allowed router exit directions. */
+export const SideMask = {
+  NONE: 0,
+  N: 1,
+  E: 2,
+  S: 4,
+  W: 8,
+  ALL: 15,
+} as const;
+
+export type SideMask = number;
+
+export type CardinalSide = 'N' | 'E' | 'S' | 'W';
+
+export interface EndpointRef {
+  nodeId: string;
+  portId?: string;
+}
+
+export function endpointKey(ref: EndpointRef): string {
+  return ref.portId ? `${ref.nodeId}::${ref.portId}` : ref.nodeId;
+}
+
+export type EdgeMarkerType =
+  | 'none'
+  | 'arrow-open'
+  | 'arrow-classic'
+  | 'diamond-filled'
+  | 'diamond-hollow'
+  | 'inheritance'
+  | 'oval';
+
+export type EdgeLineType = 'orthogonal' | 'straight' | 'bezier';
+
+export interface EdgeStyle {
+  color?: string;
+  width?: number;
+  dashArray?: string;
+  lineType?: EdgeLineType;
+  startMarker?: EdgeMarkerType;
+  endMarker?: EdgeMarkerType;
+  cornerRadius?: number;
+  jumpCrossings?: boolean;
+}
+
+export interface EdgeLabels {
+  name?: string;
+  srcText?: string;
+  dstText?: string;
+  placement?: 'src' | 'mid' | 'dst';
+  offsetX?: number;
+  offsetY?: number;
+  editableName?: boolean;
+  editableSrcText?: boolean;
+  editableDstText?: boolean;
+}
+
+export interface ScenePort {
+  id: string;
+  ownerNodeId: string;
+  name: string;
+  displayName?: string;
+  /** Local position relative to owner node top-left (x, y) */
+  localX: number;
+  localY: number;
+  /** Outward routing angle in degrees (0=E, 90=S, 180=W, 270=N) */
+  angleDeg: number;
+  sideMask: SideMask;
+  kind: 'fixed' | 'dynamic' | 'area';
+  slotOrAreaId?: string;
+  /** Optional edge-kind filter e.g. ['inheritance:src', 'mixin:src'] */
+  acceptEdgeKinds?: string[];
+  metaType?: string;
+  svgIcon?: string;
+  unused?: boolean;
+  data?: Record<string, unknown>;
+}
+
+export interface SceneNode {
+  id: string;
+  name: string;
+  displayName: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  rotation?: number;
+  metaType?: string;
+  isAbstract?: boolean;
+  isConnectionType?: boolean;
+  isReplaceable?: boolean;
+  color?: string;
+  borderColor?: string;
+  textColor?: string;
+  /** Raw SVG string, preset identifier (e.g. 'preset:meta-card'), or undefined for default box */
+  svgTemplate?: string;
+  ports: ScenePort[];
+  /** Arbitrary flavor-specific payload (e.g. MetaCard attributes/aspects/constraints) */
+  data?: Record<string, unknown>;
+}
+
+export interface SceneEdge {
+  id: string;
+  kind: string;
+  src: EndpointRef;
+  dst: EndpointRef;
+  style?: EdgeStyle;
+  labels?: EdgeLabels;
+  waypoints?: Point[];
+  /** Computed polyline in world coordinates populated by routing engine */
+  routedPoints?: Point[];
+  reconnectable?: boolean;
+  editable?: boolean;
+  data?: Record<string, unknown>;
+}
+
+export interface TabDescriptor {
+  id: string;
+  title: string;
+  order?: number;
+  deletable?: boolean;
+  renamable?: boolean;
+}
+
+export type HighlightChannel = 'focus' | 'valid-target' | 'invalid-target' | 'search-match';
+
+export interface ConnectionTypeChoice {
+  id: string;
+  label: string;
+  metaTypeId?: string;
+  edgeKind?: string;
+}
+
+export interface ConnectionDraftState {
+  mode: 'create' | 'reconnect-src' | 'reconnect-dst';
+  edgeId?: string;
+  source: EndpointRef;
+  edgeKind?: string;
+  cursorWorld: Point;
+  /** Set of endpointKey(ref) strings validated by meta-rules */
+  validTargetKeys: ReadonlySet<string>;
+  hoveredTarget: EndpointRef | null;
+  isHoveredTargetValid: boolean;
+}
+
+export type AlignMode = 'left' | 'right' | 'top' | 'bottom' | 'center-h' | 'center-v';
+export type DistributeMode = 'horizontal' | 'vertical';
+
+export type DiagramIntent =
+  | { type: 'moveNodes'; moves: Array<{ id: string; x: number; y: number }> }
+  | { type: 'rotateNodes'; ids: string[]; deltaDeg: number }
+  | { type: 'deleteSelection'; nodeIds: string[]; edgeIds: string[] }
+  | { type: 'createEdge'; src: EndpointRef; dst: EndpointRef; edgeKind?: string; connectionTypeId?: string }
+  | { type: 'reconnectEdge'; edgeId: string; end: 'src' | 'dst'; newEndpoint: EndpointRef }
+  | { type: 'updateWaypoints'; edgeId: string; waypoints: Point[] }
+  | { type: 'editNodeLabel'; nodeId: string; newValue: string }
+  | { type: 'editEdgeLabel'; edgeId: string; field: 'name' | 'srcText' | 'dstText'; newValue: string }
+  | { type: 'openNode'; nodeId: string }
+  | { type: 'nodeAction'; nodeId: string; action: string; payload?: unknown }
+  | { type: 'selectTab'; tabId: string }
+  | { type: 'addTab' }
+  | { type: 'renameTab'; tabId: string; title: string }
+  | { type: 'deleteTab'; tabId: string }
+  | { type: 'reorderTabs'; tabIds: string[] };
