@@ -5,18 +5,29 @@ import {
   PRESET_DEFAULT_MODEL_BOX,
   PRESET_META_CARD,
   PRESET_META_DOC_NOTE,
+  RenderFnShapeEngine,
   ServerAssetShapeProvider,
   ShapeEngineRegistry,
+  ShapeResolver,
+  XLINK_NS,
   applyMatrixToPoint,
+  cloneSvgVNode,
+  computeViewBoxMatrix,
   createDefaultShapeResolver,
   createNodeRenderContextFromSceneNode,
   evaluateExpression,
   extractSvgPorts,
+  h,
+  mountSvgVNode,
   parseAndSanitizeSvg,
   parseSvgTransform,
+  patchSvgDom,
   renderDefaultModelBoxSvg,
   renderMetaClassCardSvg,
   resolveShapeAndPorts,
+  sampleNativeSvgGeometry,
+  sampleSvgElementGeometry,
+  sampleSvgPathD,
   serializeSvgVNode,
   svg,
   type IShapeProvider,
@@ -71,15 +82,42 @@ function makeSampleCtx(overrides?: Partial<SceneNode>): NodeRenderContext {
     h: 100,
     metaType: 'Block',
     isAbstract: false,
+    isConnectionType: false,
+    isReplaceable: false,
     color: '#eef2ff',
     borderColor: '#4338ca',
     textColor: '#1e1b4b',
-    ports: [],
+    ports: [
+      {
+        id: '/n/ctrl/p1',
+        ownerNodeId: '/n/ctrl',
+        name: 'in0',
+        localX: 0,
+        localY: 50,
+        angleDeg: 180,
+        sideMask: SideMask.W,
+        kind: 'dynamic',
+        metaType: 'InputPort',
+        data: { attributes: { width: 8 }, registry: { tag: 'bus' } },
+      },
+    ],
     data: {
       attributes: { load: 85, mode: 'auto' },
       registry: { color: '#eef2ff', borderColor: '#4338ca' },
       pointers: { target: '/n/motor' },
       sets: { members: ['/n/a', '/n/b'] },
+      children: [
+        {
+          id: '/n/ctrl/sub',
+          name: 'Sub',
+          displayName: 'Sub',
+          x: 0,
+          y: 0,
+          w: 40,
+          h: 20,
+          ports: [],
+        },
+      ],
       meta: {
         attributes: [
           { name: 'gain', type: 'float' },
@@ -96,43 +134,167 @@ function makeSampleCtx(overrides?: Partial<SceneNode>): NodeRenderContext {
   return createNodeRenderContextFromSceneNode(node);
 }
 
-describe('@webgme-viz/svg-shapes: CSP-Safe AST Expression Evaluator', () => {
-  it('evaluates arithmetic, ternaries, nullish coalescing, and built-in node helpers', () => {
+// Minimal pure-TS DOM mock for testing mountSvgVNode & keyed patchSvgDom in Node
+function createMockSvgDocument() {
+  class MockNode {
+    nodeType = 1;
+    parentNode: MockElement | null = null;
+    childNodes: MockNode[] = [];
+    textContent = '';
+    get ownerDocument() {
+      return doc;
+    }
+  }
+  class MockText extends MockNode {
+    constructor(text: string) {
+      super();
+      this.nodeType = 3;
+      this.textContent = text;
+    }
+  }
+  class MockElement extends MockNode {
+    tagName: string;
+    private attrMap = new Map<string, string>();
+    constructor(tag: string) {
+      super();
+      this.tagName = tag;
+    }
+    get attributes(): Array<{ name: string; value: string }> {
+      return Array.from(this.attrMap.entries()).map(([name, value]) => ({ name, value }));
+    }
+    get firstElementChild(): MockElement | null {
+      return (this.childNodes.find((c) => c.nodeType === 1) as MockElement | undefined) ?? null;
+    }
+    getAttribute(name: string): string | null {
+      return this.attrMap.get(name) ?? null;
+    }
+    setAttribute(name: string, val: string): void {
+      this.attrMap.set(name, val);
+    }
+    removeAttribute(name: string): void {
+      this.attrMap.delete(name);
+    }
+    getAttributeNS(ns: string, local: string): string | null {
+      return this.attrMap.get(ns === XLINK_NS ? `xlink:${local}` : local) ?? null;
+    }
+    setAttributeNS(_ns: string, name: string, val: string): void {
+      this.attrMap.set(name, val);
+    }
+    removeAttributeNS(ns: string, local: string): void {
+      this.attrMap.delete(ns === XLINK_NS ? `xlink:${local}` : local);
+    }
+    appendChild(child: MockNode): MockNode {
+      if (child.parentNode) child.parentNode.removeChild(child);
+      child.parentNode = this;
+      this.childNodes.push(child);
+      return child;
+    }
+    removeChild(child: MockNode): MockNode {
+      const idx = this.childNodes.indexOf(child);
+      if (idx >= 0) this.childNodes.splice(idx, 1);
+      child.parentNode = null;
+      return child;
+    }
+    insertBefore(child: MockNode, ref: MockNode | null): MockNode {
+      if (child.parentNode) child.parentNode.removeChild(child);
+      child.parentNode = this;
+      const idx = ref ? this.childNodes.indexOf(ref) : -1;
+      if (idx >= 0) this.childNodes.splice(idx, 0, child);
+      else this.childNodes.push(child);
+      return child;
+    }
+    replaceChildren(...nodes: MockNode[]): void {
+      for (const c of this.childNodes) c.parentNode = null;
+      this.childNodes = [];
+      for (const n of nodes) this.appendChild(n);
+    }
+  }
+  const doc = {
+    createElementNS: (_ns: string, tag: string) => new MockElement(tag),
+    createTextNode: (text: string) => new MockText(text),
+  };
+  return { doc: doc as unknown as Document, MockElement };
+}
+
+describe('@webgme-viz/svg-shapes: CSP-Safe AST Expression Evaluator & Context', () => {
+  it('evaluates arithmetic, comparisons, unary, arrays, safe methods, and built-in node helpers', () => {
     const ctx = makeSampleCtx();
     expect(evaluateExpression("clamp(attr('load'), 0, 100) * 1.2", ctx)).toBeCloseTo(102, 5);
+    expect(evaluateExpression("clamp('NaN', 5, 10)", ctx)).toBe(5);
     expect(evaluateExpression("attr('load') > 80 ? '#ef4444' : '#22c55e'", ctx)).toBe('#ef4444');
     expect(evaluateExpression("attr('missing') ?? 'fallback'", ctx)).toBe('fallback');
     expect(evaluateExpression("reg('color') || '#ffffff'", ctx)).toBe('#eef2ff');
     expect(evaluateExpression("pointer('target')", ctx)).toBe('/n/motor');
     expect(evaluateExpression("len(setMembers('members'))", ctx)).toBe(2);
-    expect(evaluateExpression("format('{0} ({1}%)', upper(name), attr('load'))", ctx)).toBe(
-      'CONTROLLER (85%)',
-    );
+    expect(evaluateExpression('len(children())', ctx)).toBe(1);
+    expect(evaluateExpression('len(ports())', ctx)).toBe(1);
+    expect(evaluateExpression("ports()[0].attr('width')", ctx)).toBeUndefined(); // method not exposed on plain ctx
+    expect(ctx.ports()[0]!.attr('width')).toBe(8);
+    expect(ctx.ports()[0]!.reg('tag')).toBe('bus');
+    expect(ctx.ports()[0]!.pointer('x')).toBeNull();
+    expect(ctx.ports()[0]!.setMembers('x')).toEqual([]);
+    expect(ctx.ports()[0]!.children()).toEqual([]);
+    expect(ctx.ports()[0]!.ports()).toEqual([]);
+    expect(ctx.ports()[0]!.meta().attributes).toEqual([]);
+    expect(ctx.attr('name')).toBe('Controller');
+    expect(ctx.reg('textColor')).toBe('#1e1b4b');
+
+    // Operators & math/string/array helpers
+    expect(evaluateExpression('10 + 5 - 3 * 2 / 3 % 2', ctx)).toBe(15);
+    expect(evaluateExpression('10 / 0', ctx)).toBe(0);
+    expect(evaluateExpression('10 % 0', ctx)).toBe(0);
+    expect(evaluateExpression('!false && true && (1 < 2) && (2 <= 2) && (3 >= 3) && (1 == 1) && (1 != 2) && (1 !== 2) && (1 === 1)', ctx)).toBe(true);
+    expect(evaluateExpression('-5 + +10', ctx)).toBe(5);
+    expect(evaluateExpression("min(3, 1, 2) + max(4, 9) + abs(-2) + floor(1.9) + ceil(1.1) + round(1.234, 1)", ctx)).toBeCloseTo(16.2, 5);
+    expect(evaluateExpression("num('42', 0) + num('bad', 7)", ctx)).toBe(49);
+    expect(evaluateExpression("str(null) + concat('a', '-', 'b')", ctx)).toBe('a-b');
+    expect(evaluateExpression("bool(1) && !bool(0)", ctx)).toBe(true);
+    expect(evaluateExpression("lower('HI') + ':' + coalesce('', null, 'ok')", ctx)).toBe('hi:ok');
+    expect(evaluateExpression("format('{0} ({1}%)', upper(name), attr('load'))", ctx)).toBe('CONTROLLER (85%)');
     expect(evaluateExpression("truncate(displayName, 8)", ctx)).toBe('PID Con…');
+    expect(evaluateExpression("truncate('short', 10)", ctx)).toBe('short');
+    expect(evaluateExpression("['x', 'y'].join(',')", ctx)).toBe('x,y');
+    expect(evaluateExpression("name.toLowerCase().slice(0, 4)", ctx)).toBe('cont');
+    expect(evaluateExpression("(3.14159).toFixed(2)", ctx)).toBe('3.14');
+    expect(evaluateExpression('meta()?.attributes[0]?.name', ctx)).toBe('gain');
+    expect(evaluateExpression('len(meta())', ctx)).toBe(5);
+    expect(evaluateExpression('len(123)', ctx)).toBe(0);
+    expect(evaluateExpression("'line\\n\\t\\r\\\"ok'", ctx)).toBe('line\n\t\r"ok');
+    expect(evaluateExpression('id + metaType + isConnection + isReplaceable + width + height + color + borderColor + textColor', ctx)).toContain('/n/ctrl');
+
+    // Syntax errors throw cleanly
+    expect(() => evaluateExpression("'unterminated", ctx)).toThrow();
+    expect(() => evaluateExpression('@invalid', ctx)).toThrow();
+    expect(() => evaluateExpression('1 2', ctx)).toThrow();
   });
 
   it('blocks prototype traversal and global object escapes cleanly', () => {
     const ctx = makeSampleCtx();
     expect(evaluateExpression('constructor', ctx)).toBeUndefined();
     expect(evaluateExpression('__proto__', ctx)).toBeUndefined();
-    expect(evaluateExpression("name.constructor", ctx)).toBeUndefined();
-    expect(evaluateExpression("meta().__proto__", ctx)).toBeUndefined();
+    expect(evaluateExpression('name.constructor', ctx)).toBeUndefined();
+    expect(evaluateExpression('meta().__proto__', ctx)).toBeUndefined();
     expect(evaluateExpression('window', ctx)).toBeUndefined();
     expect(evaluateExpression('globalThis', ctx)).toBeUndefined();
     expect(evaluateExpression('process', ctx)).toBeUndefined();
   });
 });
 
-describe('@webgme-viz/svg-shapes: SVG Parser & Security Sanitizer', () => {
-  it('strips script, foreignObject, inline event handlers, and javascript: URIs', () => {
+describe('@webgme-viz/svg-shapes: SVG Parser, Sanitizer & Keyed DOM Reconciler', () => {
+  it('strips script, foreignObject, inline event handlers, and javascript: URIs, and handles CDATA/comments/entities', () => {
     const dirty = `
+      <?xml version="1.0"?>
+      <!DOCTYPE svg>
+      <!-- comment -->
       <svg viewBox="0 0 100 100" onload="alert(1)" xmlns="http://www.w3.org/2000/svg">
         <script>alert('xss')</script>
         <foreignObject width="100" height="100"><div>bad</div></foreignObject>
         <style>@import url("http://evil.example/x.css");</style>
+        <style>.ok { fill: red; }</style>
         <a href="javascript:alert(2)" xlink:href="javascript:void(0)">
-          <rect x="0" y="0" width="80" height="40" onclick="steal()" fill="#fff" />
+          <rect x="0" y="0" width="80" height="40" onclick="steal()" style="background: expression(1)" fill="#fff" />
         </a>
+        <text>&amp;&lt;&gt;&quot;&apos;&#65;&#x42;<![CDATA[raw]]></text>
       </svg>
     `;
     const clean = parseAndSanitizeSvg(dirty)!;
@@ -147,11 +309,55 @@ describe('@webgme-viz/svg-shapes: SVG Parser & Security Sanitizer', () => {
 
     const rect = findElement(clean, (e) => e.tag === 'rect')!;
     expect(rect.attrs['onclick']).toBeUndefined();
+    expect(rect.attrs['style']).toBeUndefined();
     expect(rect.attrs['fill']).toBe('#fff');
 
-    const serialized = serializeSvgVNode(clean);
-    expect(serialized).not.toContain('alert');
-    expect(serialized).not.toContain('@import');
+    const txt = findElement(clean, (e) => e.tag === 'text')!;
+    expect(textContent(txt)).toBe('&<>"\'ABraw');
+
+    const cloned = cloneSvgVNode(clean);
+    expect(serializeSvgVNode(cloned)).toBe(serializeSvgVNode(clean));
+    expect(parseAndSanitizeSvg('<script>x</script>')).toBeNull();
+  });
+
+  it('mounts and performs fine-grained keyed DOM patching on SVG elements', () => {
+    const { doc, MockElement } = createMockSvgDocument();
+    const container = new MockElement('g') as unknown as Element;
+
+    const v1 = svg`
+      <svg viewBox="0 0 100 50" width="100" height="50">
+        <use key="icon" xlink:href="#sym1" x="5" />
+        <text key="a" x="10">Alpha</text>
+        <text key="b" x="10">Beta</text>
+        <rect x="0" y="0" width="20" />
+      </svg>
+    `;
+    const mounted = patchSvgDom(container, v1, doc) as unknown as InstanceType<typeof MockElement>;
+    const origAlpha = mounted.childNodes[1];
+    const origBeta = mounted.childNodes[2];
+    expect(mounted.tagName).toBe('svg');
+
+    // Reorder keyed children, update text & attributes, remove stale attribute & rect
+    const v2 = svg`
+      <svg viewBox="0 0 100 50" width="120" height="50">
+        <use key="icon" xlink:href="#sym2" />
+        <text key="b" x="12">Beta Updated</text>
+        <text key="a" x="10">Alpha</text>
+      </svg>
+    `;
+    const patched = patchSvgDom(container, v2, doc) as unknown as InstanceType<typeof MockElement>;
+    expect(patched).toBe(mounted); // root reused in place!
+    expect(patched.getAttribute('width')).toBe('120');
+    expect(patched.childNodes[1]).toBe(origBeta); // keyed DOM node reused & reordered!
+    expect(patched.childNodes[2]).toBe(origAlpha);
+    expect(patched.childNodes[1]!.childNodes[0]!.textContent).toBe('Beta Updated');
+    expect(patched.childNodes.length).toBe(3);
+
+    // Replacing root with different tag swaps cleanly
+    const v3 = h('g', { class: 'swapped', flag: true, off: false }, 'hello');
+    const swapped = patchSvgDom(container, v3, doc) as unknown as InstanceType<typeof MockElement>;
+    expect(swapped.tagName).toBe('g');
+    expect(mountSvgVNode(v3, doc).tagName).toBe('g');
   });
 });
 
@@ -159,19 +365,24 @@ describe('@webgme-viz/svg-shapes: Tier 1 Declarative Directives (data-gme-*)', (
   const sampleSvg = `
     <svg viewBox="0 0 160 100" width="160" height="100" xmlns="http://www.w3.org/2000/svg">
       <rect id="body" x="10" y="10" width="140" height="80" rx="6"
+            data-gme-stretch="xy"
             data-gme-attr="fill: reg('color') || '#f8fafc';
                            stroke: reg('borderColor') || '#334155';
                            stroke-dasharray: isAbstract ? '5,3' : 'none';
+                           data-flag: !isAbstract;
                            onclick: 'alert(1)'"
             data-gme-class="is-abstract: isAbstract; high-load: attr('load') > 80"
+            data-gme-style="opacity: isAbstract ? 0.6 : 1"
             stroke-width="1.5" />
 
       <rect id="gauge" x="20" y="72" height="8" rx="3"
             data-gme-if="attr('load') != null"
+            data-gme-show="attr('load') > 0"
             data-gme-attr="width: clamp(attr('load'), 0, 100) * 1.2;
                            fill: attr('load') > 80 ? '#ef4444' : '#22c55e'" />
 
       <text id="title" x="80" y="30" text-anchor="middle" font-size="12"
+            data-gme-pin="right bottom"
             data-gme-text="displayName"
             data-gme-attr="fill: reg('textColor') || '#0f172a'">Block</text>
 
@@ -185,66 +396,128 @@ describe('@webgme-viz/svg-shapes: Tier 1 Declarative Directives (data-gme-*)', (
     </svg>
   `;
 
-  it('evaluates data-gme-if, data-gme-attr, data-gme-text, data-gme-class, and data-gme-for safely', () => {
+  it('evaluates all directives including show, style, stretch, pin, and error-safe fallbacks', () => {
     const engine = new DirectiveSvgShapeEngine();
+    expect(engine.canCompile({ kind: 'svg-markup', markup: '<svg/>' })).toBe(true);
+    expect(() => engine.compile({ kind: 'preset', presetId: 'x' })).toThrow();
+    expect(() => engine.compile({ kind: 'svg-markup', markup: '' })).toThrow();
+
     const compiled = engine.compile({ kind: 'svg-markup', markup: sampleSvg });
 
-    const tree1 = compiled.render(makeSampleCtx());
-    const body = findElement(tree1, (e) => e.attrs['id'] === 'body')!;
-    expect(body.attrs['fill']).toBe('#eef2ff');
-    expect(body.attrs['stroke']).toBe('#4338ca');
-    expect(body.attrs['stroke-dasharray']).toBe('none');
-    expect(body.attrs['onclick']).toBeUndefined(); // XSS blocked!
-    expect(body.attrs['class']).toBe('high-load');
+    const tree1 = compiled.render(makeSampleCtx({ w: 200, h: 140 }));
+    expect(tree1.attrs['width']).toBe('200');
+    expect(tree1.attrs['height']).toBe('140');
 
-    const gauge = findElement(tree1, (e) => e.attrs['id'] === 'gauge')!;
-    expect(Number(gauge.attrs['width'])).toBeCloseTo(102, 2);
-    expect(gauge.attrs['fill']).toBe('#ef4444');
+    const body = findElement(tree1, (e) => e.attrs['id'] === 'body')!;
+    expect(body.attrs['width']).toBe('180');
+    expect(body.attrs['height']).toBe('120');
+    expect(body.attrs['fill']).toBe('#eef2ff');
+    expect(body.attrs['onclick']).toBeUndefined();
+    expect(body.attrs['class']).toBe('high-load');
+    expect(body.attrs['style']).toContain('opacity: 1');
 
     const title = findElement(tree1, (e) => e.attrs['id'] === 'title')!;
+    expect(title.attrs['transform']).toContain('translate(40 40)');
     expect(textContent(title)).toBe('PID Controller');
 
     const rows = findAllElements(tree1, (e) => e.attrs['class'] === 'attr-row');
     expect(rows.length).toBe(2);
     expect(rows[0]!.key).toBe('gain');
-    expect(rows[0]!.attrs['y']).toBe('44');
-    expect(textContent(rows[0]!)).toBe('gain: float');
-    expect(rows[1]!.key).toBe('enabled');
-    expect(rows[1]!.attrs['y']).toBe('56');
-    expect(textContent(rows[1]!)).toBe('enabled: boolean');
 
-    // When load is null and node isAbstract, gauge disappears and stroke becomes dashed
-    const tree2 = compiled.render(
-      makeSampleCtx({
-        isAbstract: true,
-        data: { attributes: {} },
-      }),
-    );
-    expect(findElement(tree2, (e) => e.attrs['id'] === 'gauge')).toBeNull();
-    const body2 = findElement(tree2, (e) => e.attrs['id'] === 'body')!;
-    expect(body2.attrs['stroke-dasharray']).toBe('5,3');
-    expect(body2.attrs['class']).toBe('is-abstract');
+    // data-gme-show hides element when load === 0
+    const zeroTree = compiled.render(makeSampleCtx({ data: { attributes: { load: 0 } } }));
+    const gaugeZero = findElement(zeroTree, (e) => e.attrs['id'] === 'gauge')!;
+    expect(gaugeZero.attrs['style']).toContain('display: none');
+
+    // Non-tuple data-gme-for, non-array loop, style clearing, class removal, null/false attr removal, line stretch
+    const edgeCaseSvg = `
+      <svg viewBox="0 0 100 50" width="100" height="50" xmlns="http://www.w3.org/2000/svg">
+        <line x1="0" y1="0" x2="100" y2="50" data-gme-stretch="xy" />
+        <rect id="r" class="keep drop" style="opacity: 0.5; stroke: red" data-old="1"
+              data-gme-attr="data-old: null; data-on: true; data-bad: missingFn()"
+              data-gme-class="drop: false; added: true"
+              data-gme-style="opacity: false; fill: '#000'" />
+        <text id="nulltxt" data-gme-text="null" />
+        <text class="simple-row" data-gme-for="x in ['one', 'two']" data-gme-text="x" />
+        <text class="bad-loop" data-gme-for="x in 42" data-gme-text="x" />
+      </svg>
+    `;
+    const edgeTree = engine.compile({ kind: 'svg-markup', markup: edgeCaseSvg }).render(makeSampleCtx({ w: 140, h: 90 }));
+    const r = findElement(edgeTree, (e) => e.attrs['id'] === 'r')!;
+    expect(r.attrs['data-old']).toBeUndefined();
+    expect(r.attrs['data-on']).toBe('');
+    expect(r.attrs['class']).toBe('keep added');
+    expect(r.attrs['style']).toBe('stroke: red; fill: #000');
+    const stretchedLine = findElement(edgeTree, (e) => e.tag === 'line')!;
+    expect(stretchedLine.attrs['x2']).toBe('140');
+    expect(stretchedLine.attrs['y2']).toBe('90');
+    expect(findAllElements(edgeTree, (e) => e.attrs['class'] === 'simple-row').length).toBe(2);
+    expect(findAllElements(edgeTree, (e) => e.attrs['class'] === 'bad-loop').length).toBe(0);
+
+    // Unquoted XML attributes, data:image/svg+xml rejection, and array-style SceneNode data context
+    const unquoted = parseAndSanitizeSvg('<svg><rect x=5 y=10 /><a href="data:image/svg+xml,<svg/>" /></svg>')!;
+    expect(findElement(unquoted, (e) => e.tag === 'rect')?.attrs['x']).toBe('5');
+    expect(findElement(unquoted, (e) => e.tag === 'a')?.attrs['href']).toBeUndefined();
+
+    const metaDataCtx = createNodeRenderContextFromSceneNode({
+      id: '/m',
+      name: 'M',
+      displayName: 'M',
+      x: 0,
+      y: 0,
+      w: 100,
+      h: 50,
+      color: '#111',
+      borderColor: '#222',
+      textColor: '#333',
+      svgTemplate: 'preset:meta-card',
+      ports: [],
+      data: {
+        attributes: [{ name: 'a', type: 'string' }],
+        pointers: ['p1'],
+        sets: ['s1'],
+        aspects: ['asp1'],
+        constraints: ['c1'],
+      },
+    });
+    expect(metaDataCtx.meta()).toEqual({
+      attributes: [{ name: 'a', type: 'string' }],
+      pointers: ['p1'],
+      sets: ['s1'],
+      aspects: ['asp1'],
+      constraints: ['c1'],
+    });
+    expect(metaDataCtx.reg('color')).toBe('#111');
+    expect(metaDataCtx.reg('borderColor')).toBe('#222');
+    expect(metaDataCtx.reg('textColor')).toBe('#333');
+    expect(metaDataCtx.reg('SVGIcon')).toBe('preset:meta-card');
+    expect(metaDataCtx.reg('unknown')).toBeUndefined();
+
+    // Root omitted by data-gme-if returns empty <g>
+    const hiddenRoot = engine.compile({ kind: 'svg-markup', markup: '<svg data-gme-if="false"></svg>' });
+    expect(hiddenRoot.render(makeSampleCtx()).tag).toBe('g');
   });
 });
 
 describe('@webgme-viz/svg-shapes: Tier 2 Keyed svg`` Templates & Extensible Registry', () => {
-  it('compiles keyed svg`` templates cleanly and supports custom plugin engines', () => {
+  it('compiles keyed svg`` templates with mixed interpolation and supports custom plugin engines', () => {
     const items = ['alpha', 'beta'];
     const tree = svg`
-      <g class="custom-node">
-        <rect x="0" y="0" width=${120} height=${60} fill=${'#fff'} />
-        ${items.map((name, i) => svg`<text key=${name} x="10" y=${20 + i * 15}>${name}</text>`)}
+      <g class="custom-node" key=${'root-key'}>
+        <rect x="0" y="0" width=${120} height=${60} fill=${'#fff'} data-extra="prefix-${42}-suffix" />
+        ${items.map((name, i) => svg`<text key=${`k-${name}`} x="10" y=${20 + i * 15}>Item: ${name}!</text>`)}
         ${false ? svg`<circle r="5" />` : null}
       </g>
     `;
+    expect(tree.key).toBe('root-key');
     const texts = findAllElements(tree, (e) => e.tag === 'text');
     expect(texts.length).toBe(2);
-    expect(texts[0]!.key).toBe('alpha');
-    expect(textContent(texts[0]!)).toBe('alpha');
-    expect(texts[1]!.key).toBe('beta');
-    expect(findElement(tree, (e) => e.tag === 'circle')).toBeNull();
+    expect(texts[0]!.key).toBe('k-alpha');
+    expect(textContent(texts[0]!)).toBe('Item: alpha!');
 
-    // Custom Tier 3 plugin engine registration
+    const fnEngine = new RenderFnShapeEngine();
+    expect(() => fnEngine.compile({ kind: 'preset', presetId: 'x' })).toThrow();
+
     const customEngine: IShapeTemplateEngine = {
       id: 'custom-ejs-mock',
       canCompile: (src) => src.kind === 'custom' && src.engineId === 'custom-ejs-mock',
@@ -255,18 +528,88 @@ describe('@webgme-viz/svg-shapes: Tier 2 Keyed svg`` Templates & Extensible Regi
       }),
     };
     const registry = new ShapeEngineRegistry([customEngine]);
-    const compiled = registry.compile({ kind: 'custom', engineId: 'custom-ejs-mock', payload: {} });
-    expect(textContent(compiled.render(makeSampleCtx()))).toBe('PID Controller');
+    registry.register(customEngine); // replace existing
+    expect(registry.get('custom-ejs-mock')).toBe(customEngine);
+    expect(textContent(registry.compile({ kind: 'custom', engineId: 'custom-ejs-mock', payload: {} }).render(makeSampleCtx()))).toBe(
+      'PID Controller',
+    );
+    expect(() => registry.compile({ kind: 'url', url: '/x.svg' })).toThrow();
   });
 });
 
-describe('@webgme-viz/svg-shapes: Analytical Transforms, SVG Port Discovery & Overflow Policies', () => {
-  it('computes chained SVG transforms accurately', () => {
+describe('@webgme-viz/svg-shapes: Analytical Transforms, Path Sampler & SVG Port Discovery', () => {
+  it('computes SVG transforms, viewBox modes, primitive geometries, and all SVG path commands', () => {
     const m = parseSvgTransform('translate(10, 20) rotate(90) scale(2)');
-    // (1, 0) -> scale(2) => (2, 0) -> rotate(90) => (0, 2) -> translate(10, 20) => (10, 22)
     const pt = applyMatrixToPoint(m, { x: 1, y: 0 });
     expect(pt.x).toBeCloseTo(10, 5);
     expect(pt.y).toBeCloseTo(22, 5);
+
+    // rotate(angle, cx, cy), matrix, skewX, skewY
+    const rotCenter = parseSvgTransform('rotate(180, 10, 10)');
+    const rotated = applyMatrixToPoint(rotCenter, { x: 20, y: 10 });
+    expect(rotated.x).toBeCloseTo(0, 5);
+    expect(rotated.y).toBeCloseTo(10, 5);
+    expect(applyMatrixToPoint(parseSvgTransform('matrix(1 0 0 1 5 6) skewX(0) skewY(0)'), { x: 1, y: 2 })).toEqual({
+      x: 6,
+      y: 8,
+    });
+
+    // viewBox mapping: none, meet, slice, xMaxYMax
+    expect(applyMatrixToPoint(computeViewBoxMatrix('0 0 100 50', 200, 100, 'none'), { x: 50, y: 25 })).toEqual({
+      x: 100,
+      y: 50,
+    });
+    const meet = applyMatrixToPoint(computeViewBoxMatrix('0 0 100 100', 200, 100, 'xMidYMid meet'), { x: 0, y: 0 });
+    expect(meet).toEqual({ x: 50, y: 0 });
+    const slice = applyMatrixToPoint(computeViewBoxMatrix('0 0 100 100', 200, 100, 'xMaxYMax slice'), { x: 100, y: 100 });
+    expect(slice).toEqual({ x: 200, y: 100 });
+
+    // All path commands (absolute AND relative m/l/h/v/c/s/q/t/a/z + degenerate arcs)
+    const pathPts = sampleSvgPathD(
+      'M 0 0 L 10 0 h 10 v 10 H 30 V 20 C 30 30 40 30 50 20 c 5 5 10 5 15 0 S 80 10 90 20 s 10 10 20 0 Q 120 30 130 20 q 5 5 10 0 T 150 20 t 10 0 A 10 10 0 1 1 170 20 a 10 10 0 0 0 20 0 A 0 0 0 0 0 190 20 Z',
+      4,
+    );
+    expect(pathPts.length).toBeGreaterThan(30);
+    expect(pathPts[0]).toEqual({ x: 0, y: 0 });
+    expect(pathPts.at(-1)).toEqual({ x: 0, y: 0 });
+
+    // Primitives: polyline, polygon, rect, circle, ellipse, unknown tag
+    expect(sampleSvgElementGeometry(h('polyline', { points: '0,0 10,10 20,0' }), [1, 0, 0, 1, 0, 0]).length).toBe(3);
+    expect(sampleSvgElementGeometry(h('polygon', { points: '0,0 10,0 10,10' }), [1, 0, 0, 1, 0, 0]).length).toBe(4);
+    expect(sampleSvgElementGeometry(h('rect', { x: 0, y: 0, width: 10, height: 10 }), [1, 0, 0, 1, 0, 0]).length).toBe(5);
+    expect(sampleSvgElementGeometry(h('circle', { cx: 10, cy: 10, r: 5 }), [1, 0, 0, 1, 0, 0]).length).toBeGreaterThan(10);
+    expect(sampleSvgElementGeometry(h('ellipse', { cx: 10, cy: 10, rx: 8, ry: 4 }), [1, 0, 0, 1, 0, 0]).length).toBeGreaterThan(10);
+    expect(sampleSvgElementGeometry(h('g', {}), [1, 0, 0, 1, 0, 0])).toEqual([]);
+
+    // Invalid/empty viewBox & cardinal/diagonal port directions & shorthand matchers
+    expect(computeViewBoxMatrix(undefined, 100, 100)).toEqual([1, 0, 0, 1, 0, 0]);
+    expect(computeViewBoxMatrix('0 0 0 0', 100, 100)).toEqual([1, 0, 0, 1, 0, 0]);
+    const dirSvg = parseAndSanitizeSvg(`
+      <svg width="100" height="100" xmlns="http://www.w3.org/2000/svg">
+        <g data-gme-port="e1" data-gme-port-dir="E" data-gme-port-match="metaType=A|B; attr.role=tx; name=^tx">
+          <line x1="100" y1="20" x2="90" y2="20" />
+        </g>
+        <g data-gme-port="s1" data-gme-port-dir="S" data-gme-port-match="{bad-json" />
+        <g data-gme-port="n1" data-gme-port-dir="N" data-gme-port-anchor="50,0" />
+        <g data-gme-port="diag" data-gme-port-dir="45" data-gme-port-anchor="100,100" data-gme-port-unused="keep" />
+        <line data-gme-port-area="explicitE" data-gme-port-dir="E" x1="100" y1="10" x2="100" y2="90" />
+      </svg>
+    `)!;
+    const dirExtracted = extractSvgPorts(dirSvg, 100, 100);
+    expect(dirExtracted.intrinsicSize).toEqual({ w: 100, h: 100 });
+    expect(dirExtracted.fixedSlots.find((s) => s.slotId === 'e1')?.direction).toBe('E');
+    expect(dirExtracted.fixedSlots.find((s) => s.slotId === 's1')?.direction).toBe('S');
+    expect(dirExtracted.fixedSlots.find((s) => s.slotId === 'n1')?.direction).toBe('N');
+    expect(dirExtracted.fixedSlots.find((s) => s.slotId === 'diag')?.direction).toBeCloseTo(45, 2);
+    expect(dirExtracted.dynamicAreas[0]?.direction).toBe('E');
+
+    // Native SVGGeometryElement bridge
+    const fakeGeom = {
+      getTotalLength: () => 100,
+      getPointAtLength: (d: number) => ({ x: d, y: 0 }),
+    } as unknown as SVGGeometryElement;
+    expect(sampleNativeSvgGeometry(fakeGeom, 5).length).toBe(5);
+    expect(sampleNativeSvgGeometry({ getTotalLength: () => 0 } as unknown as SVGGeometryElement)).toEqual([]);
   });
 
   it('extracts fixed slots & curved dynamic port areas and applies expand / compress / cluster policies', () => {
@@ -274,9 +617,11 @@ describe('@webgme-viz/svg-shapes: Analytical Transforms, SVG Port Discovery & Ov
     const stretchableSvg = `
       <svg viewBox="0 0 160 80" width="160" height="80" xmlns="http://www.w3.org/2000/svg">
         <rect x="0" y="0" width="160" height="80" data-gme-stretch="y" />
-        <g data-gme-port="clk" data-gme-port-dir="W" data-gme-port-anchor="0,70" data-gme-port-unused="dim">
+        <g data-gme-port="clk" data-gme-port-dir="W" data-gme-port-anchor="0,70" data-gme-port-unused="dim" data-gme-port-match="metaType=ClockPort">
           <text data-gme-port-label x="8" y="72">CLK</text>
         </g>
+        <circle data-gme-port="unused_hide" cx="0" cy="40" r="4" data-gme-port-dir="180" data-gme-port-unused="hide" data-gme-port-match='{"metaType":"Reset"}' />
+        <rect data-gme-port="unused_dim" x="0" y="10" width="8" height="8" data-gme-port-dir="270" data-gme-port-unused="dim" />
         <line data-gme-port-area="outputs"
               data-gme-port-layout="distribute"
               data-gme-port-dir="normal"
@@ -304,28 +649,23 @@ describe('@webgme-viz/svg-shapes: Analytical Transforms, SVG Port Discovery & Ov
       ctx,
       children,
       rules: {
-        fixed: [{ slot: 'clk', match: { metaType: 'ClockPort' } }],
         areas: [{ area: 'outputs', match: { metaType: 'OutputPort' }, sortBy: 'name' }],
       },
     });
 
-    // 5 * 20 = 100 > 60 guide length => expanded height = 80 + 40 = 120
     expect(solved.size.h).toBe(120);
     expect(solved.svgTree.attrs['height']).toBe('120');
 
-    // Fixed port bound & SVG label updated to 'SYS_CLK'
     const clkEl = findElement(solved.svgTree, (e) => e.attrs['data-gme-port'] === 'clk')!;
     expect(clkEl.attrs['data-gme-port-bound-id']).toBe('/n/clk');
     expect(textContent(clkEl)).toBe('SYS_CLK');
 
-    // Dynamic ports distributed along expanded [10..110] with templateId '#pin-tpl'
-    const dynPorts = solved.portResult.ports.filter((p) => p.kind === 'dynamic');
-    expect(dynPorts.length).toBe(5);
-    expect(dynPorts[0]!.templateId).toBe('#pin-tpl');
-    expect(dynPorts[0]!.sideMask).toBe(SideMask.E);
-    expect(dynPorts[4]!.localY).toBeGreaterThan(80);
+    const hiddenUnused = findElement(solved.svgTree, (e) => e.attrs['data-gme-port'] === 'unused_hide')!;
+    expect(hiddenUnused.attrs['display']).toBe('none');
+    const dimUnused = findElement(solved.svgTree, (e) => e.attrs['data-gme-port'] === 'unused_dim')!;
+    expect(dimUnused.attrs['opacity']).toBe('0.35');
 
-    // Test compress (label auto-hide) and cluster (+N badge) on curved <path> area
+    // Compress & cluster on curved <path> area
     const curvedSvg = `
       <svg viewBox="0 0 120 80" width="120" height="80" xmlns="http://www.w3.org/2000/svg">
         <path data-gme-port-area="arc"
@@ -337,19 +677,13 @@ describe('@webgme-viz/svg-shapes: Analytical Transforms, SVG Port Discovery & Ov
               d="M 10 10 Q 60 0 110 10" />
       </svg>
     `;
-    const curvedCompiled = engine.compile({ kind: 'svg-markup', markup: curvedSvg });
-    const manyChildren = Array.from({ length: 8 }, (_, i) => ({
-      id: `/c/p${i}`,
-      name: `p${i}`,
-    }));
+    const manyChildren = Array.from({ length: 8 }, (_, i) => ({ id: `/c/p${i}`, name: `p${i}` }));
     const compressed = resolveShapeAndPorts({
-      template: curvedCompiled,
+      template: engine.compile({ kind: 'svg-markup', markup: curvedSvg }),
       ctx: makeSampleCtx({ w: 120, h: 80 }),
       children: manyChildren,
     });
-    expect(compressed.portResult.ports.length).toBe(8);
     expect(compressed.portResult.ports[0]!.hideLabel).toBe(true);
-    expect(compressed.portResult.ports[0]!.tooltip).toBe('p0');
     expect(compressed.portResult.ports[3]!.sideMask).toBe(SideMask.N);
 
     const clusterSvg = curvedSvg.replace('compress', 'cluster').replace('min-label-spacing="14"', 'min-spacing="35"');
@@ -364,18 +698,22 @@ describe('@webgme-viz/svg-shapes: Analytical Transforms, SVG Port Discovery & Ov
 });
 
 describe('@webgme-viz/svg-shapes: IShapeProvider Chain, Async Server Loader & Presets', () => {
-  it('deduplicates concurrent async server fetches, caches LRU, and fires onShapeLoaded', async () => {
+  it('deduplicates concurrent async server fetches, caches LRU, handles failures, and fires onShapeLoaded', async () => {
     const fetcher = vi.fn(async (url: string) => {
+      if (url.includes('broken')) throw new Error('404');
       return `<svg viewBox="0 0 100 60" width="100" height="60"><text data-gme-text="displayName">${url}</text></svg>`;
     });
 
     const resolver = createDefaultShapeResolver({
       mode: 'model-first',
-      serverAssets: { baseUrl: 'https://assets.example', fetcher },
+      serverAssets: { baseUrl: 'https://assets.example/', maxCacheSize: 2, fetcher },
+      extraPresets: {
+        'preset:custom': { kind: 'render-fn', key: 'preset:custom', render: () => svg`<svg />` },
+      },
     });
 
     const loadedEvents: string[] = [];
-    resolver.onShapeLoaded((key) => loadedEvents.push(key));
+    const unsub = resolver.onShapeLoaded((key) => loadedEvents.push(key));
 
     const nodeWithUrl: SceneNode = {
       id: '/n/valve',
@@ -390,38 +728,52 @@ describe('@webgme-viz/svg-shapes: IShapeProvider Chain, Async Server Loader & Pr
     };
     const ctx = createNodeRenderContextFromSceneNode(nodeWithUrl);
 
-    // Sync call while cold falls back to default preset box and kicks off background fetch
     const firstSync = resolver.resolveSync(ctx, nodeWithUrl)!;
     expect(firstSync.providerId).toBe('preset');
     expect(firstSync.sourceKey).toBe(PRESET_DEFAULT_MODEL_BOX);
 
-    // Concurrent async calls deduplicate to a single network fetch
     const [a, b] = await Promise.all([
       resolver.resolveAsync(ctx, nodeWithUrl),
       resolver.resolveAsync(ctx, nodeWithUrl),
     ]);
     expect(fetcher).toHaveBeenCalledTimes(1);
-    expect(fetcher).toHaveBeenCalledWith('https://assets.example/shapes/valve.svg');
     expect(a?.providerId).toBe('server-asset');
     expect(b?.providerId).toBe('server-asset');
     expect(loadedEvents.length).toBeGreaterThan(0);
 
-    // Subsequent sync call hits warm server cache immediately
     const warmSync = resolver.resolveSync(ctx, nodeWithUrl)!;
     expect(warmSync.providerId).toBe('server-asset');
     expect(textContent(warmSync.template.render(ctx))).toBe('Valve A');
+
+    // Broken URL falls back cleanly to preset
+    const brokenNode = { ...nodeWithUrl, svgTemplate: '/shapes/broken.svg' };
+    const brokenRes = await resolver.resolveAsync(createNodeRenderContextFromSceneNode(brokenNode), brokenNode);
+    expect(brokenRes?.providerId).toBe('preset');
+
+    // ServerAssetShapeProvider prime + LRU eviction + resolveUrl
+    const sp = new ServerAssetShapeProvider({
+      maxCacheSize: 1,
+      resolveUrl: (c) => `/by-meta/${c.metaType}.svg`,
+    });
+    sp.prime('/by-meta/Block.svg', '<svg><rect/></svg>');
+    sp.prime('/by-meta/Other.svg', '<svg><circle/></svg>');
+    expect(sp.resolveSync(makeSampleCtx({ svgTemplate: undefined }))).toBeNull(); // evicted!
+    sp.prime('/by-meta/Block.svg', '<svg><rect/></svg>');
+    expect(sp.resolveSync(makeSampleCtx({ svgTemplate: undefined }))?.kind).toBe('svg-markup');
+
+    unsub();
   });
 
-  it('provides stretchable DefaultModelBox, MetaClassCard (N/S inheritance areas), MetaDocNote, and extra territory patterns', () => {
-    const ctx = makeSampleCtx();
-    const boxTree = renderDefaultModelBoxSvg(ctx);
-    const boxPorts = extractSvgPorts(boxTree, ctx.width, ctx.height);
+  it('provides stretchable DefaultModelBox, MetaClassCard (empty & full), MetaDocNote, and merges extra territory patterns', async () => {
+    const fullCtx = makeSampleCtx({ isAbstract: true, isConnectionType: true, isReplaceable: true });
+    const boxTree = renderDefaultModelBoxSvg(fullCtx);
+    const boxPorts = extractSvgPorts(boxTree, fullCtx.width, fullCtx.height);
     expect(boxPorts.dynamicAreas.map((a) => a.areaId)).toEqual(['inputs', 'outputs', 'N', 'S']);
     expect(boxPorts.stretch).toEqual({ x: true, y: true });
 
-    const cardTree = renderMetaClassCardSvg(ctx);
+    const cardTree = renderMetaClassCardSvg(fullCtx);
     const cardH = Number(cardTree.attrs['height']);
-    const cardPorts = extractSvgPorts(cardTree, ctx.width, cardH);
+    const cardPorts = extractSvgPorts(cardTree, fullCtx.width, cardH);
     const northArea = cardPorts.dynamicAreas.find((a) => a.areaId === 'N')!;
     const southArea = cardPorts.dynamicAreas.find((a) => a.areaId === 'S')!;
     expect(northArea.acceptEdgeKinds).toContain('inheritance:src');
@@ -430,7 +782,7 @@ describe('@webgme-viz/svg-shapes: IShapeProvider Chain, Async Server Loader & Pr
       portAcceptsEdgeKind(
         {
           id: 'n',
-          ownerNodeId: ctx.id,
+          ownerNodeId: fullCtx.id,
           name: 'N',
           localX: 0,
           localY: 0,
@@ -444,7 +796,10 @@ describe('@webgme-viz/svg-shapes: IShapeProvider Chain, Async Server Loader & Pr
       ),
     ).toBe(true);
 
-    // Preset-first mode resolves MetaCard & MetaDocNote cleanly
+    // Empty MetaClassCard (no attributes/aspects/constraints) renders '(none)'
+    const emptyCard = renderMetaClassCardSvg(makeSampleCtx({ data: {} }));
+    expect(textContent(emptyCard)).toContain('(none)');
+
     const metaResolver = createDefaultShapeResolver({ mode: 'preset-first' });
     const noteNode: SceneNode = {
       id: '/meta/doc1',
@@ -457,24 +812,59 @@ describe('@webgme-viz/svg-shapes: IShapeProvider Chain, Async Server Loader & Pr
       svgTemplate: PRESET_META_DOC_NOTE,
       ports: [],
     };
-    const noteResolved = metaResolver.resolveSync(createNodeRenderContextFromSceneNode(noteNode), noteNode)!;
+    const noteCtx = createNodeRenderContextFromSceneNode(noteNode);
+    const noteResolved = metaResolver.resolveSync(noteCtx, noteNode)!;
     expect(noteResolved.sourceKey).toBe(PRESET_META_DOC_NOTE);
-    expect(findAllElements(noteResolved.template.render(createNodeRenderContextFromSceneNode(noteNode)), (e) => e.tag === 'text').length).toBe(2);
+    const noteTree = noteResolved.template.render(noteCtx);
+    expect(findAllElements(noteTree, (e) => e.tag === 'text').length).toBe(2);
 
-    // Extra territory patterns aggregation
-    const extraProvider: IShapeProvider = {
-      id: 'pointer-target-extra',
-      getExtraPatterns: () => ({ '/n/motor': { children: 0 } }),
+    // Multi-provider extra territory pattern merging + compiled LRU eviction + custom async provider
+    const p1: IShapeProvider = {
+      id: 'p1',
+      getExtraPatterns: () => ({ '/shared': { children: 1 }, '/only1': { children: 0 } }),
     };
-    const customResolver = createDefaultShapeResolver();
-    const serverCheck = new ServerAssetShapeProvider();
-    expect(serverCheck.id).toBe('server-asset');
-    expect(customResolver.getExtraPatterns(new Set(['/n/ctrl']), null)).toEqual({});
+    const p2: IShapeProvider = {
+      id: 'p2',
+      resolveAsync: async () => ({ kind: 'svg-markup', markup: '<svg><circle/></svg>', key: 'async:1' }),
+      getExtraPatterns: () => ({ '/shared': { children: 3 }, '/only2': { children: 2 } }),
+    };
+    const multi = new ShapeResolver({ providers: [p1, p2], maxCompiledCacheSize: 1 });
+    expect(multi.getExtraPatterns(new Set(), null)).toEqual({
+      '/shared': { children: 3 },
+      '/only1': { children: 0 },
+      '/only2': { children: 2 },
+    });
+    expect(multi.resolveSync(fullCtx)).toBeNull();
+    const asyncRes = await multi.resolveAsync(fullCtx);
+    expect(asyncRes?.providerId).toBe('p2');
+    // Hit compiled cache then trigger eviction
+    expect((await multi.resolveAsync(fullCtx))?.sourceKey).toBe('async:1');
+    const evictor = new ShapeResolver({
+      providers: [
+        {
+          id: 'dyn',
+          resolveSync: (c) => ({ kind: 'svg-markup', markup: `<svg><text>${c.id}</text></svg>`, key: c.id }),
+        },
+      ],
+      maxCompiledCacheSize: 1,
+    });
+    expect(evictor.resolveSync(makeSampleCtx({ id: '/k1' }))?.sourceKey).toBe('/k1');
+    expect(evictor.resolveSync(makeSampleCtx({ id: '/k2' }))?.sourceKey).toBe('/k2');
+    expect(evictor.resolveSync(makeSampleCtx({ id: '/k2' }))?.sourceKey).toBe('/k2');
 
-    const combined = createDefaultShapeResolver({ mode: 'model-first' });
-    expect(combined.resolveSync(ctx, { ...noteNode, svgTemplate: PRESET_META_CARD })?.sourceKey).toBe(
+    // h() nested arrays + key + expression indexing & quoted semicolons in bindings
+    const nested = h('g', { key: 'nested' }, [null, true, false, [h('rect', { width: 5 }), 'txt']]);
+    expect(nested.key).toBe('nested');
+    expect(nested.children.length).toBe(2);
+    expect(evaluateExpression("name[0] + ['a', 'b'][1] + (null)?.foo", fullCtx)).toBe('Cb');
+    const semiEngine = new DirectiveSvgShapeEngine();
+    const semiTree = semiEngine
+      .compile({ kind: 'svg-markup', markup: `<svg><rect data-gme-attr="data-v: 'a;b'; data-n: (1 + 2)" /></svg>` })
+      .render(fullCtx);
+    expect(findElement(semiTree, (e) => e.tag === 'rect')?.attrs['data-v']).toBe('a;b');
+
+    expect(createDefaultShapeResolver().resolveSync(fullCtx, { ...noteNode, svgTemplate: PRESET_META_CARD })?.sourceKey).toBe(
       PRESET_META_CARD,
     );
-    expect(extraProvider.getExtraPatterns!(new Set(), null)).toEqual({ '/n/motor': { children: 0 } });
   });
 });

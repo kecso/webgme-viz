@@ -62,11 +62,15 @@ interface NodeDomEntry {
   portsContainer: SVGGElement;
 }
 
+const BaseHTMLElement = (
+  typeof HTMLElement !== 'undefined' ? HTMLElement : class {}
+) as typeof HTMLElement;
+
 /**
  * Pure-SVG Web Component `<gme-diagram-canvas>` with zero UI framework dependencies.
  * Works identically inside React, Vue, Svelte, Angular, Vanilla JS, and classic WebGME.
  */
-export class GmeDiagramCanvasElement extends HTMLElement {
+export class GmeDiagramCanvasElement extends BaseHTMLElement {
   private svg!: SVGSVGElement;
   private gridPattern!: SVGPatternElement;
   private viewportGroup!: SVGGElement;

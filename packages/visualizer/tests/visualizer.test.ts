@@ -1,11 +1,15 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { SideMask } from '@webgme-viz/diagram-core';
+import { StraightRouter } from '@webgme-viz/routing-core';
 import {
   TERRITORY_EVENT_COMPLETE,
+  TERRITORY_EVENT_INCOMPLETE,
   TERRITORY_EVENT_LOAD,
+  TERRITORY_EVENT_UNLOAD,
   TERRITORY_EVENT_UPDATE,
   TerritoryController,
   WebGMEVisualizer,
+  mergeTerritoryPatterns,
   type GmeClientLike,
   type GmeNodeLike,
   type INodeScope,
@@ -39,6 +43,7 @@ class MockGmeClient implements GmeClientLike {
   private loadedInClient = new Set<string>();
   private callbacks = new Map<string, (events: TerritoryEvent[]) => void>();
   public updateLog: TerritoryPatterns[] = [];
+  public readOnly = false;
   private nextId = 1;
 
   put(node: GmeNodeLike): void {
@@ -79,22 +84,88 @@ class MockGmeClient implements GmeClientLike {
     cb(events);
   }
 
-  triggerUpdate(territoryId: string, nodeId: string): void {
-    const cb = this.callbacks.get(territoryId);
-    cb?.([
-      { eid: nodeId, etype: TERRITORY_EVENT_UPDATE },
-      { eid: null, etype: TERRITORY_EVENT_COMPLETE },
-    ]);
+  emitRaw(territoryId: string, events: TerritoryEvent[]): void {
+    this.callbacks.get(territoryId)?.(events);
   }
 
   getNode(nodeId: string): GmeNodeLike | null {
     if (!this.loadedInClient.has(nodeId)) return null;
     return this.nodes.get(nodeId) ?? null;
   }
+
+  isProjectReadOnly(): boolean {
+    return this.readOnly;
+  }
 }
 
 describe('@webgme-viz/visualizer: TerritoryController & Pluggable INodeScope', () => {
-  it('handles 2-stage reactive MetaSheet pattern expansion without duplicate renders', async () => {
+  it('merges territory patterns taking max children depth and handles empty, incomplete, unload, and shape extra patterns', async () => {
+    expect(mergeTerritoryPatterns({ '/a': { children: 1 } }, { '/a': { children: 3 }, '/b': { children: 0 } })).toEqual({
+      '/a': { children: 3 },
+      '/b': { children: 0 },
+    });
+    expect(mergeTerritoryPatterns({ '/a': { children: 1 } })).toEqual({ '/a': { children: 1 } });
+
+    const client = new MockGmeClient();
+    client.put(createMockNode('/a', { name: 'A' }));
+    client.put(createMockNode('/extra', { name: 'Extra' }));
+
+    const statuses: string[] = [];
+    const batches: Array<{ loaded: number; unloaded: number }> = [];
+
+    let returnEmpty = true;
+    const scope: INodeScope = {
+      id: 'dynamic-scope',
+      resolvePatterns: () => (returnEmpty ? {} : { '/a': { children: 0 } }),
+      project: () => ({ nodes: [], edges: [] }),
+      applyIntent: () => {},
+    };
+
+    const ctrl = new TerritoryController(
+      client,
+      scope,
+      { activeObjectId: null, activeTabId: null },
+      {
+        maxExpansionDepth: 2,
+        shapeContributor: {
+          getExtraPatterns: (loaded) => (loaded.has('/a') ? { '/extra': { children: 0 } } : {}),
+        },
+        onStatusChange: (s) => statuses.push(s),
+        onBatchReady: (b) => batches.push({ loaded: b.loadedIds.size, unloaded: b.unloadedIds.size }),
+      },
+    );
+
+    ctrl.start();
+    ctrl.start(); // idempotent
+    expect(ctrl.getStatus()).toBe('ready');
+    expect(batches).toEqual([{ loaded: 0, unloaded: 0 }]);
+
+    // Switch to non-empty context -> loads /a, then shapeContributor expands to /extra
+    returnEmpty = false;
+    ctrl.setContext({ activeObjectId: '/a' });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(ctrl.getLoadedIds().has('/extra')).toBe(true);
+    expect(Object.keys(ctrl.getActivePatterns()).sort()).toEqual(['/a', '/extra']);
+
+    // Simulate INCOMPLETE, UPDATE, UNLOAD, empty event batches
+    client.emitRaw('t_1', []);
+    client.emitRaw('t_1', [{ eid: null, etype: TERRITORY_EVENT_INCOMPLETE }]);
+    client.emitRaw('t_1', [
+      { eid: '/a', etype: TERRITORY_EVENT_UPDATE },
+      { eid: '/extra', etype: TERRITORY_EVENT_UNLOAD },
+      { eid: null, etype: TERRITORY_EVENT_COMPLETE },
+    ]);
+    expect(batches.at(-1)?.unloaded).toBe(1);
+
+    ctrl.refreshPatterns();
+    ctrl.destroy();
+    expect(ctrl.getStatus()).toBe('idle');
+    expect(statuses).toContain('loading');
+  });
+
+  it('handles 2-stage reactive MetaSheet pattern expansion without duplicate renders and guards expansion depth', async () => {
     const client = new MockGmeClient();
     client.put(
       createMockNode('', {
@@ -105,7 +176,6 @@ describe('@webgme-viz/visualizer: TerritoryController & Pluggable INodeScope', (
     client.put(createMockNode('/m1', { parentId: '', name: 'Block' }));
     client.put(createMockNode('/m2', { parentId: '', name: 'Port' }));
 
-    // A 2-stage scope: Stage 1 loads ROOT -> Stage 2 expands to all members of MetaSheet1
     const metaScope: INodeScope = {
       id: 'meta-sheet-scope',
       resolvePatterns(ctx, c) {
@@ -140,34 +210,41 @@ describe('@webgme-viz/visualizer: TerritoryController & Pluggable INodeScope', (
       client,
       metaScope,
       { activeObjectId: '', activeTabId: 'MetaSheet1' },
-      {
-        onBatchReady: (b) => readyBatches.push(b.loadedIds.size),
-      },
+      { onBatchReady: (b) => readyBatches.push(b.loadedIds.size) },
     );
 
     ctrl.start();
-    // Allow microtask Stage-2 updateTerritory to flush
     await Promise.resolve();
     await Promise.resolve();
 
-    // Two updateTerritory calls: Stage 1 ({ '': { children: 0 } }), Stage 2 (+ /m1, /m2)
     expect(client.updateLog.length).toBe(2);
     expect(Object.keys(client.updateLog[0]!)).toEqual(['']);
     expect(Object.keys(client.updateLog[1]!).sort()).toEqual(['', '/m1', '/m2']);
-    // Only emitted ready ONCE after Stage 2 stabilized (no flicker!)
     expect(readyBatches).toEqual([3]);
     expect(ctrl.getStatus()).toBe('ready');
 
+    // Runaway expansion scope stops at maxExpansionDepth
+    let counter = 0;
+    const runawayScope: INodeScope = {
+      id: 'runaway',
+      resolvePatterns: () => ({ [`/step_${counter++}`]: { children: 0 } }),
+      project: () => ({ nodes: [], edges: [] }),
+      applyIntent: () => {},
+    };
+    ctrl.setScope(runawayScope);
+    client.emitRaw('t_1', [{ eid: '/x', etype: TERRITORY_EVENT_LOAD }]);
+    await Promise.resolve();
     ctrl.destroy();
   });
 
-  it('orchestrates WebGMEVisualizer end-to-end with meta-aware helpers and external DnD', async () => {
+  it('orchestrates WebGMEVisualizer end-to-end with meta-aware helpers, reconnection, tabs, routers, search, and guardrails', async () => {
     const client = new MockGmeClient();
     client.put(createMockNode('/model', { name: 'System', children: ['/model/a', '/model/b'] }));
     client.put(createMockNode('/model/a', { parentId: '/model', name: 'Producer' }));
     client.put(createMockNode('/model/b', { parentId: '/model', name: 'Consumer' }));
 
     const droppedActions: string[] = [];
+    const appliedIntents: string[] = [];
 
     const scope: INodeScope = {
       id: 'model-scope',
@@ -212,12 +289,21 @@ describe('@webgme-viz/visualizer: TerritoryController & Pluggable INodeScope', (
                   },
                 ]
               : [],
+          tabs: [{ id: 'All', title: 'All' }, { id: 'Tab2', title: 'Tab2' }],
+          activeTabId: 'All',
         };
       },
-      applyIntent() {},
+      applyIntent(intent) {
+        appliedIntents.push(intent.type);
+      },
       filterValidConnectionTargets(src, candidates) {
-        // Only allow connecting from /model/a/p to /model/b/p
         return candidates.filter((c) => c.portId === '/model/b/p' && c.portId !== src.portId);
+      },
+      filterValidReconnectionTargets(_edgeId, _end, candidates) {
+        return candidates.filter((c) => c.nodeId === '/model/b');
+      },
+      getPossibleConnectionTypes() {
+        return [{ id: '/meta/Sig', label: 'Signal' }];
       },
       queryDropActions(payload, target) {
         if (target.kind === 'canvas' && payload.items.length > 0) {
@@ -228,8 +314,14 @@ describe('@webgme-viz/visualizer: TerritoryController & Pluggable INodeScope', (
       executeDropAction(action, payload) {
         droppedActions.push(`${action.effect}:${payload.items.join(',')}`);
       },
+      searchNode(node, q) {
+        return node.name.toLowerCase().includes(q);
+      },
+      canDragNode: (id) => id === '/model/a',
+      canCopyNode: (id) => id === '/model/a',
     };
 
+    const metricsSpy = vi.fn();
     const viz = new WebGMEVisualizer({
       client,
       flavor: {
@@ -243,19 +335,77 @@ describe('@webgme-viz/visualizer: TerritoryController & Pluggable INodeScope', (
         },
       },
       initialContext: { activeObjectId: '/model' },
+      onRouteMetrics: metricsSpy,
     });
 
     viz.start();
     await new Promise((r) => setTimeout(r, 10));
 
+    expect(viz.getFlavor().id).toBe('model-editor');
+    expect(viz.getContext().activeObjectId).toBe('/model');
     expect(viz.engine.getNodes().length).toBe(2);
     expect(viz.engine.getEdge('/model/conn1')?.routedPoints?.length).toBeGreaterThanOrEqual(2);
+    expect(metricsSpy).toHaveBeenCalled();
 
-    // Meta-aware connection highlighting
+    // Hot-swap router
+    viz.setRouter(new StraightRouter());
+    await new Promise((r) => setTimeout(r, 5));
+
+    // Meta-aware connection & reconnection & choices
     const draft = viz.startConnectionFrom({ nodeId: '/model/a', portId: '/model/a/p' }, { x: 140, y: 80 });
     expect(Array.from(draft.validTargetKeys)).toEqual(['/model/b::/model/b/p']);
+    expect(viz.startReconnect('/model/conn1', 'dst', { x: 200, y: 80 })?.mode).toBe('reconnect-dst');
+    expect(
+      viz.getPossibleConnectionTypes({ nodeId: '/model/a' }, { nodeId: '/model/b' }),
+    ).toEqual([{ id: '/meta/Sig', label: 'Signal' }]);
 
-    // Standardized cross-widget drop evaluation & execution
+    // Search & guardrails
+    expect(viz.search('prod')).toEqual(['/model/a']);
+    expect(viz.canDragNode('/model/a')).toBe(true);
+    expect(viz.canDragNode('/model/b')).toBe(false);
+    expect(viz.canCopyNode('/model/a')).toBe(true);
+
+    // selectTab intent updates context
+    viz.engine.dispatchIntent({ type: 'selectTab', tabId: 'Tab2' });
+    expect(viz.getContext().activeTabId).toBe('Tab2');
+    expect(appliedIntents).toContain('selectTab');
+
+    // Swap flavor with allowDragCopy: true and minimal scope (default hooks)
+    viz.setFlavor({
+      id: 'minimal',
+      scope: {
+        id: 'min',
+        resolvePatterns: () => ({}),
+        project: () => ({ nodes: [], edges: [] }),
+        applyIntent: () => {},
+      },
+      capabilities: {
+        allowRotation: false,
+        connectToConnection: false,
+        allowDragCopy: true,
+        editableTabs: false,
+      },
+    });
+    expect(viz.canCopyNode('/model/a')).toBe(true);
+    expect(viz.canDragNode('/model/a')).toBe(true);
+    expect(viz.startConnectionFrom({ nodeId: '/a' }, { x: 0, y: 0 }).mode).toBe('create');
+    expect(viz.startReconnect('/missing', 'src', { x: 0, y: 0 })).toBeNull();
+    viz.engine.readOnly = true;
+    expect(viz.canDragNode('/model/a')).toBe(false);
+    expect(viz.getPossibleConnectionTypes({ nodeId: '/a' }, { nodeId: '/b' })).toEqual([]);
+    expect(viz.evaluateDrop({ version: 1, items: ['/x'], effects: ['DRAG_COPY'] }, { kind: 'canvas', worldPos: { x: 0, y: 0 } }).accepted).toBe(false);
+
+    // Switch back via setScope, test throwing router is caught cleanly, and execute drop
+    viz.engine.readOnly = false;
+    viz.setScope(scope);
+    viz.setRouter({
+      id: 'failing-router',
+      capabilities: { obstacleAvoidance: false, orthogonal: false, incremental: false, customWaypoints: false },
+      route: () => Promise.reject(new Error('cancelled')),
+      dispose: () => {},
+    });
+    await new Promise((r) => setTimeout(r, 5));
+
     const payload = { version: 1 as const, items: ['/meta/Sensor'], effects: ['DRAG_CREATE_INSTANCE' as const] };
     const fb = viz.evaluateDrop(payload, { kind: 'canvas', worldPos: { x: 100, y: 200 } });
     expect(fb.accepted).toBe(true);

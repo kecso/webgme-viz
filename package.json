@@ -12,10 +12,12 @@
     "build": "pnpm -r --filter './packages/*' build",
     "typecheck": "pnpm -r typecheck",
     "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
     "test:watch": "vitest",
     "dev:playground": "pnpm --filter @webgme-viz/playground dev"
   },
   "devDependencies": {
+    "@vitest/coverage-v8": "^3.2.7",
     "tsup": "^8.4.0",
     "typescript": "^5.8.2",
     "vite": "^6.2.0",

@@ -1,0 +1,30 @@
+{
+  "name": "@webgme-viz/adapter-webgme-classic",
+  "version": "0.1.0",
+  "description": "Drop-in classic WebGME PanelBaseWithHeader / IActivePanel / DropTarget / Visualizers.json adapter with dual ESM + CJS + AMD/UMD builds",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    },
+    "./amd": "./dist/webgme-viz-classic.amd.js"
+  },
+  "dependencies": {
+    "@webgme-viz/diagram-canvas": "workspace:*",
+    "@webgme-viz/diagram-core": "workspace:*",
+    "@webgme-viz/flavor-model": "workspace:*",
+    "@webgme-viz/routing-core": "workspace:*",
+    "@webgme-viz/svg-shapes": "workspace:*",
+    "@webgme-viz/visualizer": "workspace:*"
+  },
+  "scripts": {
+    "build": "tsup src/index.ts --format esm,cjs --dts --sourcemap --clean && tsup src/index.ts --format iife --global-name WebGmeVizClassic --out-dir dist/amd-tmp --no-splitting --minify && node -e \"const fs=require('fs');const code=fs.readFileSync('dist/amd-tmp/index.global.js','utf8');const umd='(function(root,factory){if(typeof define===\\'function\\'&&define.amd){define([],factory);}else if(typeof module===\\'object\\'&&module.exports){module.exports=factory();}else{root.WebGmeVizClassic=factory();}}(typeof self!==\\'undefined\\'?self:this,function(){'+code+'return WebGmeVizClassic;}));\\n';fs.writeFileSync('dist/webgme-viz-classic.amd.js',umd);fs.rmSync('dist/amd-tmp',{recursive:true,force:true});\"",
+    "typecheck": "tsc --noEmit"
+  }
+}
