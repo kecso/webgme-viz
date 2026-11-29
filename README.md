@@ -15,10 +15,11 @@ A compact, framework-agnostic, **pure-SVG visualization engine** refreshing WebG
 ## Workspace Packages
 
 - [`packages/diagram-core`](packages/diagram-core) (`@webgme-viz/diagram-core`): Headless scene engine, camera/viewport, selection, alignment, highlight/search, meta-aware connection drawing session, fixed/dynamic port solver, and standardized cross-widget DnD protocol.
+- [`packages/svg-shapes`](packages/svg-shapes) (`@webgme-viz/svg-shapes`): Dynamic node-aware SVG shape engine (`IShapeProvider` chain, async server asset loader with LRU caching, CSP-safe Tier 1 `data-gme-*` directive evaluator, Tier 2 keyed `svg` template renderer, analytical SVG transforms/port discovery, and stretchable default Model/Meta presets).
 - [`packages/routing-core`](packages/routing-core) (`@webgme-viz/routing-core`): `IRouteEngine` contract, zero-copy TypedArray codec, Worker/WASM bridge with epoch cancellation, sync Straight/Bezier/Orthogonal micro-routers, and SVG path + jump-crossing post-processor.
 - [`packages/visualizer`](packages/visualizer) (`@webgme-viz/visualizer`): Unified `WebGMEVisualizer`, visualizer-owned `TerritoryController` (1-stage & multi-stage pattern expansion), and `INodeScope` contract.
-- [`packages/diagram-canvas`](packages/diagram-canvas) (`@webgme-viz/diagram-canvas`): `<gme-diagram-canvas>` zero-dep pure-SVG Web Component + `themes/webgme-classic.css`.
-- [`apps/playground`](apps/playground): Interactive browser sandbox demonstrating pure-SVG nodes with fixed/dynamic ports, meta-aware connection endpoint highlighting, external cross-widget drag-and-drop, pure-SVG MetaEditor UML class cards, and hot-swappable JS/Worker routers.
+- [`packages/diagram-canvas`](packages/diagram-canvas) (`@webgme-viz/diagram-canvas`): `<gme-diagram-canvas>` zero-dep pure-SVG Web Component with fine-grained keyed SVG DOM patching + `themes/webgme-classic.css`.
+- [`apps/playground`](apps/playground): Interactive browser sandbox demonstrating Tier 1 dynamic SVG gauges & fixed/dynamic ports (`expand`/`compress`/`cluster`), meta-aware connection endpoint highlighting, external cross-widget drag-and-drop, pure-SVG MetaEditor UML class cards + notes, and hot-swappable JS/Worker routers.
 
 ## Documentation
 

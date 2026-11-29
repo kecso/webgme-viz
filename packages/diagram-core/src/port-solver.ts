@@ -22,7 +22,11 @@ export interface DynamicPortAreaSpec {
   direction?: CardinalSide | 'normal' | number;
   spacing?: number;
   minSpacing?: number;
+  /** Pitch threshold below which dynamic port labels auto-hide under 'compress' overflow (default 12) */
+  minLabelSpacing?: number;
   overflow?: PortOverflowPolicy;
+  /** Optional SVG <defs> template reference (e.g. '#pin-tpl') */
+  templateId?: string;
   defaultMatch?: PortMatcherRule;
   acceptEdgeKinds?: string[];
 }
@@ -76,6 +80,8 @@ export interface PortSolverResult {
   recommendedSize: { w: number; h: number };
   /** Number of overflowed ports per area when `overflow: 'cluster'` is active */
   overflowCounts: Record<string, number>;
+  /** Anchor coordinates for '+N' cluster badges when `overflow: 'cluster'` is active */
+  overflowAnchors: Record<string, Point>;
 }
 
 export function directionToAngleAndMask(
@@ -270,6 +276,7 @@ export function solveNodePorts(input: PortSolverInput): PortSolverResult {
 
   const ports: ScenePort[] = [];
   const overflowCounts: Record<string, number> = {};
+  const overflowAnchors: Record<string, Point> = {};
   let recommendedW = nodeWidth;
   let recommendedH = nodeHeight;
   const centroid: Point = { x: nodeWidth / 2, y: nodeHeight / 2 };
@@ -294,6 +301,7 @@ export function solveNodePorts(input: PortSolverInput): PortSolverResult {
         metaType: child.metaType,
         svgIcon: child.svgIcon,
         unused: false,
+        tooltip: child.displayName ?? child.name,
       });
     } else if (slot.unusedPolicy && slot.unusedPolicy !== 'hide') {
       ports.push({
@@ -309,6 +317,7 @@ export function solveNodePorts(input: PortSolverInput): PortSolverResult {
         slotOrAreaId: slot.slotId,
         acceptEdgeKinds: slot.acceptEdgeKinds,
         unused: true,
+        tooltip: slot.slotId,
       });
     }
   }
@@ -332,6 +341,7 @@ export function solveNodePorts(input: PortSolverInput): PortSolverResult {
     const layout = area.layout ?? 'distribute';
     const spacing = area.spacing ?? 18;
     const minSpacing = area.minSpacing ?? 10;
+    const minLabelSpacing = area.minLabelSpacing ?? 12;
     const overflow = area.overflow ?? 'compress';
     const guideLen = polylineLength(area.guidePoints);
 
@@ -362,6 +372,8 @@ export function solveNodePorts(input: PortSolverInput): PortSolverResult {
         const maxCount = Math.max(1, Math.floor(guideLen / Math.max(minSpacing, 1)));
         if (areaChildren.length > maxCount) {
           overflowCounts[area.areaId] = areaChildren.length - maxCount;
+          const endSample = samplePolyline(effectiveGuidePoints, effectiveGuideLen, centroid);
+          overflowAnchors[area.areaId] = endSample.point;
           visibleChildren = areaChildren.slice(0, maxCount);
         }
       }
@@ -372,6 +384,7 @@ export function solveNodePorts(input: PortSolverInput): PortSolverResult {
       layout === 'distribute'
         ? effectiveGuideLen / (n + 1)
         : Math.min(spacing, effectiveGuideLen / Math.max(n, 1));
+    const hideLabel = overflow === 'compress' && n > 1 && effectivePitch < minLabelSpacing;
 
     for (let i = 0; i < n; i++) {
       const child = visibleChildren[i]!;
@@ -410,6 +423,9 @@ export function solveNodePorts(input: PortSolverInput): PortSolverResult {
         metaType: child.metaType,
         svgIcon: child.svgIcon,
         unused: false,
+        hideLabel,
+        templateId: area.templateId,
+        tooltip: child.displayName ?? child.name,
       });
     }
   }
@@ -418,6 +434,7 @@ export function solveNodePorts(input: PortSolverInput): PortSolverResult {
     ports,
     recommendedSize: { w: recommendedW, h: recommendedH },
     overflowCounts,
+    overflowAnchors,
   };
 }
 

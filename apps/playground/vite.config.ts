@@ -13,6 +13,10 @@ export default defineConfig({
         replacement: resolve(__dirname, '../../packages/diagram-core/src/index.ts'),
       },
       {
+        find: /^@webgme-viz\/svg-shapes$/,
+        replacement: resolve(__dirname, '../../packages/svg-shapes/src/index.ts'),
+      },
+      {
         find: /^@webgme-viz\/routing-core$/,
         replacement: resolve(__dirname, '../../packages/routing-core/src/index.ts'),
       },

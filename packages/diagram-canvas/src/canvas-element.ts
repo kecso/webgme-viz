@@ -20,6 +20,16 @@ import {
   computeSegmentCrossings,
   pointsToSvgPath,
 } from '@webgme-viz/routing-core';
+import {
+  applyFixedPortsToSvgTree,
+  createDefaultShapeResolver,
+  createNodeRenderContextFromSceneNode,
+  extractSvgPorts,
+  patchSvgDom,
+  renderDefaultModelBoxSvg,
+  type PortOverflowBadge,
+  type ShapeResolver,
+} from '@webgme-viz/svg-shapes';
 import type { WebGMEVisualizer } from '@webgme-viz/visualizer';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -45,249 +55,11 @@ function escapeXml(str: string): string {
     .replace(/"/g, '&quot;');
 }
 
-function renderMetaClassCardSvg(node: SceneNode): SVGElement {
-  const g = svgEl('g', { class: 'gme-meta-card' });
-  const attrs = (node.data?.['attributes'] as Array<{ name: string; type: string }> | undefined) ?? [];
-  const aspects = (node.data?.['aspects'] as string[] | undefined) ?? [];
-  const constraints = (node.data?.['constraints'] as string[] | undefined) ?? [];
-
-  const headerH = 28;
-  const sectionH = 18;
-  const rowH = 17;
-  let y = headerH;
-
-  const totalH = Math.max(
-    node.h,
-    headerH +
-      sectionH +
-      Math.max(1, attrs.length) * rowH +
-      (aspects.length > 0 ? sectionH + aspects.length * rowH : 0) +
-      (constraints.length > 0 ? sectionH + constraints.length * rowH : 0) +
-      8,
-  );
-
-  // Outer card frame
-  g.appendChild(
-    svgEl('rect', {
-      x: 0,
-      y: 0,
-      width: node.w,
-      height: totalH,
-      rx: 3,
-      fill: node.color ?? 'var(--gme-node-fill, #fff)',
-      stroke: node.borderColor ?? 'var(--gme-node-stroke, #334155)',
-      'stroke-width': 1.5,
-      'stroke-dasharray': node.isAbstract ? '5,3' : 'none',
-    }),
-  );
-
-  // Header band
-  g.appendChild(
-    svgEl('rect', {
-      x: 0.75,
-      y: 0.75,
-      width: node.w - 1.5,
-      height: headerH - 1,
-      rx: 2,
-      fill: 'var(--gme-meta-header-fill, #dbeafe)',
-    }),
-  );
-
-  const title = svgEl('text', {
-    x: node.w / 2,
-    y: 18,
-    'text-anchor': 'middle',
-    'font-size': 12,
-    'font-weight': 600,
-    'font-style': node.isAbstract ? 'italic' : 'normal',
-    fill: node.textColor ?? 'var(--gme-node-text, #0f172a)',
-  });
-  title.textContent = node.displayName;
-  g.appendChild(title);
-
-  // Attributes section header + interactive '+' SVG trigger
-  g.appendChild(
-    svgEl('line', {
-      x1: 0,
-      y1: y,
-      x2: node.w,
-      y2: y,
-      stroke: '#94a3b8',
-      'stroke-width': 1,
-    }),
-  );
-  const attrHdr = svgEl('text', {
-    x: 8,
-    y: y + 13,
-    'font-size': 10,
-    'font-weight': 700,
-    fill: '#475569',
-  });
-  attrHdr.textContent = 'ATTRIBUTES';
-  g.appendChild(attrHdr);
-
-  const addBtn = svgEl('g', {
-    class: 'gme-svg-action',
-    'data-gme-action': 'add-attribute',
-    cursor: 'pointer',
-  });
-  addBtn.appendChild(
-    svgEl('rect', { x: node.w - 22, y: y + 2, width: 16, height: 14, rx: 2, fill: '#e2e8f0' }),
-  );
-  const plus = svgEl('text', {
-    x: node.w - 14,
-    y: y + 13,
-    'text-anchor': 'middle',
-    'font-size': 12,
-    'font-weight': 700,
-    fill: '#1e293b',
-  });
-  plus.textContent = '+';
-  addBtn.appendChild(plus);
-  g.appendChild(addBtn);
-  y += sectionH;
-
-  if (attrs.length === 0) {
-    const empty = svgEl('text', { x: 10, y: y + 12, 'font-size': 10, fill: '#94a3b8' });
-    empty.textContent = '(none)';
-    g.appendChild(empty);
-    y += rowH;
-  } else {
-    for (const a of attrs) {
-      const row = svgEl('text', {
-        x: 10,
-        y: y + 12,
-        'font-size': 11,
-        fill: '#1e293b',
-        'data-gme-action': `edit-attribute:${a.name}`,
-        cursor: 'pointer',
-      });
-      row.textContent = `${a.name}: ${a.type}`;
-      g.appendChild(row);
-      y += rowH;
-    }
-  }
-
-  if (aspects.length > 0) {
-    g.appendChild(
-      svgEl('line', { x1: 0, y1: y, x2: node.w, y2: y, stroke: '#cbd5e1', 'stroke-width': 1 }),
-    );
-    const hdr = svgEl('text', {
-      x: 8,
-      y: y + 13,
-      'font-size': 10,
-      'font-weight': 700,
-      fill: '#475569',
-    });
-    hdr.textContent = 'ASPECTS';
-    g.appendChild(hdr);
-    y += sectionH;
-    for (const asp of aspects) {
-      const row = svgEl('text', { x: 10, y: y + 12, 'font-size': 11, fill: '#334155' });
-      row.textContent = `• ${asp}`;
-      g.appendChild(row);
-      y += rowH;
-    }
-  }
-
-  if (constraints.length > 0) {
-    g.appendChild(
-      svgEl('line', { x1: 0, y1: y, x2: node.w, y2: y, stroke: '#cbd5e1', 'stroke-width': 1 }),
-    );
-    const hdr = svgEl('text', {
-      x: 8,
-      y: y + 13,
-      'font-size': 10,
-      'font-weight': 700,
-      fill: '#475569',
-    });
-    hdr.textContent = 'CONSTRAINTS';
-    g.appendChild(hdr);
-    y += sectionH;
-    for (const c of constraints) {
-      const row = svgEl('text', { x: 10, y: y + 12, 'font-size': 11, fill: '#334155' });
-      row.textContent = `⚡ ${c}`;
-      g.appendChild(row);
-      y += rowH;
-    }
-  }
-
-  return g;
-}
-
-function renderDefaultBoxSvg(node: SceneNode): SVGElement {
-  const g = svgEl('g', { class: 'gme-default-box' });
-  g.appendChild(
-    svgEl('rect', {
-      x: 0,
-      y: 0,
-      width: node.w,
-      height: node.h,
-      rx: 4,
-      fill: node.color ?? 'var(--gme-node-fill, #f5f5f5)',
-      stroke: node.borderColor ?? 'var(--gme-node-stroke, #333333)',
-      'stroke-width': 1.5,
-      'stroke-dasharray': node.isAbstract ? '5,3' : 'none',
-    }),
-  );
-  g.appendChild(
-    svgEl('rect', {
-      x: 0.75,
-      y: 0.75,
-      width: node.w - 1.5,
-      height: 22,
-      rx: 3,
-      fill: 'var(--gme-node-header-fill, #e6ecf5)',
-    }),
-  );
-  const label = svgEl('text', {
-    x: node.w / 2,
-    y: 15,
-    'text-anchor': 'middle',
-    'font-size': 11,
-    'font-weight': 600,
-    'font-style': node.isAbstract ? 'italic' : 'normal',
-    fill: node.textColor ?? 'var(--gme-node-text, #1f2937)',
-  });
-  label.textContent = node.displayName;
-  g.appendChild(label);
-
-  if (node.isConnectionType) {
-    const badge = svgEl('text', {
-      x: node.w / 2,
-      y: 36,
-      'text-anchor': 'middle',
-      'font-size': 9,
-      fill: '#64748b',
-    });
-    badge.textContent = '<< Connection >>';
-    g.appendChild(badge);
-  }
-  return g;
-}
-
-function parseSanitizedSvgFragment(markup: string): SVGElement | null {
-  try {
-    const parser = new DOMParser();
-    const doc = parser.parseFromString(markup, 'image/svg+xml');
-    const root = doc.documentElement;
-    if (!root || root.tagName.toLowerCase() !== 'svg') return null;
-
-    // Strip scripts and inline event handlers
-    for (const bad of Array.from(root.querySelectorAll('script, foreignObject'))) {
-      bad.remove();
-    }
-    for (const el of Array.from(root.querySelectorAll('*'))) {
-      for (const attr of Array.from(el.attributes)) {
-        if (attr.name.toLowerCase().startsWith('on') || attr.value.trim().toLowerCase().startsWith('javascript:')) {
-          el.removeAttribute(attr.name);
-        }
-      }
-    }
-    return document.importNode(root, true) as unknown as SVGElement;
-  } catch {
-    return null;
-  }
+interface NodeDomEntry {
+  group: SVGGElement;
+  bodyContainer: SVGGElement;
+  selectionRing: SVGRectElement;
+  portsContainer: SVGGElement;
 }
 
 /**
@@ -305,7 +77,10 @@ export class GmeDiagramCanvasElement extends HTMLElement {
 
   private engine: DiagramEngine | null = null;
   private visualizer: WebGMEVisualizer | null = null;
+  private shapeResolver: ShapeResolver = createDefaultShapeResolver();
+  private unsubShapeLoaded: (() => void) | null = null;
   private unsubs: Array<() => void> = [];
+  private nodeDomCache = new Map<string, NodeDomEntry>();
 
   private dragState:
     | { kind: 'pan'; startScreen: Point; origTx: number; origTy: number }
@@ -513,6 +288,19 @@ export class GmeDiagramCanvasElement extends HTMLElement {
     this.svg.appendChild(defs);
   }
 
+  setShapeResolver(resolver: ShapeResolver): void {
+    this.unsubShapeLoaded?.();
+    this.shapeResolver = resolver;
+    this.unsubShapeLoaded = this.shapeResolver.onShapeLoaded(() => {
+      this.render();
+    });
+    this.render();
+  }
+
+  getShapeResolver(): ShapeResolver {
+    return this.shapeResolver;
+  }
+
   attachVisualizer(visualizer: WebGMEVisualizer): void {
     this.visualizer = visualizer;
     this.attachEngine(visualizer.engine);
@@ -521,6 +309,9 @@ export class GmeDiagramCanvasElement extends HTMLElement {
   attachEngine(engine: DiagramEngine): void {
     this.detach();
     this.engine = engine;
+    this.unsubShapeLoaded = this.shapeResolver.onShapeLoaded(() => {
+      this.render();
+    });
     this.unsubs = [
       engine.on('sceneChange', () => this.render()),
       engine.on('viewportChange', () => this.applyViewport()),
@@ -536,6 +327,9 @@ export class GmeDiagramCanvasElement extends HTMLElement {
   detach(): void {
     for (const u of this.unsubs) u();
     this.unsubs = [];
+    this.unsubShapeLoaded?.();
+    this.unsubShapeLoaded = null;
+    this.nodeDomCache.clear();
     this.engine = null;
   }
 
@@ -565,6 +359,27 @@ export class GmeDiagramCanvasElement extends HTMLElement {
       'patternTransform',
       `translate(${vp.tx % step} ${vp.ty % step})`,
     );
+  }
+
+  private getOrCreateNodeEntry(nodeId: string): NodeDomEntry {
+    let entry = this.nodeDomCache.get(nodeId);
+    if (!entry) {
+      const group = svgEl('g', { class: 'node-group', 'data-node-id': nodeId });
+      const bodyContainer = svgEl('g', { class: 'node-body' });
+      const selectionRing = svgEl('rect', {
+        class: 'selection-ring',
+        x: -3,
+        y: -3,
+        rx: 6,
+        fill: 'none',
+        'pointer-events': 'none',
+      });
+      const portsContainer = svgEl('g', { class: 'node-ports' });
+      group.append(bodyContainer, selectionRing, portsContainer);
+      entry = { group, bodyContainer, selectionRing, portsContainer };
+      this.nodeDomCache.set(nodeId, entry);
+    }
+    return entry;
   }
 
   private render(): void {
@@ -656,9 +471,18 @@ export class GmeDiagramCanvasElement extends HTMLElement {
       this.edgesLayer.appendChild(g);
     }
 
-    // 2. Render Nodes & Ports (100% Pure SVG)
-    this.nodesLayer.replaceChildren();
-    for (const node of nodes) {
+    // 2. Render Nodes & Ports via @webgme-viz/svg-shapes with Fine-Grained Keyed DOM Patching
+    const activeNodeIds = new Set(nodes.map((n) => n.id));
+    for (const [cachedId, cachedEntry] of this.nodeDomCache.entries()) {
+      if (!activeNodeIds.has(cachedId)) {
+        cachedEntry.group.remove();
+        this.nodeDomCache.delete(cachedId);
+      }
+    }
+
+    for (let idx = 0; idx < nodes.length; idx++) {
+      const node = nodes[idx]!;
+      const entry = this.getOrCreateNodeEntry(node.id);
       const classes = ['node-group'];
       if (selectedNodes.has(node.id)) classes.push('selected');
       if (searchMatches.has(node.id)) classes.push('search-match');
@@ -666,39 +490,38 @@ export class GmeDiagramCanvasElement extends HTMLElement {
         classes.push(dropFb.accepted ? 'drop-accept' : 'drop-reject');
       }
 
-      const g = svgEl('g', {
-        class: classes.join(' '),
-        'data-node-id': node.id,
-        transform: `translate(${node.x} ${node.y})${node.rotation ? ` rotate(${node.rotation} ${node.w / 2} ${node.h / 2})` : ''}`,
-      });
-
-      // Body: preset MetaCard, custom inline SVG, or default stretchable box
-      let body: SVGElement | null = null;
-      if (node.svgTemplate === 'preset:meta-card') {
-        body = renderMetaClassCardSvg(node);
-      } else if (node.svgTemplate && node.svgTemplate.trim().startsWith('<')) {
-        body = parseSanitizedSvgFragment(node.svgTemplate);
-      }
-      g.appendChild(body ?? renderDefaultBoxSvg(node));
-
-      // Selection / search / drop highlight frame
-      g.appendChild(
-        svgEl('rect', {
-          class: 'selection-ring',
-          x: -3,
-          y: -3,
-          width: node.w + 6,
-          height: node.h + 6,
-          rx: 6,
-          fill: 'none',
-          'pointer-events': 'none',
-        }),
+      entry.group.setAttribute('class', classes.join(' '));
+      entry.group.setAttribute(
+        'transform',
+        `translate(${node.x} ${node.y})${node.rotation ? ` rotate(${node.rotation} ${node.w / 2} ${node.h / 2})` : ''}`,
       );
 
-      // Node-level connector dot (shown when node itself is a valid connection endpoint)
+      // Resolve & render shape through @webgme-viz/svg-shapes (Tier 1 directives, Tier 2 svg``, or async asset)
+      const ctx = createNodeRenderContextFromSceneNode(node);
+      const resolved = this.shapeResolver.resolveSync(ctx, node);
+      const svgTree = resolved ? resolved.template.render(ctx) : renderDefaultModelBoxSvg(ctx);
+
+      // Bind fixed SVG port slots (`data-gme-port`) directly onto the evaluated SVG tree
+      const extracted = extractSvgPorts(svgTree, node.w, node.h);
+      if (extracted.fixedSlots.length > 0) {
+        applyFixedPortsToSvgTree(svgTree, node.ports, extracted.fixedSlots);
+      }
+      const embeddedFixedSlots = new Set(extracted.fixedSlots.map((s) => s.slotId));
+
+      // Fine-grained keyed DOM patch on the node's body container
+      const bodyEl = patchSvgDom(entry.bodyContainer, svgTree, document);
+      const renderedH = Number(svgTree.attrs['height']) || node.h;
+      const renderedW = Number(svgTree.attrs['width']) || node.w;
+
+      // Update selection / search / drop highlight frame
+      entry.selectionRing.setAttribute('width', String(Math.max(node.w, renderedW) + 6));
+      entry.selectionRing.setAttribute('height', String(Math.max(node.h, renderedH) + 6));
+
+      // Render ports + node-level valid-target dot + cluster overflow badges
+      entry.portsContainer.replaceChildren();
       const nodeEpKey = endpointKey({ nodeId: node.id });
       if (draft && validTargets.has(nodeEpKey)) {
-        g.appendChild(
+        entry.portsContainer.appendChild(
           svgEl('circle', {
             cx: node.w / 2,
             cy: node.h / 2,
@@ -709,15 +532,64 @@ export class GmeDiagramCanvasElement extends HTMLElement {
         );
       }
 
-      // Render Fixed & Dynamic Ports
       for (const port of node.ports) {
-        g.appendChild(this.renderPort(node, port, draft, validTargets));
+        const hasEmbeddedSlot =
+          port.kind === 'fixed' && port.slotOrAreaId !== undefined && embeddedFixedSlots.has(port.slotOrAreaId);
+        entry.portsContainer.appendChild(
+          this.renderPort(node, port, draft, validTargets, bodyEl, hasEmbeddedSlot),
+        );
       }
 
-      this.nodesLayer.appendChild(g);
+      // Render '+N' cluster overflow badges if present
+      const overflowBadges = node.data?.['portOverflowBadges'] as PortOverflowBadge[] | undefined;
+      if (Array.isArray(overflowBadges)) {
+        for (const badge of overflowBadges) {
+          entry.portsContainer.appendChild(this.renderOverflowBadge(badge));
+        }
+      }
+
+      // Keep DOM ordering synchronized without removing unchanged nodes
+      const currentAtIdx = this.nodesLayer.childNodes[idx];
+      if (currentAtIdx !== entry.group) {
+        this.nodesLayer.insertBefore(entry.group, currentAtIdx ?? null);
+      }
     }
 
     this.renderOverlay();
+  }
+
+  private renderOverflowBadge(badge: PortOverflowBadge): SVGGElement {
+    const g = svgEl('g', {
+      class: 'port-overflow-badge',
+      transform: `translate(${badge.anchor.x} ${badge.anchor.y})`,
+    });
+    g.appendChild(
+      svgEl('rect', {
+        x: -11,
+        y: -7,
+        width: 22,
+        height: 14,
+        rx: 7,
+        fill: '#f59e0b',
+        stroke: '#92400e',
+        'stroke-width': 1,
+      }),
+    );
+    const txt = svgEl('text', {
+      x: 0,
+      y: 3.5,
+      'text-anchor': 'middle',
+      'font-size': 9,
+      'font-weight': 700,
+      fill: '#ffffff',
+      'pointer-events': 'none',
+    });
+    txt.textContent = `+${badge.count}`;
+    g.appendChild(txt);
+    const title = svgEl('title');
+    title.textContent = `${badge.count} additional ports in '${badge.areaId}'`;
+    g.appendChild(title);
+    return g;
   }
 
   private renderPort(
@@ -725,6 +597,8 @@ export class GmeDiagramCanvasElement extends HTMLElement {
     port: ScenePort,
     draft: ConnectionDraftState | null,
     validTargets: ReadonlySet<string>,
+    bodyEl: SVGElement,
+    hasEmbeddedSlot: boolean,
   ): SVGGElement {
     const pg = svgEl('g', {
       class: 'port-group',
@@ -734,6 +608,10 @@ export class GmeDiagramCanvasElement extends HTMLElement {
       opacity: port.unused ? 0.35 : 1,
     });
 
+    const title = svgEl('title');
+    title.textContent = port.tooltip ?? port.displayName ?? port.name;
+    pg.appendChild(title);
+
     const epKey = endpointKey({ nodeId: node.id, portId: port.id });
     const pinClasses = ['port-pin'];
     if (draft) {
@@ -741,34 +619,62 @@ export class GmeDiagramCanvasElement extends HTMLElement {
       else if (endpointKey(draft.source) !== epKey) pinClasses.push('dimmed');
     }
 
-    const r = port.kind === 'fixed' ? 5 : 4.5;
-    pg.appendChild(
-      svgEl('circle', {
-        class: pinClasses.join(' '),
-        cx: 0,
-        cy: 0,
-        r,
-        fill: port.kind === 'fixed' ? '#fef08a' : 'var(--gme-port-fill, #fff)',
-        stroke: 'var(--gme-port-stroke, #1f2937)',
-        'stroke-width': 1.5,
-        'data-node-id': node.id,
-        'data-port-id': port.id,
-      }),
-    );
+    // Optional SVG <defs> template (`data-gme-port-template="#pin-tpl"`)
+    let usedCustomTemplate = false;
+    if (port.templateId && port.templateId.startsWith('#')) {
+      const tplId = port.templateId.slice(1);
+      const tpl = bodyEl.querySelector(`[id="${CSS.escape(tplId)}"]`);
+      if (tpl) {
+        const clone = tpl.cloneNode(true) as SVGElement;
+        clone.removeAttribute('id');
+        clone.setAttribute('class', `${clone.getAttribute('class') ?? ''} ${pinClasses.join(' ')}`.trim());
+        clone.setAttribute('data-node-id', node.id);
+        clone.setAttribute('data-port-id', port.id);
+        const tplLabel = clone.querySelector('[data-gme-port-label]');
+        if (tplLabel) {
+          if (port.hideLabel) {
+            tplLabel.remove();
+          } else {
+            tplLabel.textContent = port.displayName ?? port.name;
+          }
+        }
+        pg.appendChild(clone);
+        usedCustomTemplate = true;
+      }
+    }
 
-    // Smart inward port label based on outward angle
-    const isRight = port.angleDeg < 45 || port.angleDeg >= 315;
-    const isLeft = port.angleDeg >= 135 && port.angleDeg < 225;
-    const label = svgEl('text', {
-      x: isRight ? -8 : isLeft ? 8 : 0,
-      y: isRight || isLeft ? 3 : port.angleDeg < 180 ? -8 : 13,
-      'text-anchor': isRight ? 'end' : isLeft ? 'start' : 'middle',
-      'font-size': 9,
-      fill: '#334155',
-      'pointer-events': 'none',
-    });
-    label.textContent = port.displayName ?? port.name;
-    pg.appendChild(label);
+    if (!usedCustomTemplate) {
+      const r = port.kind === 'fixed' ? 5 : 4.5;
+      pg.appendChild(
+        svgEl('circle', {
+          class: pinClasses.join(' '),
+          cx: 0,
+          cy: 0,
+          r,
+          fill: port.kind === 'fixed' ? '#fef08a' : 'var(--gme-port-fill, #fff)',
+          stroke: 'var(--gme-port-stroke, #1f2937)',
+          'stroke-width': 1.5,
+          'data-node-id': node.id,
+          'data-port-id': port.id,
+        }),
+      );
+
+      // Smart inward port label unless hidden by compression or drawn inside an embedded fixed SVG slot
+      if (!port.hideLabel && !hasEmbeddedSlot) {
+        const isRight = port.angleDeg < 45 || port.angleDeg >= 315;
+        const isLeft = port.angleDeg >= 135 && port.angleDeg < 225;
+        const label = svgEl('text', {
+          x: isRight ? -8 : isLeft ? 8 : 0,
+          y: isRight || isLeft ? 3 : port.angleDeg < 180 ? -8 : 13,
+          'text-anchor': isRight ? 'end' : isLeft ? 'start' : 'middle',
+          'font-size': 9,
+          fill: '#334155',
+          'pointer-events': 'none',
+        });
+        label.textContent = port.displayName ?? port.name;
+        pg.appendChild(label);
+      }
+    }
 
     return pg;
   }

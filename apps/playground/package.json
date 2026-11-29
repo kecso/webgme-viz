@@ -12,6 +12,7 @@
     "@webgme-viz/diagram-canvas": "workspace:*",
     "@webgme-viz/diagram-core": "workspace:*",
     "@webgme-viz/routing-core": "workspace:*",
+    "@webgme-viz/svg-shapes": "workspace:*",
     "@webgme-viz/visualizer": "workspace:*"
   }
 }

@@ -6,8 +6,8 @@ import {
 import {
   SideMask,
   dragSession,
-  solveNodePorts,
   writeDragPayload,
+  type PortOverflowPolicy,
   type SceneEdge,
   type SceneNode,
 } from '@webgme-viz/diagram-core';
@@ -16,6 +16,13 @@ import {
   OrthogonalManhattanRouter,
   StraightRouter,
 } from '@webgme-viz/routing-core';
+import {
+  DirectiveSvgShapeEngine,
+  PRESET_META_CARD,
+  PRESET_META_DOC_NOTE,
+  createNodeRenderContextFromSceneNode,
+  resolveShapeAndPorts,
+} from '@webgme-viz/svg-shapes';
 import {
   TERRITORY_EVENT_COMPLETE,
   TERRITORY_EVENT_LOAD,
@@ -29,6 +36,72 @@ import {
 
 defineDiagramCanvasElement();
 
+const directiveEngine = new DirectiveSvgShapeEngine();
+
+function buildControllerSvgMarkup(overflowPolicy: PortOverflowPolicy): string {
+  return `
+<svg viewBox="0 0 180 116" width="180" height="116" xmlns="http://www.w3.org/2000/svg">
+  <rect x="6" y="4" width="168" height="108" rx="6"
+        data-gme-stretch="y"
+        data-gme-attr="fill: reg('color') || '#f8fafc';
+                       stroke: reg('borderColor') || '#334155';
+                       stroke-dasharray: isAbstract ? '5,3' : 'none'"
+        stroke-width="1.5" />
+
+  <text x="90" y="22" text-anchor="middle" font-size="11" font-weight="600"
+        data-gme-text="displayName"
+        data-gme-attr="fill: reg('textColor') || '#0f172a'">Controller</text>
+
+  <!-- Live CSP-safe node-aware load gauge bar -->
+  <rect x="24" y="34" width="132" height="10" rx="4" fill="#e2e8f0" />
+  <rect x="24" y="34" height="10" rx="4"
+        data-gme-if="attr('load') != null"
+        data-gme-attr="width: clamp(attr('load'), 0, 100) * 1.32;
+                       fill: attr('load') > 80 ? '#ef4444' : attr('load') > 55 ? '#f59e0b' : '#22c55e'" />
+  <text x="90" y="57" text-anchor="middle" font-size="9" fill="#475569"
+        data-gme-text="format('CPU Load: {0}%', round(attr('load')))">CPU Load</text>
+
+  <!-- FIXED PORT: drawn directly in SVG, bound by PortLayoutRules -->
+  <g data-gme-port="clk"
+     data-gme-port-dir="W"
+     data-gme-port-anchor="6,92"
+     data-gme-port-unused="dim"
+     data-gme-pin="bottom">
+    <polygon points="6,86 15,92 6,98" fill="#64748b" />
+    <text data-gme-port-label x="19" y="95" font-size="9" fill="#334155">CLK</text>
+  </g>
+
+  <!-- DYNAMIC PORT AREAS: guide lines automatically sampled & solved -->
+  <line data-gme-port-area="inputs"
+        data-gme-port-layout="distribute"
+        data-gme-port-dir="normal"
+        data-gme-port-spacing="18"
+        data-gme-port-overflow="${overflowPolicy}"
+        data-gme-stretch="y"
+        x1="6" y1="24" x2="6" y2="78"
+        visibility="hidden" />
+
+  <line data-gme-port-area="outputs"
+        data-gme-port-layout="distribute"
+        data-gme-port-dir="normal"
+        data-gme-port-spacing="18"
+        data-gme-port-min-spacing="12"
+        data-gme-port-min-label-spacing="13"
+        data-gme-port-overflow="${overflowPolicy}"
+        data-gme-port-template="#pin-tpl"
+        data-gme-stretch="y"
+        x1="174" y1="24" x2="174" y2="104"
+        visibility="hidden" />
+
+  <defs>
+    <g id="pin-tpl">
+      <circle r="4.5" fill="#ffffff" stroke="#0f172a" stroke-width="1.5" />
+      <text data-gme-port-label x="-8" y="3" text-anchor="end" font-size="9" fill="#334155" />
+    </g>
+  </defs>
+</svg>`.trim();
+}
+
 // Minimal in-memory WebGME client backing both ModelEditor and MetaEditor flavors
 class PlaygroundGmeClient implements GmeClientLike {
   private callbacks = new Map<string, (events: TerritoryEvent[]) => void>();
@@ -36,38 +109,47 @@ class PlaygroundGmeClient implements GmeClientLike {
   public modelNodes: SceneNode[] = [];
   public modelEdges: SceneEdge[] = [];
   public dynamicPortCount = 2;
+  public controllerLoad = 62;
+  public overflowPolicy: PortOverflowPolicy = 'expand';
 
   constructor() {
     this.seedModel();
   }
 
-  private buildProcessorPorts() {
+  private buildControllerNode(existingPos?: { x: number; y: number }): SceneNode {
+    const markup = buildControllerSvgMarkup(this.overflowPolicy);
+    const compiled = directiveEngine.compile({
+      kind: 'svg-markup',
+      markup,
+      key: `controller:${this.overflowPolicy}`,
+    });
+
+    const baseNode: SceneNode = {
+      id: '/m/proc',
+      name: 'Controller',
+      displayName: 'Controller (Tier 1 SVG)',
+      x: existingPos?.x ?? 290,
+      y: existingPos?.y ?? 65,
+      w: 180,
+      h: 116,
+      color: '#f8fafc',
+      borderColor: '#334155',
+      svgTemplate: markup,
+      ports: [],
+      data: {
+        attributes: { load: this.controllerLoad },
+      },
+    };
+
     const dynamicChildren = Array.from({ length: this.dynamicPortCount }, (_, i) => ({
       id: `/m/proc/out_${i}`,
       name: `out_${i}`,
       metaType: 'OutputPort',
     }));
-    return solveNodePorts({
-      ownerNodeId: '/m/proc',
-      nodeWidth: 170,
-      nodeHeight: 110,
-      fixedSlots: [
-        { slotId: 'clk', anchorX: 0, anchorY: 88, direction: 'W', unusedPolicy: 'dim' },
-      ],
-      dynamicAreas: [
-        {
-          areaId: 'inputs',
-          guidePoints: [{ x: 0, y: 24 }, { x: 0, y: 74 }],
-          layout: 'distribute',
-          direction: 'normal',
-        },
-        {
-          areaId: 'outputs',
-          guidePoints: [{ x: 170, y: 24 }, { x: 170, y: 94 }],
-          layout: 'distribute',
-          direction: 'normal',
-        },
-      ],
+
+    const solved = resolveShapeAndPorts({
+      template: compiled,
+      ctx: createNodeRenderContextFromSceneNode(baseNode),
       rules: {
         fixed: [{ slot: 'clk', match: { metaType: 'ClockPort' } }],
         areas: [
@@ -80,7 +162,24 @@ class PlaygroundGmeClient implements GmeClientLike {
         { id: '/m/proc/in_0', name: 'in_0', metaType: 'InputPort' },
         ...dynamicChildren,
       ],
-    }).ports;
+    });
+
+    baseNode.w = solved.size.w;
+    baseNode.h = solved.size.h;
+    baseNode.ports = solved.portResult.ports;
+    baseNode.data = {
+      ...(baseNode.data ?? {}),
+      portOverflowBadges: solved.overflowBadges,
+    };
+    return baseNode;
+  }
+
+  private refreshController(): void {
+    const idx = this.modelNodes.findIndex((n) => n.id === '/m/proc');
+    if (idx >= 0) {
+      const prev = this.modelNodes[idx]!;
+      this.modelNodes[idx] = this.buildControllerNode({ x: prev.x, y: prev.y });
+    }
   }
 
   seedModel(): void {
@@ -89,7 +188,7 @@ class PlaygroundGmeClient implements GmeClientLike {
         id: '/m/sensor',
         name: 'TempSensor',
         displayName: 'TempSensor',
-        x: 60,
+        x: 50,
         y: 80,
         w: 130,
         h: 70,
@@ -109,23 +208,12 @@ class PlaygroundGmeClient implements GmeClientLike {
           },
         ],
       },
-      {
-        id: '/m/proc',
-        name: 'Controller',
-        displayName: 'Controller (SVG+Ports)',
-        x: 290,
-        y: 65,
-        w: 170,
-        h: 110,
-        color: '#f8fafc',
-        borderColor: '#334155',
-        ports: this.buildProcessorPorts(),
-      },
+      this.buildControllerNode(),
       {
         id: '/m/act',
         name: 'Motor',
         displayName: 'Motor',
-        x: 560,
+        x: 575,
         y: 90,
         w: 130,
         h: 70,
@@ -169,8 +257,19 @@ class PlaygroundGmeClient implements GmeClientLike {
 
   addDynamicOutputPort(): void {
     this.dynamicPortCount += 1;
-    const proc = this.modelNodes.find((n) => n.id === '/m/proc');
-    if (proc) proc.ports = this.buildProcessorPorts();
+    this.refreshController();
+    this.notifyAll();
+  }
+
+  setControllerLoad(load: number): void {
+    this.controllerLoad = load;
+    this.refreshController();
+    this.notifyAll();
+  }
+
+  setOverflowPolicy(policy: PortOverflowPolicy): void {
+    this.overflowPolicy = policy;
+    this.refreshController();
     this.notifyAll();
   }
 
@@ -239,7 +338,6 @@ const modelScope: INodeScope = {
       client.notifyAll();
     }
   },
-  // Meta-aware connection filtering: OutputPort -> InputPort only!
   filterValidConnectionTargets(src, candidates) {
     const srcNode = client.modelNodes.find((n) => n.id === src.nodeId);
     const srcPort = srcNode?.ports.find((p) => p.id === src.portId);
@@ -310,7 +408,7 @@ const metaNodes: SceneNode[] = [
     w: 190,
     h: 110,
     isAbstract: true,
-    svgTemplate: 'preset:meta-card',
+    svgTemplate: PRESET_META_CARD,
     ports: [],
     data: {
       attributes: [
@@ -328,7 +426,7 @@ const metaNodes: SceneNode[] = [
     y: 230,
     w: 190,
     h: 100,
-    svgTemplate: 'preset:meta-card',
+    svgTemplate: PRESET_META_CARD,
     ports: [],
     data: {
       attributes: [{ name: 'gain', type: 'float' }],
@@ -343,11 +441,22 @@ const metaNodes: SceneNode[] = [
     y: 230,
     w: 180,
     h: 95,
-    svgTemplate: 'preset:meta-card',
+    svgTemplate: PRESET_META_CARD,
     ports: [],
     data: {
       attributes: [{ name: 'direction', type: 'enum' }],
     },
+  },
+  {
+    id: '/meta/Note1',
+    name: 'MetaDoc',
+    displayName: 'Pure-SVG MetaNote\nClick + on cards to\nadd attributes live',
+    x: 500,
+    y: 50,
+    w: 165,
+    h: 72,
+    svgTemplate: PRESET_META_DOC_NOTE,
+    ports: [],
   },
 ];
 
@@ -428,6 +537,14 @@ document.getElementById('router-select')!.addEventListener('change', (ev) => {
   if (value === 'straight') visualizer.setRouter(new StraightRouter());
   else if (value === 'bezier') visualizer.setRouter(new BezierRouter());
   else visualizer.setRouter(new OrthogonalManhattanRouter());
+});
+
+document.getElementById('load-slider')!.addEventListener('input', (ev) => {
+  client.setControllerLoad(Number((ev.target as HTMLInputElement).value));
+});
+
+document.getElementById('overflow-select')!.addEventListener('change', (ev) => {
+  client.setOverflowPolicy((ev.target as HTMLSelectElement).value as PortOverflowPolicy);
 });
 
 document.getElementById('search-input')!.addEventListener('input', (ev) => {

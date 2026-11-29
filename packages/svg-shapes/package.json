@@ -1,0 +1,24 @@
+{
+  "name": "@webgme-viz/svg-shapes",
+  "version": "0.1.0",
+  "description": "Dynamic node-aware SVG shape engine (IShapeProvider chain, CSP-safe Tier 1 data-gme-* directives, Tier 2 keyed svg template renderer, analytical SVG port discovery)",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    }
+  },
+  "dependencies": {
+    "@webgme-viz/diagram-core": "workspace:*"
+  },
+  "scripts": {
+    "build": "tsup src/index.ts --format esm,cjs --dts --sourcemap --clean",
+    "typecheck": "tsc --noEmit"
+  }
+}

@@ -91,6 +91,12 @@ export interface ScenePort {
   metaType?: string;
   svgIcon?: string;
   unused?: boolean;
+  /** True when compressed dynamic spacing drops below readable label threshold (shown on hover tooltip) */
+  hideLabel?: boolean;
+  /** Optional SVG <defs> template element ID (e.g. '#pin-tpl') declared via data-gme-port-template */
+  templateId?: string;
+  /** Optional hover tooltip text */
+  tooltip?: string;
   data?: Record<string, unknown>;
 }
 

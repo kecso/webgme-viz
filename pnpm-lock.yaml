@@ -32,6 +32,9 @@ importers:
       '@webgme-viz/routing-core':
         specifier: workspace:*
         version: link:../../packages/routing-core
+      '@webgme-viz/svg-shapes':
+        specifier: workspace:*
+        version: link:../../packages/svg-shapes
       '@webgme-viz/visualizer':
         specifier: workspace:*
         version: link:../../packages/visualizer
@@ -44,6 +47,9 @@ importers:
       '@webgme-viz/routing-core':
         specifier: workspace:*
         version: link:../routing-core
+      '@webgme-viz/svg-shapes':
+        specifier: workspace:*
+        version: link:../svg-shapes
       '@webgme-viz/visualizer':
         specifier: workspace:*
         version: link:../visualizer
@@ -51,6 +57,12 @@ importers:
   packages/diagram-core: {}
 
   packages/routing-core:
+    dependencies:
+      '@webgme-viz/diagram-core':
+        specifier: workspace:*
+        version: link:../diagram-core
+
+  packages/svg-shapes:
     dependencies:
       '@webgme-viz/diagram-core':
         specifier: workspace:*
