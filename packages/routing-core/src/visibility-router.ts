@@ -46,9 +46,15 @@ export interface StraightenRouteOptions {
   maxJogPx?: number;
   /** Maximum facing-endpoint delta (px) eligible for straight-line midpoint snap (default 3) */
   endpointSnapTolerancePx?: number;
-  /** Minimum clearance from non-endpoint obstacles (default 6) */
+  /** Minimum clearance from obstacles (default 6) */
   clearance?: number;
-  /** Obstacle indices belonging to the edge's own endpoints (skipped during hit checks) */
+  /** Minimum outward port stub length preserved at start/end (default 6) */
+  minStubPx?: number;
+  /** Optional explicit source outward exit angle in degrees (inferred from pts[0]->pts[1] if omitted) */
+  srcAngleDeg?: number;
+  /** Optional explicit destination outward exit angle in degrees (inferred from pts[n-1]->pts[n-2] if omitted) */
+  dstAngleDeg?: number;
+  /** Obstacle indices belonging to the edge's own endpoints (only first/last stub may touch them) */
   ignoreObstacleIndices?: ReadonlySet<number>;
   /** Optional sibling routes used to prevent straightening from introducing new collinear overlaps */
   otherRoutes?: readonly (readonly Point[])[];
@@ -92,6 +98,59 @@ function dedupeSorted(values: number[], eps: number): number[] {
     }
   }
   return out;
+}
+
+function angleToCardinalUnit(angleDeg: number): Point {
+  const rad = (angleDeg * Math.PI) / 180;
+  const cx = Math.cos(rad);
+  const sy = Math.sin(rad);
+  if (Math.abs(cx) >= Math.abs(sy)) {
+    return { x: cx >= 0 ? 1 : -1, y: 0 };
+  }
+  return { x: 0, y: sy >= 0 ? 1 : -1 };
+}
+
+function inferUnitDir(from: Point, to: Point): Point | null {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) return null;
+  if (Math.abs(dx) >= Math.abs(dy)) return { x: dx > 0 ? 1 : -1, y: 0 };
+  return { x: 0, y: dy > 0 ? 1 : -1 };
+}
+
+/**
+ * Verifies that a route leaves `pts[0]` strictly along `srcDir` and enters
+ * `pts[n-1]` strictly along `-dstDir` with at least `minStub` outward length
+ * (preventing routes from diving back into their own source or destination shapes).
+ */
+function preservesPortExit(
+  pts: readonly Point[],
+  srcDir: Point | null,
+  dstDir: Point | null,
+  minStub: number,
+): boolean {
+  if (pts.length < 2) return false;
+  const p0 = pts[0]!;
+  const p1 = pts[1]!;
+  const pn = pts[pts.length - 1]!;
+  const pnPrev = pts[pts.length - 2]!;
+  const reqStub = pts.length === 2 ? 0.5 : minStub;
+
+  if (srcDir) {
+    const dx = p1.x - p0.x;
+    const dy = p1.y - p0.y;
+    const along = dx * srcDir.x + dy * srcDir.y;
+    const perp = Math.abs(dx * srcDir.y - dy * srcDir.x);
+    if (along < reqStub - 0.1 || perp > 0.5) return false;
+  }
+  if (dstDir) {
+    const dx = pnPrev.x - pn.x;
+    const dy = pnPrev.y - pn.y;
+    const along = dx * dstDir.x + dy * dstDir.y;
+    const perp = Math.abs(dx * dstDir.y - dy * dstDir.x);
+    if (along < reqStub - 0.1 || perp > 0.5) return false;
+  }
+  return true;
 }
 
 function stubFrom(pt: Point, angleDeg: number, len: number): Point {
@@ -218,12 +277,34 @@ function segmentOverlapsRoutes(
   return false;
 }
 
+function routeClearsObstacles(
+  pts: readonly Point[],
+  obstacles: readonly StraightenObstacle[],
+  clearance: number,
+  ignoreEndpoints: ReadonlySet<number> | undefined,
+  otherRoutes?: readonly (readonly Point[])[],
+): boolean {
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i]!;
+    const b = pts[i + 1]!;
+    const isEndpointSeg = i === 0 || i === pts.length - 2;
+    for (const o of obstacles) {
+      // Interior segments must clear ALL obstacles including source/destination shapes
+      if (isEndpointSeg && ignoreEndpoints?.has(o.idx)) continue;
+      const pad = !isEndpointSeg && ignoreEndpoints?.has(o.idx) ? 1 : clearance;
+      if (segmentHitsObstacle(a, b, o, pad)) return false;
+    }
+    if (segmentOverlapsRoutes(a, b, otherRoutes)) return false;
+  }
+  return true;
+}
+
 /**
  * Local orthogonal micro-jog corrector: detects tiny perpendicular shifts
  * (`<= maxJogPx`, e.g. 1–12px grid-snap kinks or U-bumps) and aligns the
- * adjacent segment onto the straight axis whenever every modified segment
- * clears all non-endpoint obstacles (and optionally avoids sibling overlaps)
- * without moving fixed port endpoints (`pts[0]` / `pts[pts.length - 1]`).
+ * adjacent segment onto the straight axis whenever the resulting route clears
+ * all obstacles (including self-shape interiors), preserves outward port exit
+ * directions, and avoids sibling overlaps.
  */
 export function straightenOrthogonalRoute(
   pts: readonly Point[],
@@ -233,21 +314,27 @@ export function straightenOrthogonalRoute(
   const maxJogPx = options.maxJogPx ?? 12;
   const endpointSnap = options.endpointSnapTolerancePx ?? 3;
   const clearance = options.clearance ?? 6;
+  const minStub = options.minStubPx ?? 6;
   const ignore = options.ignoreObstacleIndices;
   const otherRoutes = options.otherRoutes;
 
   let cur = simplifyPolyline(pts.map((p) => ({ x: p.x, y: p.y })));
   if (maxJogPx <= 0 || cur.length < 4) return cur;
 
-  const isClear = (segs: Array<[Point, Point]>): boolean => {
-    for (const [a, b] of segs) {
-      for (const o of obstacles) {
-        if (ignore?.has(o.idx)) continue;
-        if (segmentHitsObstacle(a, b, o, clearance)) return false;
-      }
-      if (segmentOverlapsRoutes(a, b, otherRoutes)) return false;
-    }
-    return true;
+  const srcDir =
+    options.srcAngleDeg !== undefined
+      ? angleToCardinalUnit(options.srcAngleDeg)
+      : inferUnitDir(cur[0]!, cur[1]!);
+  const dstDir =
+    options.dstAngleDeg !== undefined
+      ? angleToCardinalUnit(options.dstAngleDeg)
+      : inferUnitDir(cur[cur.length - 1]!, cur[cur.length - 2]!);
+
+  const tryAccept = (candidateRaw: Point[]): Point[] | null => {
+    const candidate = simplifyPolyline(candidateRaw);
+    if (!preservesPortExit(candidate, srcDir, dstDir, minStub)) return null;
+    if (!routeClearsObstacles(candidate, obstacles, clearance, ignore, otherRoutes)) return null;
+    return candidate;
   };
 
   for (let pass = 0; pass < 6 && cur.length >= 4; pass++) {
@@ -268,42 +355,24 @@ export function straightenOrthogonalRoute(
       if (prevH && nextH && stepV) {
         const jog = Math.abs(pB.y - pA.y);
         if (jog >= 0.5 && jog <= maxJogPx) {
-          // Candidate A: align forward segment (pB..pNext) onto pA.y (keeps start port fixed)
           if (i + 2 < cur.length - 1) {
-            const shiftedNext: Point = { x: pNext.x, y: pA.y };
-            const afterNext = cur[i + 3]!;
-            const preservesStartDir =
-              i - 1 > 0 || (pA.x - pPrev.x) * (shiftedNext.x - pPrev.x) > 0;
-            if (
-              preservesStartDir &&
-              isClear([
-                [pPrev, shiftedNext],
-                [shiftedNext, afterNext],
-              ])
-            ) {
-              cur[i + 1] = { x: pB.x, y: pA.y };
-              cur[i + 2] = shiftedNext;
-              cur = simplifyPolyline(cur);
+            const cand = cur.slice();
+            cand[i + 1] = { x: pB.x, y: pA.y };
+            cand[i + 2] = { x: pNext.x, y: pA.y };
+            const accepted = tryAccept(cand);
+            if (accepted) {
+              cur = accepted;
               changed = true;
               break;
             }
           }
-          // Candidate B: align backward segment (pPrev..pA) onto pB.y (keeps end port fixed)
           if (i - 1 > 0) {
-            const shiftedPrev: Point = { x: pPrev.x, y: pB.y };
-            const beforePrev = cur[i - 2]!;
-            const preservesEndDir =
-              i + 2 < cur.length - 1 || (pNext.x - pB.x) * (pNext.x - shiftedPrev.x) > 0;
-            if (
-              preservesEndDir &&
-              isClear([
-                [beforePrev, shiftedPrev],
-                [shiftedPrev, pNext],
-              ])
-            ) {
-              cur[i - 1] = shiftedPrev;
-              cur[i] = { x: pA.x, y: pB.y };
-              cur = simplifyPolyline(cur);
+            const cand = cur.slice();
+            cand[i - 1] = { x: pPrev.x, y: pB.y };
+            cand[i] = { x: pA.x, y: pB.y };
+            const accepted = tryAccept(cand);
+            if (accepted) {
+              cur = accepted;
               changed = true;
               break;
             }
@@ -315,42 +384,24 @@ export function straightenOrthogonalRoute(
       if (!prevH && !nextH && stepH) {
         const jog = Math.abs(pB.x - pA.x);
         if (jog >= 0.5 && jog <= maxJogPx) {
-          // Candidate A: align forward segment onto pA.x
           if (i + 2 < cur.length - 1) {
-            const shiftedNext: Point = { x: pA.x, y: pNext.y };
-            const afterNext = cur[i + 3]!;
-            const preservesStartDir =
-              i - 1 > 0 || (pA.y - pPrev.y) * (shiftedNext.y - pPrev.y) > 0;
-            if (
-              preservesStartDir &&
-              isClear([
-                [pPrev, shiftedNext],
-                [shiftedNext, afterNext],
-              ])
-            ) {
-              cur[i + 1] = { x: pA.x, y: pB.y };
-              cur[i + 2] = shiftedNext;
-              cur = simplifyPolyline(cur);
+            const cand = cur.slice();
+            cand[i + 1] = { x: pA.x, y: pB.y };
+            cand[i + 2] = { x: pA.x, y: pNext.y };
+            const accepted = tryAccept(cand);
+            if (accepted) {
+              cur = accepted;
               changed = true;
               break;
             }
           }
-          // Candidate B: align backward segment onto pB.x
           if (i - 1 > 0) {
-            const shiftedPrev: Point = { x: pB.x, y: pPrev.y };
-            const beforePrev = cur[i - 2]!;
-            const preservesEndDir =
-              i + 2 < cur.length - 1 || (pNext.y - pB.y) * (pNext.y - shiftedPrev.y) > 0;
-            if (
-              preservesEndDir &&
-              isClear([
-                [beforePrev, shiftedPrev],
-                [shiftedPrev, pNext],
-              ])
-            ) {
-              cur[i - 1] = shiftedPrev;
-              cur[i] = { x: pB.x, y: pA.y };
-              cur = simplifyPolyline(cur);
+            const cand = cur.slice();
+            cand[i - 1] = { x: pB.x, y: pPrev.y };
+            cand[i] = { x: pB.x, y: pA.y };
+            const accepted = tryAccept(cand);
+            if (accepted) {
+              cur = accepted;
               changed = true;
               break;
             }
@@ -372,14 +423,12 @@ export function straightenOrthogonalRoute(
     const vert = Math.abs(p0.x - p1.x) < 0.5 && Math.abs(p2.x - p3.x) < 0.5;
     if (horiz && Math.abs(p0.y - p3.y) <= endpointSnap && (p1.x - p0.x) * (p3.x - p2.x) > 0) {
       const midY = Math.round((p0.y + p3.y) / 2);
-      const a: Point = { x: p0.x, y: midY };
-      const b: Point = { x: p3.x, y: midY };
-      if (isClear([[a, b]])) return [a, b];
+      const accepted = tryAccept([{ x: p0.x, y: midY }, { x: p3.x, y: midY }]);
+      if (accepted) return accepted;
     } else if (vert && Math.abs(p0.x - p3.x) <= endpointSnap && (p1.y - p0.y) * (p3.y - p2.y) > 0) {
       const midX = Math.round((p0.x + p3.x) / 2);
-      const a: Point = { x: midX, y: p0.y };
-      const b: Point = { x: midX, y: p3.y };
-      if (isClear([[a, b]])) return [a, b];
+      const accepted = tryAccept([{ x: midX, y: p0.y }, { x: midX, y: p3.y }]);
+      if (accepted) return accepted;
     }
   }
 
@@ -853,19 +902,24 @@ export class OrthogonalVisibilityRouter implements IRouteEngine {
         }
       }
       full.push(e.dst);
-      let cleaned = this.smoothStaircases(simplifyPolyline(full), obstacles, e.srcOwner, e.dstOwner);
+      const minStub = Math.min(6, Math.max(2, Math.floor(this.stubLength * 0.4)));
+      let cleaned = this.smoothStaircases(simplifyPolyline(full), obstacles, e, minStub);
       if (this.straightenJogThreshold > 0) {
         cleaned = straightenOrthogonalRoute(cleaned, obstacles, {
           maxJogPx: this.straightenJogThreshold,
           endpointSnapTolerancePx: this.endpointSnapTolerancePx,
           clearance: Math.max(3, this.padding - 2),
+          minStubPx: minStub,
+          srcAngleDeg: e.srcAngle,
+          dstAngleDeg: e.dstAngle,
           ignoreObstacleIndices: new Set([e.srcOwner, e.dstOwner]),
         });
       }
       routes[i] = cleaned;
     }
 
-    this.nudgeParallelSegments(routes, obstacles);
+    const minStub = Math.min(6, Math.max(2, Math.floor(this.stubLength * 0.4)));
+    this.nudgeParallelSegments(routes, edges, obstacles, minStub);
 
     if (this.straightenJogThreshold > 0) {
       const clearance = Math.max(3, this.padding - 2);
@@ -876,6 +930,9 @@ export class OrthogonalVisibilityRouter implements IRouteEngine {
           maxJogPx: this.straightenJogThreshold,
           endpointSnapTolerancePx: this.endpointSnapTolerancePx,
           clearance,
+          minStubPx: minStub,
+          srcAngleDeg: e.srcAngle,
+          dstAngleDeg: e.dstAngle,
           ignoreObstacleIndices: new Set([e.srcOwner, e.dstOwner]),
           otherRoutes: others,
         });
@@ -885,55 +942,52 @@ export class OrthogonalVisibilityRouter implements IRouteEngine {
     return routes.map(simplifyPolyline);
   }
 
-  /** Collapse redundant 3-segment Z/L staircase jogs when the shortcut corner clears all obstacles. */
+  /** Collapse redundant 3-segment Z/L staircase jogs only when port exits and all obstacles remain clear. */
   private smoothStaircases(
     pts: Point[],
     obstacles: ObstacleBox[],
-    srcOwner: number,
-    dstOwner: number,
+    edge: TargetEdge,
+    minStub: number,
   ): Point[] {
     let cur = pts;
     const clearance = Math.max(3, this.padding - 2);
+    const srcDir = angleToCardinalUnit(edge.srcAngle);
+    const dstDir = angleToCardinalUnit(edge.dstAngle);
+    const ignore = new Set([edge.srcOwner, edge.dstOwner]);
+
     for (let pass = 0; pass < 2 && cur.length >= 6; pass++) {
       let changed = false;
-      const next: Point[] = [cur[0]!];
-      let i = 1;
-      while (i < cur.length - 1) {
-        if (i + 3 < cur.length) {
-          const p0 = next[next.length - 1]!;
-          const p1 = cur[i]!;
-          const p3 = cur[i + 2]!;
-          const p4 = cur[i + 3]!;
-          const firstHoriz = Math.abs(p0.y - p1.y) < 0.5;
-          const thirdHoriz = Math.abs(p3.y - p4.y) < 0.5;
-          if (firstHoriz !== thirdHoriz) {
-            const corner: Point = firstHoriz ? { x: p3.x, y: p0.y } : { x: p0.x, y: p3.y };
-            const blocked = obstacles.some(
-              (o) =>
-                o.idx !== srcOwner &&
-                o.idx !== dstOwner &&
-                (segmentHitsObstacle(p0, corner, o, clearance) ||
-                  segmentHitsObstacle(corner, p3, o, clearance)),
-            );
-            if (!blocked) {
-              next.push(corner);
-              i += 2;
-              changed = true;
-              continue;
-            }
-          }
+      for (let i = 1; i + 3 < cur.length; i++) {
+        const p0 = cur[i - 1]!;
+        const p1 = cur[i]!;
+        const p3 = cur[i + 2]!;
+        const p4 = cur[i + 3]!;
+        const firstHoriz = Math.abs(p0.y - p1.y) < 0.5;
+        const thirdHoriz = Math.abs(p3.y - p4.y) < 0.5;
+        if (firstHoriz === thirdHoriz) continue;
+
+        const corner: Point = firstHoriz ? { x: p3.x, y: p0.y } : { x: p0.x, y: p3.y };
+        const candidate = simplifyPolyline([...cur.slice(0, i), corner, ...cur.slice(i + 2)]);
+        if (
+          preservesPortExit(candidate, srcDir, dstDir, minStub) &&
+          routeClearsObstacles(candidate, obstacles, clearance, ignore)
+        ) {
+          cur = candidate;
+          changed = true;
+          break;
         }
-        next.push(cur[i]!);
-        i++;
       }
-      next.push(cur[cur.length - 1]!);
-      cur = simplifyPolyline(next);
       if (!changed) break;
     }
     return cur;
   }
 
-  private nudgeParallelSegments(routes: Point[][], obstacles: ObstacleBox[]): void {
+  private nudgeParallelSegments(
+    routes: Point[][],
+    edges: TargetEdge[],
+    obstacles: ObstacleBox[],
+    minStub: number,
+  ): void {
     interface SegRef {
       r: number;
       i: number;
@@ -1016,6 +1070,26 @@ export class OrthogonalVisibilityRouter implements IRouteEngine {
             }
           }
 
+          // Clamp corridor so no stub-adjacent segment can be pushed back into its source/target box
+          for (const s of cluster) {
+            const pts = routes[s.r]!;
+            const edge = edges[s.r]!;
+            if (s.i === 1) {
+              const dir = angleToCardinalUnit(edge.srcAngle);
+              const axisDir = isHoriz ? dir.y : dir.x;
+              const anchor = isHoriz ? pts[0]!.y : pts[0]!.x;
+              if (axisDir > 0) loBound = Math.max(loBound, anchor + minStub);
+              else if (axisDir < 0) hiBound = Math.min(hiBound, anchor - minStub);
+            }
+            if (s.i + 1 === pts.length - 2) {
+              const dir = angleToCardinalUnit(edge.dstAngle);
+              const axisDir = isHoriz ? dir.y : dir.x;
+              const anchor = isHoriz ? pts[pts.length - 1]!.y : pts[pts.length - 1]!.x;
+              if (axisDir > 0) loBound = Math.max(loBound, anchor + minStub);
+              else if (axisDir < 0) hiBound = Math.min(hiBound, anchor - minStub);
+            }
+          }
+
           const avail = Math.max(0, hiBound - loBound);
           const step = Math.min(this.nudgeSpacing, avail / (numLanes - 1));
           const totalW = step * (numLanes - 1);
@@ -1025,12 +1099,23 @@ export class OrthogonalVisibilityRouter implements IRouteEngine {
             const s = cluster[k]!;
             const newCoord = Math.round(center - totalW / 2 + segLane[k]! * step);
             const pts = routes[s.r]!;
+            const edge = edges[s.r]!;
+            const cand = pts.slice();
             if (isHoriz) {
-              pts[s.i] = { x: pts[s.i]!.x, y: newCoord };
-              pts[s.i + 1] = { x: pts[s.i + 1]!.x, y: newCoord };
+              cand[s.i] = { x: pts[s.i]!.x, y: newCoord };
+              cand[s.i + 1] = { x: pts[s.i + 1]!.x, y: newCoord };
             } else {
-              pts[s.i] = { x: newCoord, y: pts[s.i]!.y };
-              pts[s.i + 1] = { x: newCoord, y: pts[s.i + 1]!.y };
+              cand[s.i] = { x: newCoord, y: pts[s.i]!.y };
+              cand[s.i + 1] = { x: newCoord, y: pts[s.i + 1]!.y };
+            }
+            const srcDir = angleToCardinalUnit(edge.srcAngle);
+            const dstDir = angleToCardinalUnit(edge.dstAngle);
+            const ignore = new Set([edge.srcOwner, edge.dstOwner]);
+            if (
+              preservesPortExit(cand, srcDir, dstDir, minStub) &&
+              routeClearsObstacles(cand, obstacles, 2, ignore)
+            ) {
+              routes[s.r] = cand;
             }
           }
         }

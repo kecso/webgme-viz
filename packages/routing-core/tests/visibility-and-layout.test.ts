@@ -273,6 +273,67 @@ describe('OrthogonalVisibilityRouter', () => {
       { x: 101, y: 140 },
     ]);
   });
+
+  it('always leaves starting and enters destination shapes strictly outward (never diving into self-shape during smoothing or nudging)', async () => {
+    // Reproduces Decision diamond North tip (290, 122) -> target lower than tip (648, 115) via lower corridor
+    const decision: SceneNode = {
+      ...makeBoxNode('decision', 216, 122, 148, 136),
+      obstaclePolygon: [
+        { x: 74, y: 0 },
+        { x: 148, y: 68 },
+        { x: 74, y: 136 },
+        { x: 0, y: 68 },
+      ],
+    };
+    const hex: SceneNode = {
+      ...makeBoxNode('hex', 433, 43, 144, 84),
+      obstaclePolygon: [
+        { x: 34.6, y: 0 },
+        { x: 109.4, y: 0 },
+        { x: 144, y: 42 },
+        { x: 109.4, y: 84 },
+        { x: 34.6, y: 84 },
+        { x: 0, y: 42 },
+      ],
+    };
+    const check: SceneNode = {
+      ...makeBoxNode('check', 648, 59, 124, 112),
+      obstaclePolygon: [
+        { x: 62, y: 0 },
+        { x: 124, y: 56 },
+        { x: 62, y: 112 },
+        { x: 0, y: 56 },
+      ],
+    };
+    // Add a second parallel wire exiting Decision(N) -> Check(N) to also exercise stub-clamped nudging
+    const edges: SceneEdge[] = [
+      { id: 'e2', kind: 's', src: { nodeId: 'decision', portId: 'n' }, dst: { nodeId: 'check', portId: 'w' } },
+      { id: 'e2b', kind: 's', src: { nodeId: 'decision', portId: 'n' }, dst: { nodeId: 'check', portId: 'n' } },
+      { id: 'e2s', kind: 's', src: { nodeId: 'decision', portId: 's' }, dst: { nodeId: 'check', portId: 's' } },
+    ];
+
+    const router = new OrthogonalVisibilityRouter();
+    const { snapshot, edgeIdByIndex } = packRoutingSnapshot({
+      epoch: 1,
+      nodes: [decision, hex, check],
+      edges,
+    });
+    const res = await router.route(snapshot);
+    const routes = unpackRoutingResult(res, edgeIdByIndex);
+
+    // Every North-exiting edge from Decision (y=122) MUST move strictly UPWARD first (p1.y <= 116)
+    for (const id of ['e2', 'e2b']) {
+      const pts = routes.get(id)!;
+      expect(pts[0]).toEqual({ x: 290, y: 122 });
+      expect(pts[1]!.x).toBe(290);
+      expect(pts[1]!.y).toBeLessThanOrEqual(116);
+    }
+    // South-exiting edge from Decision (y=258) MUST move strictly DOWNWARD first (p1.y >= 264)
+    const rSouth = routes.get('e2s')!;
+    expect(rSouth[0]).toEqual({ x: 290, y: 258 });
+    expect(rSouth[1]!.x).toBe(290);
+    expect(rSouth[1]!.y).toBeGreaterThanOrEqual(264);
+  });
 });
 
 describe('Pluggable Layout Engines', () => {
