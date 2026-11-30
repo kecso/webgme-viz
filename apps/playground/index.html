@@ -73,11 +73,28 @@
       </label>
       <label>Router:
         <select id="router-select">
+          <option value="visibility">Visibility A* (MIT Default)</option>
           <option value="ortho">Orthogonal Manhattan</option>
           <option value="bezier">Bezier</option>
           <option value="straight">Straight</option>
         </select>
       </label>
+      <label>Drag:
+        <select id="drag-select">
+          <option value="live">Live (2-tier)</option>
+          <option value="ghost">Ghost Box</option>
+          <option value="disabled">Disabled (Drop-Only)</option>
+        </select>
+      </label>
+      <label>Layout:
+        <select id="layout-select">
+          <option value="layered">Layered DAG</option>
+          <option value="tree">Tree</option>
+          <option value="grid">Grid</option>
+          <option value="force">Force</option>
+        </select>
+      </label>
+      <button id="apply-layout-btn" type="button">Apply Layout</button>
       <label>Load:
         <input id="load-slider" type="range" min="0" max="100" value="62" />
       </label>

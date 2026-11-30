@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import { SideMask } from '@webgme-viz/diagram-core';
-import { StraightRouter } from '@webgme-viz/routing-core';
+import {
+  GridLayoutEngine,
+  LayeredDagLayoutEngine,
+  OrthogonalManhattanRouter,
+  StraightRouter,
+  type ILayoutEngine,
+} from '@webgme-viz/routing-core';
 import {
   TERRITORY_EVENT_COMPLETE,
   TERRITORY_EVENT_INCOMPLETE,
@@ -411,6 +417,141 @@ describe('@webgme-viz/visualizer: TerritoryController & Pluggable INodeScope', (
     expect(fb.accepted).toBe(true);
     await viz.executeDrop(fb.actions[0]!, payload, { kind: 'canvas', worldPos: { x: 100, y: 200 } });
     expect(droppedActions).toEqual(['DRAG_CREATE_INSTANCE:/meta/Sensor']);
+
+    viz.destroy();
+  });
+
+  it('supports flavor nodeDragMode (live/ghost/disabled), ghost threshold, external drops when drag disabled, and pluggable ILayoutEngine', async () => {
+    const client = new MockGmeClient();
+    client.put(createMockNode('/sys', { name: 'Sys', children: ['/sys/a', '/sys/b'] }));
+    client.put(createMockNode('/sys/a', { parentId: '/sys', name: 'A' }));
+    client.put(createMockNode('/sys/b', { parentId: '/sys', name: 'B' }));
+
+    const intents: string[] = [];
+    const drops: string[] = [];
+
+    const scope: INodeScope = {
+      id: 'auto-layout-scope',
+      resolvePatterns: () => ({ '/sys': { children: 1 } }),
+      project: () => ({
+        nodes: [
+          { id: '/sys/a', name: 'A', displayName: 'A', x: 0, y: 0, w: 120, h: 60, ports: [] },
+          { id: '/sys/b', name: 'B', displayName: 'B', x: 0, y: 0, w: 120, h: 60, ports: [] },
+        ],
+        edges: [{ id: '/sys/e1', kind: 'k', src: { nodeId: '/sys/a' }, dst: { nodeId: '/sys/b' } }],
+      }),
+      applyIntent: (intent) => {
+        intents.push(intent.type);
+      },
+      queryDropActions: (payload) =>
+        payload.items.map((item) => ({
+          id: `drop:${item}`,
+          effect: 'DRAG_CREATE_INSTANCE',
+          label: `Add ${item}`,
+        })),
+      executeDropAction: (action) => {
+        drops.push(action.id);
+      },
+    };
+
+    const layoutMetrics = vi.fn();
+    const viz = new WebGMEVisualizer({
+      client,
+      flavor: {
+        id: 'auto-dag-flavor',
+        scope,
+        capabilities: {
+          allowRotation: false,
+          connectToConnection: false,
+          allowDragCopy: false,
+          editableTabs: false,
+          nodeDragMode: 'disabled',
+        },
+        defaultLayout: new LayeredDagLayoutEngine(),
+        defaultLayoutOptions: { direction: 'LR' },
+        autoLayout: true,
+        persistLayout: false,
+      },
+      onLayoutMetrics: layoutMetrics,
+    });
+
+    viz.start();
+    await new Promise((r) => setTimeout(r, 15));
+
+    // Auto-layout ran without persisting moveNodes and positioned A left of B
+    expect(layoutMetrics).toHaveBeenCalled();
+    expect(intents).not.toContain('moveNodes');
+    expect(viz.engine.getNode('/sys/a')!.x).toBeLessThan(viz.engine.getNode('/sys/b')!.x);
+
+    // On-diagram node drag is disabled, but external drop from outside still works!
+    expect(viz.getNodeDragMode()).toBe('disabled');
+    expect(viz.canDragNode('/sys/a')).toBe(false);
+    const payload = { version: 1 as const, items: ['/meta/Node'], effects: ['DRAG_CREATE_INSTANCE' as const] };
+    const fb = viz.evaluateDrop(payload, { kind: 'canvas', worldPos: { x: 50, y: 50 } });
+    expect(fb.accepted).toBe(true);
+    await viz.executeDrop(fb.actions[0]!, payload, { kind: 'canvas', worldPos: { x: 50, y: 50 } });
+    expect(drops).toEqual(['drop:/meta/Node']);
+
+    // Runtime drag mode override & ghost threshold fallback
+    viz.setNodeDragMode('ghost');
+    expect(viz.getNodeDragMode()).toBe('ghost');
+    expect(viz.canDragNode('/sys/a')).toBe(true);
+
+    viz.setNodeDragMode(null);
+    viz.setFlavor({
+      id: 'threshold-flavor',
+      scope,
+      capabilities: {
+        allowRotation: false,
+        connectToConnection: false,
+        allowDragCopy: false,
+        editableTabs: false,
+        nodeDragMode: 'live',
+        ghostDragNodeThreshold: 2,
+      },
+    });
+    expect(viz.getNodeDragMode()).toBe('ghost');
+
+    // Fast two-tier live drag reroute
+    viz.setDragPreviewRouter(new OrthogonalManhattanRouter());
+    await viz.rerouteForDrag(new Set(['/sys/e1']));
+
+    // Swap layout engine, apply with persist: true
+    const grid = new GridLayoutEngine();
+    viz.setLayoutEngine(grid, { columns: 1 });
+    expect(viz.getLayoutEngine()).toBe(grid);
+    expect(await viz.applyLayout({ persist: true })).toBe(true);
+    expect(intents).toContain('moveNodes');
+
+    // Combined layout+routes engine (e.g. ELK-like plugin)
+    const combinedEngine: ILayoutEngine = {
+      id: 'combined',
+      capabilities: { supportsDirections: true, supportsPinnedNodes: false, producesRoutes: true },
+      async layout(snap) {
+        return {
+          epoch: snap.epoch,
+          positions: { '/sys/a': { x: 10, y: 20 }, '/sys/b': { x: 300, y: 20 } },
+          routes: { '/sys/e1': [{ x: 130, y: 50 }, { x: 300, y: 50 }] },
+        };
+      },
+      dispose() {},
+    };
+    expect(await viz.applyLayout({ engine: combinedEngine, persist: false })).toBe(true);
+    expect(viz.engine.getEdge('/sys/e1')?.routedPoints).toEqual([
+      { x: 130, y: 50 },
+      { x: 300, y: 50 },
+    ]);
+
+    // Failing layout & null layout return false cleanly
+    const failingLayout: ILayoutEngine = {
+      id: 'fail-layout',
+      capabilities: { supportsDirections: false, supportsPinnedNodes: false, producesRoutes: false },
+      layout: () => Promise.reject(new Error('layout failed')),
+      dispose() {},
+    };
+    expect(await viz.applyLayout({ engine: failingLayout })).toBe(false);
+    viz.setLayoutEngine(null);
+    expect(await viz.applyLayout()).toBe(false);
 
     viz.destroy();
   });

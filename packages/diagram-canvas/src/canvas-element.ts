@@ -9,6 +9,7 @@ import {
   type DropActionDescriptor,
   type DropTarget,
   type EndpointRef,
+  type NodeDragMode,
   type Point,
   type SceneEdge,
   type SceneNode,
@@ -83,6 +84,7 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
 
   private engine: DiagramEngine | null = null;
   private visualizer: WebGMEVisualizer | null = null;
+  private _nodeDragMode: NodeDragMode | null = null;
   private shapeResolver: ShapeResolver = createDefaultShapeResolver();
   private unsubShapeLoaded: (() => void) | null = null;
   private unsubs: Array<() => void> = [];
@@ -90,10 +92,32 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
 
   private dragState:
     | { kind: 'pan'; startScreen: Point; origTx: number; origTy: number }
-    | { kind: 'move'; startWorld: Point; initialPositions: Map<string, Point> }
+    | {
+        kind: 'move';
+        mode: 'live' | 'ghost';
+        startWorld: Point;
+        initialPositions: Map<string, Point>;
+        ghostPositions: Map<string, Point>;
+        dirtyEdgeIds: Set<string>;
+      }
     | { kind: 'marquee'; startWorld: Point; currentWorld: Point; additive: boolean }
     | { kind: 'connect' }
     | null = null;
+
+  get nodeDragMode(): NodeDragMode {
+    return this.getEffectiveDragMode();
+  }
+
+  set nodeDragMode(mode: NodeDragMode | null) {
+    this._nodeDragMode = mode;
+    this.visualizer?.setNodeDragMode(mode);
+    this.render();
+  }
+
+  private getEffectiveDragMode(): NodeDragMode {
+    if (this._nodeDragMode) return this._nodeDragMode;
+    return this.visualizer?.getNodeDragMode() ?? 'live';
+  }
 
   constructor() {
     super();
@@ -118,6 +142,14 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
         }
         .node-group { cursor: grab; }
         .node-group:active { cursor: grabbing; }
+        .node-group.drag-disabled, .node-group.drag-disabled:active { cursor: default; }
+        .drag-ghost {
+          fill: var(--gme-selection-fill, rgba(59,130,246,0.10));
+          stroke: var(--gme-selection-color, #3b82f6);
+          stroke-width: 1.75;
+          stroke-dasharray: 6,3;
+          pointer-events: none;
+        }
         .node-group.selected .selection-ring { stroke: var(--gme-selection-color, #3b82f6); stroke-width: 2; fill: none; }
         .node-group.search-match .selection-ring { stroke: var(--gme-search-match, #f59e0b); stroke-width: 2.5; fill: none; }
         .node-group.drop-accept .selection-ring { stroke: var(--gme-valid-target, #16a34a); stroke-width: 2.5; fill: rgba(22,163,74,0.08); }
@@ -542,6 +574,10 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
         classes.push(dropFb.accepted ? 'drop-accept' : 'drop-reject');
       }
 
+      if (this.getEffectiveDragMode() === 'disabled') {
+        classes.push('drag-disabled');
+      }
+
       entry.group.setAttribute('class', classes.join(' '));
       entry.group.setAttribute(
         'transform',
@@ -752,6 +788,25 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
       );
     }
 
+    // Lightweight ghost placeholders during ghost-drag mode
+    if (this.dragState?.kind === 'move' && this.dragState.mode === 'ghost') {
+      for (const [id, pos] of this.dragState.ghostPositions.entries()) {
+        const node = this.engine.getNode(id);
+        if (!node) continue;
+        this.overlayLayer.appendChild(
+          svgEl('rect', {
+            class: 'drag-ghost',
+            x: pos.x,
+            y: pos.y,
+            width: node.w,
+            height: node.h,
+            rx: 6,
+            ry: 6,
+          }),
+        );
+      }
+    }
+
     // Live connection drawing rubberband
     const draft = this.engine.getConnectionDraft();
     if (draft) {
@@ -874,7 +929,7 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
         return;
       }
 
-      // 3. Node click -> select & begin drag move
+      // 3. Node click -> select & begin drag move (live or ghost) unless disabled
       const nodeEl = targetEl?.closest('[data-node-id]');
       if (nodeEl && ev.button === 0) {
         const nodeId = nodeEl.getAttribute('data-node-id')!;
@@ -882,14 +937,35 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
         if (!sel.nodeIds.includes(nodeId) || ev.shiftKey) {
           this.engine.toggleNodeSelection(nodeId, ev.shiftKey);
         }
-        const canDrag = this.visualizer ? this.visualizer.canDragNode(nodeId) : !this.engine.readOnly;
+        const dragMode = this.getEffectiveDragMode();
+        const canDrag =
+          dragMode !== 'disabled' &&
+          (this.visualizer ? this.visualizer.canDragNode(nodeId) : !this.engine.readOnly);
         if (canDrag) {
           const initialPositions = new Map<string, Point>();
-          for (const id of this.engine.getSelection().nodeIds) {
+          const ghostPositions = new Map<string, Point>();
+          const selectedSet = new Set(this.engine.getSelection().nodeIds);
+          for (const id of selectedSet) {
             const n = this.engine.getNode(id);
-            if (n) initialPositions.set(id, { x: n.x, y: n.y });
+            if (n) {
+              initialPositions.set(id, { x: n.x, y: n.y });
+              ghostPositions.set(id, { x: n.x, y: n.y });
+            }
           }
-          this.dragState = { kind: 'move', startWorld: worldPt, initialPositions };
+          const dirtyEdgeIds = new Set<string>();
+          for (const edge of this.engine.getEdges()) {
+            if (selectedSet.has(edge.src.nodeId) || selectedSet.has(edge.dst.nodeId)) {
+              dirtyEdgeIds.add(edge.id);
+            }
+          }
+          this.dragState = {
+            kind: 'move',
+            mode: dragMode === 'ghost' ? 'ghost' : 'live',
+            startWorld: worldPt,
+            initialPositions,
+            ghostPositions,
+            dirtyEdgeIds,
+          };
           this.svg.setPointerCapture(ev.pointerId);
         }
         return;
@@ -940,18 +1016,28 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
       } else if (this.dragState.kind === 'move') {
         const dx = worldPt.x - this.dragState.startWorld.x;
         const dy = worldPt.y - this.dragState.startWorld.y;
-        const moves: Array<{ id: string; x: number; y: number }> = [];
-        for (const [id, orig] of this.dragState.initialPositions.entries()) {
-          const node = this.engine.getNode(id);
-          if (node) {
-            node.x = this.engine.snap(orig.x + dx);
-            node.y = this.engine.snap(orig.y + dy);
-            moves.push({ id, x: node.x, y: node.y });
+        if (this.dragState.mode === 'ghost') {
+          for (const [id, orig] of this.dragState.initialPositions.entries()) {
+            this.dragState.ghostPositions.set(id, {
+              x: this.engine.snap(orig.x + dx),
+              y: this.engine.snap(orig.y + dy),
+            });
           }
-        }
-        this.render();
-        if (this.visualizer && moves.length > 0) {
-          void this.visualizer.rerouteCurrentScene();
+          this.renderOverlay();
+        } else {
+          const moves: Array<{ id: string; x: number; y: number }> = [];
+          for (const [id, orig] of this.dragState.initialPositions.entries()) {
+            const node = this.engine.getNode(id);
+            if (node) {
+              node.x = this.engine.snap(orig.x + dx);
+              node.y = this.engine.snap(orig.y + dy);
+              moves.push({ id, x: node.x, y: node.y });
+            }
+          }
+          this.render();
+          if (this.visualizer && moves.length > 0) {
+            void this.visualizer.rerouteForDrag(this.dragState.dirtyEdgeIds);
+          }
         }
       }
     });
@@ -974,12 +1060,27 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
         this.renderOverlay();
       } else if (state.kind === 'move') {
         const moves: Array<{ id: string; x: number; y: number }> = [];
-        for (const [id] of state.initialPositions.entries()) {
+        let moved = false;
+        for (const [id, orig] of state.initialPositions.entries()) {
           const n = this.engine.getNode(id);
-          if (n) moves.push({ id, x: n.x, y: n.y });
+          if (!n) continue;
+          if (state.mode === 'ghost') {
+            const target = state.ghostPositions.get(id) ?? orig;
+            n.x = target.x;
+            n.y = target.y;
+          }
+          if (n.x !== orig.x || n.y !== orig.y) moved = true;
+          moves.push({ id, x: n.x, y: n.y });
         }
-        if (moves.length > 0) {
+        if (state.mode === 'ghost') {
+          this.renderOverlay();
+          this.render();
+        }
+        if (moved && moves.length > 0) {
           this.engine.dispatchIntent({ type: 'moveNodes', moves });
+          if (this.visualizer) {
+            void this.visualizer.rerouteCurrentScene();
+          }
         }
       } else if (state.kind === 'connect') {
         const draft = this.engine.getConnectionDraft();

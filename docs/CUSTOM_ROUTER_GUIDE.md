@@ -78,3 +78,33 @@ visualizer.setRouter(router);
 ```
 
 `WorkerRouteEngine` automatically transfers the underlying `ArrayBuffer`s with zero serialization overhead and cancels stale drag frames via monotonic epoch numbers.
+
+## 3. Pluggable Layout Engines (`ILayoutEngine`)
+
+Parallel to `IRouteEngine`, `@webgme-viz/routing-core` provides a pluggable `ILayoutEngine` contract that computes top-left box positions for all nodes (and optionally precomputed edge routes):
+
+```ts
+import {
+  LayeredDagLayoutEngine,
+  TreeLayoutEngine,
+  GridLayoutEngine,
+  ForceDirectedLayoutEngine,
+  WorkerLayoutEngine,
+  attachWorkerLayoutHandler,
+} from '@webgme-viz/routing-core';
+
+// Built-in zero-dependency MIT layout engines
+visualizer.setLayoutEngine(new LayeredDagLayoutEngine(), { direction: 'LR' });
+await visualizer.applyLayout({ persist: true }); // persists positions via moveNodes intent
+```
+
+Optional external layout libraries (such as `elkjs` or `dagre`) can be wrapped as an `ILayoutEngine` (and hosted off-thread via `WorkerLayoutEngine` / `attachWorkerLayoutHandler`) without adding copyleft/heavy dependencies to the MIT core.
+
+## 4. Flavor Drag Policies (`live` / `ghost` / `disabled`)
+
+Flavors control on-diagram node dragging via `capabilities.nodeDragMode`:
+
+- `'live'` *(default)*: Moves nodes live using fast dirty-edge `dragPreviewRouter` (`OrthogonalManhattanRouter`), then runs the full settled router (`OrthogonalVisibilityRouter`) on drop. Set `capabilities.ghostDragNodeThreshold` (e.g. `40`) to automatically fall back to `'ghost'` on large diagrams.
+- `'ghost'`: Draws lightweight dashed placeholder rectangles during drag (zero edge rerouting while dragging), then commits and reroutes once on drop.
+- `'disabled'`: Prevents dragging existing boxes on the diagram (ideal for `autoLayout: true` flavors) while **keeping external drag-and-drop from outside widgets fully enabled**.
+

@@ -4,11 +4,13 @@ import type {
   DropActionDescriptor,
   DropTarget,
   EndpointRef,
+  NodeDragMode,
   SceneEdge,
   SceneNode,
   TabDescriptor,
   WebGmeDragPayload,
 } from '@webgme-viz/diagram-core';
+import type { ILayoutEngine, IRouteEngine, LayoutOptions } from '@webgme-viz/routing-core';
 import type { GmeClientLike, TerritoryPatterns } from './gme-client.js';
 
 export interface ScopeContext {
@@ -133,6 +135,15 @@ export interface FlavorCapabilities {
   connectToConnection: boolean;
   allowDragCopy: boolean;
   editableTabs: boolean;
+  /**
+   * Controls on-diagram node dragging:
+   * - `'live'` (default): moves boxes live with fast 2-tier edge preview
+   * - `'ghost'`: drags a dashed placeholder box; reroutes once on drop
+   * - `'disabled'`: disables on-diagram dragging (while preserving external drops from outside)
+   */
+  nodeDragMode?: NodeDragMode;
+  /** Optional node count at or above which `'live'` drag automatically falls back to `'ghost'` */
+  ghostDragNodeThreshold?: number;
 }
 
 export type FlavorActionSurface =
@@ -198,4 +209,14 @@ export interface VisualizationFlavor {
   readonly actions?: readonly FlavorActionDescriptor[];
   /** Decoupled modal/form hook (native <dialog> standalone or Bootstrap in classic WebGME) */
   readonly onModalRequest?: FlavorModalHandler;
+  /** Optional default settled router for this flavor */
+  readonly defaultRouter?: IRouteEngine;
+  /** Optional default pluggable layout engine (computing all box positions) */
+  readonly defaultLayout?: ILayoutEngine;
+  /** Optional default layout options passed to `defaultLayout` */
+  readonly defaultLayoutOptions?: LayoutOptions;
+  /** When true, automatically runs `layoutEngine` on each scene projection */
+  readonly autoLayout?: boolean;
+  /** Whether layout application persists new coordinates via `moveNodes` intent */
+  readonly persistLayout?: boolean;
 }

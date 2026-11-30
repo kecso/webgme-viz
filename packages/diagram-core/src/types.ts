@@ -100,6 +100,8 @@ export interface ScenePort {
   data?: Record<string, unknown>;
 }
 
+export type NodeDragMode = 'live' | 'ghost' | 'disabled';
+
 export interface SceneNode {
   id: string;
   name: string;
@@ -118,6 +120,11 @@ export interface SceneNode {
   textColor?: string;
   /** Raw SVG string, preset identifier (e.g. 'preset:meta-card'), or undefined for default box */
   svgTemplate?: string;
+  /**
+   * Optional obstacle boundary polygon in local node coordinates (relative to top-left x, y)
+   * for non-box shapes (diamonds, circles, hexagons, concave L-shapes).
+   */
+  obstaclePolygon?: Point[];
   ports: ScenePort[];
   /** Arbitrary flavor-specific payload (e.g. MetaCard attributes/aspects/constraints) */
   data?: Record<string, unknown>;

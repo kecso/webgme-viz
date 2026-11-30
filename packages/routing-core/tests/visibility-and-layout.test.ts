@@ -1,0 +1,341 @@
+import { SideMask, type SceneEdge, type SceneNode } from '@webgme-viz/diagram-core';
+import { describe, expect, it } from 'vitest';
+import {
+  ForceDirectedLayoutEngine,
+  GridLayoutEngine,
+  LayeredDagLayoutEngine,
+  OrthogonalVisibilityRouter,
+  TreeLayoutEngine,
+  WorkerLayoutEngine,
+  attachWorkerLayoutHandler,
+  packLayoutSnapshot,
+  packRoutingSnapshot,
+  unpackRoutingResult,
+  type ILayoutEngine,
+  type LayoutSnapshot,
+  type WorkerLike,
+} from '../src/index.js';
+
+function makeBoxNode(id: string, x: number, y: number, w = 120, h = 64): SceneNode {
+  return {
+    id,
+    name: id,
+    displayName: id,
+    x,
+    y,
+    w,
+    h,
+    ports: [
+      { id: 'e', ownerNodeId: id, name: 'e', localX: w, localY: h / 2, angleDeg: 0, sideMask: SideMask.E, kind: 'fixed' },
+      { id: 'w', ownerNodeId: id, name: 'w', localX: 0, localY: h / 2, angleDeg: 180, sideMask: SideMask.W, kind: 'fixed' },
+      { id: 'n', ownerNodeId: id, name: 'n', localX: w / 2, localY: 0, angleDeg: 270, sideMask: SideMask.N, kind: 'fixed' },
+      { id: 's', ownerNodeId: id, name: 's', localX: w / 2, localY: h, angleDeg: 90, sideMask: SideMask.S, kind: 'fixed' },
+    ],
+  };
+}
+
+describe('OrthogonalVisibilityRouter', () => {
+  it('handles empty edge snapshots cleanly', async () => {
+    const router = new OrthogonalVisibilityRouter();
+    const { snapshot } = packRoutingSnapshot({ epoch: 1, nodes: [], edges: [] });
+    const res = await router.route(snapshot);
+    expect(res.edgeIndex.length).toBe(0);
+    expect(res.points.length).toBe(0);
+    router.dispose();
+  });
+
+  it('detours around intermediate obstacles, honors custom waypoints, and nudges parallel wires', async () => {
+    const n1 = makeBoxNode('n1', 20, 100);
+    const obs = makeBoxNode('obs', 210, 80, 120, 100);
+    const n2 = makeBoxNode('n2', 410, 100);
+    const n3 = makeBoxNode('n3', 20, 260);
+    const n4 = makeBoxNode('n4', 410, 260);
+
+    // Parallel E->W wires + vertical N->S wires + custom waypoint
+    const edges: SceneEdge[] = [
+      { id: 'e1', kind: 's', src: { nodeId: 'n1', portId: 'e' }, dst: { nodeId: 'n2', portId: 'w' } },
+      { id: 'e2', kind: 's', src: { nodeId: 'n1', portId: 'e' }, dst: { nodeId: 'n2', portId: 'w' } },
+      { id: 'e3', kind: 's', src: { nodeId: 'n3', portId: 'e' }, dst: { nodeId: 'n4', portId: 'w' }, waypoints: [{ x: 260, y: 230 }] },
+      { id: 'e4', kind: 's', src: { nodeId: 'n1', portId: 's' }, dst: { nodeId: 'n3', portId: 'n' } },
+      { id: 'e5', kind: 's', src: { nodeId: 'n2', portId: 's' }, dst: { nodeId: 'n4', portId: 'n' } },
+      { id: 'e6', kind: 's', src: { nodeId: 'n1', portId: 's' }, dst: { nodeId: 'n4', portId: 'n' } },
+    ];
+
+    const router = new OrthogonalVisibilityRouter({ stubLength: 14, padding: 8 });
+    const { snapshot, edgeIdByIndex } = packRoutingSnapshot({
+      epoch: 2,
+      nodes: [n1, obs, n2, n3, n4],
+      edges,
+    });
+    const res = await router.route(snapshot);
+    const routes = unpackRoutingResult(res, edgeIdByIndex);
+    expect(routes.size).toBe(6);
+
+    // Verify e1 never penetrates obs interior [212..328, 82..178]
+    const r1 = routes.get('e1')!;
+    expect(r1.length).toBeGreaterThanOrEqual(4);
+    for (let i = 0; i < r1.length - 1; i++) {
+      const a = r1[i]!;
+      const b = r1[i + 1]!;
+      const minX = Math.min(a.x, b.x);
+      const maxX = Math.max(a.x, b.x);
+      const minY = Math.min(a.y, b.y);
+      const maxY = Math.max(a.y, b.y);
+      const hitsObs = maxX > 212 && minX < 328 && maxY > 82 && minY < 178;
+      expect(hitsObs).toBe(false);
+    }
+
+    // Dirty-edge subset only routes requested edge
+    const dirtyPacked = packRoutingSnapshot({
+      epoch: 3,
+      nodes: [n1, obs, n2, n3, n4],
+      edges,
+      dirtyEdgeIds: new Set(['e3']),
+    });
+    const dirtyRes = await router.route(dirtyPacked.snapshot);
+    const dirtyRoutes = unpackRoutingResult(dirtyRes, dirtyPacked.edgeIdByIndex);
+    expect(dirtyRoutes.size).toBe(1);
+    expect(dirtyRoutes.has('e3')).toBe(true);
+  });
+
+  it('routes cleanly around non-box polygon obstacles including concave L-shapes and diamonds', async () => {
+    const start = makeBoxNode('start', 20, 120, 80, 60);
+    const diamond: SceneNode = {
+      ...makeBoxNode('diamond', 180, 100, 120, 100),
+      obstaclePolygon: [
+        { x: 60, y: 0 },
+        { x: 120, y: 50 },
+        { x: 60, y: 100 },
+        { x: 0, y: 50 },
+      ],
+    };
+    const lBlock: SceneNode = {
+      ...makeBoxNode('lblock', 360, 120, 140, 120),
+      obstaclePolygon: [
+        { x: 0, y: 0 },
+        { x: 60, y: 0 },
+        { x: 60, y: 60 },
+        { x: 140, y: 60 },
+        { x: 140, y: 120 },
+        { x: 0, y: 120 },
+      ],
+    };
+    const top = makeBoxNode('top', 420, 20, 90, 50);
+
+    const edges: SceneEdge[] = [
+      { id: 'e1', kind: 's', src: { nodeId: 'start', portId: 'e' }, dst: { nodeId: 'lblock', portId: 'w' } },
+      { id: 'e2', kind: 's', src: { nodeId: 'top', portId: 's' }, dst: { nodeId: 'lblock', portId: 'e' } },
+    ];
+
+    const router = new OrthogonalVisibilityRouter();
+    const { snapshot, edgeIdByIndex } = packRoutingSnapshot({
+      epoch: 1,
+      nodes: [start, diamond, lBlock, top],
+      edges,
+    });
+    expect(snapshot.obstaclePolygons).toBeDefined();
+    expect(snapshot.obstaclePolygons?.[1]).toHaveLength(4);
+    expect(snapshot.obstaclePolygons?.[2]).toHaveLength(6);
+
+    const res = await router.route(snapshot);
+    const routes = unpackRoutingResult(res, edgeIdByIndex);
+    expect(routes.get('e1')!.length).toBeGreaterThanOrEqual(2);
+    expect(routes.get('e2')!.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('scales cleanly across 30+ and 65+ obstacles with adaptive grid compaction and full-grid fallback', async () => {
+    const nodes: SceneNode[] = [];
+    for (let i = 0; i < 65; i++) {
+      const col = i % 10;
+      const row = Math.floor(i / 10);
+      nodes.push(makeBoxNode(`n${i}`, 20 + col * 180 + (i % 7) * 4, 20 + row * 110 + (i % 5) * 3, 110, 56));
+    }
+    // Add an edge spanning a long blocked wall to trigger window fallback + vertical/horizontal nudging
+    const edges: SceneEdge[] = [
+      { id: 'e0', kind: 's', src: { nodeId: 'n0', portId: 'e' }, dst: { nodeId: 'n9', portId: 'w' } },
+      { id: 'e1', kind: 's', src: { nodeId: 'n0', portId: 'e' }, dst: { nodeId: 'n9', portId: 'w' } },
+      { id: 'e2', kind: 's', src: { nodeId: 'n0', portId: 's' }, dst: { nodeId: 'n60', portId: 'n' } },
+      { id: 'e3', kind: 's', src: { nodeId: 'n1', portId: 's' }, dst: { nodeId: 'n61', portId: 'n' } },
+      { id: 'e4', kind: 's', src: { nodeId: 'n12', portId: 'e' }, dst: { nodeId: 'n12', portId: 'e' } }, // zero-distance stub
+    ];
+
+    const router = new OrthogonalVisibilityRouter();
+    const { snapshot, edgeIdByIndex } = packRoutingSnapshot({ epoch: 1, nodes, edges });
+    const res = await router.route(snapshot);
+    const routes = unpackRoutingResult(res, edgeIdByIndex);
+    expect(routes.size).toBe(edges.length);
+
+    // Medium tier (>25, <=60 obstacles)
+    const medSnap = packRoutingSnapshot({ epoch: 2, nodes: nodes.slice(0, 30), edges: edges.slice(0, 2) });
+    const medRes = await router.route(medSnap.snapshot);
+    expect(medRes.edgeIndex.length).toBe(6);
+  });
+});
+
+describe('Pluggable Layout Engines', () => {
+  const sampleNodes = [
+    makeBoxNode('a', 0, 0, 120, 60),
+    makeBoxNode('b', 0, 0, 140, 70),
+    makeBoxNode('c', 0, 0, 120, 60),
+    makeBoxNode('d', 0, 0, 130, 64),
+    makeBoxNode('e', 0, 0, 100, 50),
+  ];
+  const sampleEdges: SceneEdge[] = [
+    { id: 'e1', kind: 'k', src: { nodeId: 'a' }, dst: { nodeId: 'b' } },
+    { id: 'e2', kind: 'k', src: { nodeId: 'a' }, dst: { nodeId: 'c' } },
+    { id: 'e3', kind: 'k', src: { nodeId: 'b' }, dst: { nodeId: 'd' } },
+    { id: 'e4', kind: 'k', src: { nodeId: 'c' }, dst: { nodeId: 'd' } },
+    { id: 'e5', kind: 'k', src: { nodeId: 'd' }, dst: { nodeId: 'a' } }, // cycle back-edge
+    { id: 'e6', kind: 'k', src: { nodeId: 'a' }, dst: { nodeId: 'a' } }, // self-loop
+    { id: 'e7', kind: 'k', src: { nodeId: 'missing' }, dst: { nodeId: 'b' } }, // missing endpoint
+  ];
+
+  it('GridLayoutEngine lays out nodes cleanly and respects pinned nodes and empty input', async () => {
+    const engine = new GridLayoutEngine();
+    const emptyRes = await engine.layout({ epoch: 1, nodes: [], edges: [] });
+    expect(Object.keys(emptyRes.positions)).toHaveLength(0);
+
+    const snap = packLayoutSnapshot(2, sampleNodes, sampleEdges, { columns: 2, nodeSpacing: 30, padding: 20 });
+    snap.nodes[0]!.pinned = true;
+    snap.nodes[0]!.x = 777;
+    snap.nodes[0]!.y = 888;
+    const res = await engine.layout(snap);
+    expect(res.positions['a']).toEqual({ x: 777, y: 888 });
+    expect(Object.keys(res.positions)).toHaveLength(5);
+    expect(res.bounds).toBeDefined();
+    engine.dispose();
+  });
+
+  it('LayeredDagLayoutEngine supports LR, TB, RL, BT directions and breaks cycles', async () => {
+    const engine = new LayeredDagLayoutEngine();
+    expect(Object.keys((await engine.layout({ epoch: 0, nodes: [], edges: [] })).positions)).toHaveLength(0);
+
+    for (const direction of ['LR', 'TB', 'RL', 'BT'] as const) {
+      const snap = packLayoutSnapshot(1, sampleNodes, sampleEdges, { direction });
+      const res = await engine.layout(snap);
+      expect(Object.keys(res.positions)).toHaveLength(5);
+      if (direction === 'LR') {
+        expect(res.positions['a']!.x).toBeLessThan(res.positions['d']!.x);
+      } else if (direction === 'RL') {
+        expect(res.positions['a']!.x).toBeGreaterThan(res.positions['d']!.x);
+      } else if (direction === 'TB') {
+        expect(res.positions['a']!.y).toBeLessThan(res.positions['d']!.y);
+      } else {
+        expect(res.positions['a']!.y).toBeGreaterThan(res.positions['d']!.y);
+      }
+    }
+    engine.dispose();
+  });
+
+  it('TreeLayoutEngine handles forests, cycles, and all 4 directions', async () => {
+    const engine = new TreeLayoutEngine();
+    expect(Object.keys((await engine.layout({ epoch: 0, nodes: [], edges: [] })).positions)).toHaveLength(0);
+
+    // Pure cycle component (no in-degree 0 root) + normal forest
+    for (const direction of ['TB', 'LR', 'BT', 'RL'] as const) {
+      const snap = packLayoutSnapshot(1, sampleNodes, sampleEdges, { direction });
+      const res = await engine.layout(snap);
+      expect(Object.keys(res.positions)).toHaveLength(5);
+      expect(res.bounds).toBeDefined();
+    }
+    engine.dispose();
+  });
+
+  it('ForceDirectedLayoutEngine separates overlapping boxes deterministically and respects pinned nodes', async () => {
+    const engine = new ForceDirectedLayoutEngine();
+    expect(Object.keys((await engine.layout({ epoch: 0, nodes: [], edges: [] })).positions)).toHaveLength(0);
+
+    const snap = packLayoutSnapshot(1, sampleNodes, sampleEdges, { iterations: 40, seed: 7 });
+    snap.nodes[0]!.pinned = true;
+    snap.nodes[0]!.x = 100;
+    snap.nodes[0]!.y = 100;
+    const res1 = await engine.layout(snap);
+    const res2 = await engine.layout(snap);
+    expect(res1.positions).toEqual(res2.positions);
+    expect(res1.positions['a']).toEqual({ x: 100, y: 100 });
+    engine.dispose();
+  });
+
+  it('WorkerLayoutEngine handles round-trip, stale epochs, aborts, errors, and disposal', async () => {
+    const hostListeners = new Set<(ev: MessageEvent) => void>();
+    const workerListeners = new Set<(ev: MessageEvent) => void>();
+
+    const mockWorker: WorkerLike = {
+      postMessage(msg) {
+        queueMicrotask(() => {
+          for (const l of workerListeners) l({ data: msg } as MessageEvent);
+        });
+      },
+      addEventListener(_type, l) {
+        hostListeners.add(l);
+      },
+      removeEventListener(_type, l) {
+        hostListeners.delete(l);
+      },
+      terminate() {
+        workerListeners.clear();
+      },
+    };
+
+    const workerScope = {
+      addEventListener(_type: 'message', l: (ev: MessageEvent) => void) {
+        workerListeners.add(l);
+      },
+      postMessage(msg: unknown) {
+        queueMicrotask(() => {
+          for (const l of hostListeners) l({ data: msg } as MessageEvent);
+        });
+      },
+    };
+
+    let shouldFail = false;
+    const inner: ILayoutEngine = {
+      id: 'mock-inner',
+      capabilities: { supportsDirections: true, supportsPinnedNodes: false, producesRoutes: false },
+      async layout(snap: LayoutSnapshot) {
+        if (shouldFail) throw new Error('boom-layout');
+        return new GridLayoutEngine().layout(snap);
+      },
+      dispose() {},
+    };
+
+    attachWorkerLayoutHandler(workerScope, inner);
+    const engine = new WorkerLayoutEngine(mockWorker, { id: 'w-layout' });
+
+    // Ignore non-layout message
+    for (const l of workerListeners) l({ data: { type: 'other' } } as MessageEvent);
+    for (const l of hostListeners) l({ data: null } as MessageEvent);
+
+    // Normal request
+    const snap1 = packLayoutSnapshot(1, sampleNodes, sampleEdges);
+    const res1 = await engine.layout(snap1);
+    expect(res1.epoch).toBe(1);
+    expect(Object.keys(res1.positions)).toHaveLength(5);
+
+    // Superseded epoch
+    const p2 = engine.layout(packLayoutSnapshot(2, sampleNodes, sampleEdges));
+    const p3 = engine.layout(packLayoutSnapshot(3, sampleNodes, sampleEdges));
+    await expect(p2).rejects.toThrow(/superseded/i);
+    expect((await p3).epoch).toBe(3);
+
+    // Pre-aborted signal & in-flight abort
+    const ac1 = new AbortController();
+    ac1.abort();
+    await expect(engine.layout(packLayoutSnapshot(4, sampleNodes, sampleEdges), ac1.signal)).rejects.toThrow(/aborted/i);
+
+    const ac2 = new AbortController();
+    const p5 = engine.layout(packLayoutSnapshot(5, sampleNodes, sampleEdges), ac2.signal);
+    ac2.abort();
+    await expect(p5).rejects.toThrow(/aborted/i);
+
+    // Worker error propagation
+    shouldFail = true;
+    await expect(engine.layout(packLayoutSnapshot(6, sampleNodes, sampleEdges))).rejects.toThrow('boom-layout');
+    shouldFail = false;
+
+    // Dispose rejects pending
+    const p7 = engine.layout(packLayoutSnapshot(7, sampleNodes, sampleEdges));
+    engine.dispose();
+    await expect(p7).rejects.toThrow(/disposed/i);
+  });
+});

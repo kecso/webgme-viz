@@ -7,14 +7,20 @@ import {
   SideMask,
   dragSession,
   writeDragPayload,
+  type NodeDragMode,
   type PortOverflowPolicy,
   type SceneEdge,
   type SceneNode,
 } from '@webgme-viz/diagram-core';
 import {
   BezierRouter,
+  ForceDirectedLayoutEngine,
+  GridLayoutEngine,
+  LayeredDagLayoutEngine,
   OrthogonalManhattanRouter,
+  OrthogonalVisibilityRouter,
   StraightRouter,
+  TreeLayoutEngine,
 } from '@webgme-viz/routing-core';
 import {
   DirectiveSvgShapeEngine,
@@ -517,9 +523,13 @@ const visualizer = new WebGMEVisualizer({
     },
   },
   initialContext: { activeObjectId: '/m' },
-  router: new OrthogonalManhattanRouter(),
+  router: new OrthogonalVisibilityRouter(),
+  layoutEngine: new LayeredDagLayoutEngine(),
   onRouteMetrics(m) {
     metricsEl.textContent = `router=${m.routerId} | edges=${m.edgeCount} | ${m.durationMs.toFixed(2)}ms`;
+  },
+  onLayoutMetrics(m) {
+    metricsEl.textContent = `layout=${m.layoutId} | nodes=${m.nodeCount} | ${m.durationMs.toFixed(2)}ms`;
   },
 });
 
@@ -536,7 +546,28 @@ document.getElementById('router-select')!.addEventListener('change', (ev) => {
   const value = (ev.target as HTMLSelectElement).value;
   if (value === 'straight') visualizer.setRouter(new StraightRouter());
   else if (value === 'bezier') visualizer.setRouter(new BezierRouter());
-  else visualizer.setRouter(new OrthogonalManhattanRouter());
+  else if (value === 'ortho') visualizer.setRouter(new OrthogonalManhattanRouter());
+  else visualizer.setRouter(new OrthogonalVisibilityRouter());
+});
+
+document.getElementById('drag-select')!.addEventListener('change', (ev) => {
+  const mode = (ev.target as HTMLSelectElement).value as NodeDragMode;
+  canvas.nodeDragMode = mode;
+});
+
+const layoutSelect = document.getElementById('layout-select') as HTMLSelectElement;
+document.getElementById('apply-layout-btn')!.addEventListener('click', () => {
+  const val = layoutSelect.value;
+  const engine =
+    val === 'tree'
+      ? new TreeLayoutEngine()
+      : val === 'grid'
+        ? new GridLayoutEngine()
+        : val === 'force'
+          ? new ForceDirectedLayoutEngine()
+          : new LayeredDagLayoutEngine();
+  visualizer.setLayoutEngine(engine);
+  void visualizer.applyLayout({ persist: true });
 });
 
 document.getElementById('load-slider')!.addEventListener('input', (ev) => {

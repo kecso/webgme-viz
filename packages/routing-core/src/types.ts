@@ -17,6 +17,11 @@ export interface RoutingSnapshot {
   waypoints: Float32Array;
   /** Optional subset of edge indices needing reroute (empty = route all) */
   dirtyEdges?: Uint32Array;
+  /**
+   * Optional per-obstacle world-space boundary polygons (indexed by obstacle nodeIdx)
+   * for non-box shapes (diamonds, circles, hexagons, concave polygons).
+   */
+  obstaclePolygons?: ReadonlyArray<readonly Point[] | null>;
 }
 
 export interface RoutingResult {

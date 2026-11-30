@@ -8,14 +8,19 @@ import {
   type DropActionDescriptor,
   type DropTarget,
   type EndpointRef,
+  type NodeDragMode,
   type Point,
   type WebGmeDragPayload,
 } from '@webgme-viz/diagram-core';
 import {
   OrthogonalManhattanRouter,
+  OrthogonalVisibilityRouter,
+  packLayoutSnapshot,
   packRoutingSnapshot,
   unpackRoutingResult,
+  type ILayoutEngine,
   type IRouteEngine,
+  type LayoutOptions,
 } from '@webgme-viz/routing-core';
 import type { GmeClientLike } from './gme-client.js';
 import type {
@@ -33,10 +38,19 @@ export interface WebGMEVisualizerOptions {
   client: GmeClientLike;
   flavor: VisualizationFlavor;
   initialContext?: Partial<ScopeContext>;
+  /** Settled router (defaults to flavor.defaultRouter or MIT OrthogonalVisibilityRouter) */
   router?: IRouteEngine;
+  /** Fast router used during live drag frames (defaults to OrthogonalManhattanRouter) */
+  dragPreviewRouter?: IRouteEngine;
+  /** Optional pluggable layout engine (defaults to flavor.defaultLayout) */
+  layoutEngine?: ILayoutEngine;
+  layoutOptions?: LayoutOptions;
+  /** Explicit override for on-diagram node drag mode ('live' | 'ghost' | 'disabled') */
+  nodeDragMode?: NodeDragMode;
   engineOptions?: DiagramEngineOptions;
   onStatusChange?: (status: TerritoryStatus) => void;
   onRouteMetrics?: (metrics: { routerId: string; epoch: number; durationMs: number; edgeCount: number }) => void;
+  onLayoutMetrics?: (metrics: { layoutId: string; epoch: number; durationMs: number; nodeCount: number }) => void;
 }
 
 /**
@@ -44,7 +58,8 @@ export interface WebGMEVisualizerOptions {
  *  - Visualizer-owned `TerritoryController` (gme-client communication & pattern expansion)
  *  - Pluggable `INodeScope` / `VisualizationFlavor` (ModelEditor, MetaEditor, or custom)
  *  - Headless `DiagramEngine` (scene, selection, highlights, connection drafts, DnD)
- *  - Pluggable `IRouteEngine` (sync micro-routers or Worker/WASM routers with epoch tracking)
+ *  - Two-tier pluggable `IRouteEngine` (fast drag preview + full settled visibility/WASM router)
+ *  - Pluggable `ILayoutEngine` (built-in Grid/Layered/Tree/Force or Worker/ELK plugins)
  */
 export class WebGMEVisualizer {
   public readonly engine: DiagramEngine;
@@ -53,10 +68,17 @@ export class WebGMEVisualizer {
   private flavor: VisualizationFlavor;
   private context: ScopeContext;
   private router: IRouteEngine;
+  private dragPreviewRouter: IRouteEngine;
+  private layoutEngine: ILayoutEngine | null;
+  private layoutOptions: LayoutOptions | undefined;
+  private nodeDragModeOverride: NodeDragMode | null;
   private routeEpoch = 0;
   private routeAbort: AbortController | null = null;
+  private layoutEpoch = 0;
+  private layoutAbort: AbortController | null = null;
   private readonly unsubIntent: () => void;
   private readonly onRouteMetrics?: WebGMEVisualizerOptions['onRouteMetrics'];
+  private readonly onLayoutMetrics?: WebGMEVisualizerOptions['onLayoutMetrics'];
 
   constructor(private readonly options: WebGMEVisualizerOptions) {
     this.flavor = options.flavor;
@@ -66,8 +88,13 @@ export class WebGMEVisualizer {
       libraryRootId: options.initialContext?.libraryRootId ?? null,
       filterState: options.initialContext?.filterState,
     };
-    this.router = options.router ?? new OrthogonalManhattanRouter();
+    this.router = options.router ?? options.flavor.defaultRouter ?? new OrthogonalVisibilityRouter();
+    this.dragPreviewRouter = options.dragPreviewRouter ?? new OrthogonalManhattanRouter();
+    this.layoutEngine = options.layoutEngine ?? options.flavor.defaultLayout ?? null;
+    this.layoutOptions = options.layoutOptions ?? options.flavor.defaultLayoutOptions;
+    this.nodeDragModeOverride = options.nodeDragMode ?? null;
     this.onRouteMetrics = options.onRouteMetrics;
+    this.onLayoutMetrics = options.onLayoutMetrics;
 
     this.engine = new DiagramEngine(options.engineOptions);
     this.territory = new TerritoryController(options.client, this.flavor.scope, this.context, {
@@ -102,6 +129,12 @@ export class WebGMEVisualizer {
 
   setFlavor(flavor: VisualizationFlavor): void {
     this.flavor = flavor;
+    if (!this.options.layoutEngine) {
+      this.layoutEngine = flavor.defaultLayout ?? null;
+    }
+    if (!this.options.layoutOptions) {
+      this.layoutOptions = flavor.defaultLayoutOptions;
+    }
     this.territory.setScope(flavor.scope, flavor.shapeContributor);
   }
 
@@ -114,6 +147,34 @@ export class WebGMEVisualizer {
     this.routeAbort?.abort();
     this.router = router;
     void this.rerouteCurrentScene();
+  }
+
+  setDragPreviewRouter(router: IRouteEngine): void {
+    this.dragPreviewRouter = router;
+  }
+
+  setLayoutEngine(engine: ILayoutEngine | null, options?: LayoutOptions): void {
+    this.layoutAbort?.abort();
+    this.layoutEngine = engine;
+    if (options !== undefined) this.layoutOptions = options;
+  }
+
+  getLayoutEngine(): ILayoutEngine | null {
+    return this.layoutEngine;
+  }
+
+  setNodeDragMode(mode: NodeDragMode | null): void {
+    this.nodeDragModeOverride = mode;
+  }
+
+  getNodeDragMode(): NodeDragMode {
+    if (this.nodeDragModeOverride) return this.nodeDragModeOverride;
+    const mode = this.flavor.capabilities.nodeDragMode ?? 'live';
+    const threshold = this.flavor.capabilities.ghostDragNodeThreshold;
+    if (mode === 'live' && threshold !== undefined && this.engine.getNodes().length >= threshold) {
+      return 'ghost';
+    }
+    return mode;
   }
 
   // ---- Meta-Aware Helper Delegations ----
@@ -188,7 +249,7 @@ export class WebGMEVisualizer {
   }
 
   canDragNode(nodeId: string): boolean {
-    if (this.engine.readOnly) return false;
+    if (this.engine.readOnly || this.getNodeDragMode() === 'disabled') return false;
     return this.flavor.scope.canDragNode
       ? this.flavor.scope.canDragNode(nodeId, this.context, this.options.client)
       : true;
@@ -201,7 +262,7 @@ export class WebGMEVisualizer {
       : true;
   }
 
-  // ---- Internal Projection & Routing ----
+  // ---- Internal Projection, Layout & Routing ----
 
   private projectAndRoute(loadedIds: ReadonlySet<string>): void {
     const projected = this.flavor.scope.project(this.context, this.options.client, loadedIds);
@@ -215,10 +276,89 @@ export class WebGMEVisualizer {
     }
 
     this.engine.setScene(projected.nodes, projected.edges);
-    void this.rerouteCurrentScene();
+    if (this.flavor.autoLayout && this.layoutEngine) {
+      void this.applyLayout({ persist: this.flavor.persistLayout ?? false });
+    } else {
+      void this.rerouteCurrentScene();
+    }
+  }
+
+  /**
+   * Runs the configured `ILayoutEngine` (or an explicitly supplied one) to compute
+   * all box positions, updates the scene, optionally persists via `moveNodes`, and
+   * applies pre-computed routes or reroutes with the active settled router.
+   */
+  async applyLayout(
+    opts?: LayoutOptions & { engine?: ILayoutEngine; persist?: boolean },
+  ): Promise<boolean> {
+    const engine = opts?.engine ?? this.layoutEngine;
+    const nodes = this.engine.getNodes();
+    if (!engine || nodes.length === 0) return false;
+
+    this.layoutAbort?.abort();
+    const abort = new AbortController();
+    this.layoutAbort = abort;
+    const epoch = ++this.layoutEpoch;
+
+    const mergedOptions: LayoutOptions | undefined =
+      this.layoutOptions || opts
+        ? { ...this.layoutOptions, ...opts }
+        : undefined;
+    const snapshot = packLayoutSnapshot(epoch, nodes, this.engine.getEdges(), mergedOptions);
+
+    try {
+      const result = await engine.layout(snapshot, abort.signal);
+      if (abort.signal.aborted || result.epoch < this.layoutEpoch) return false;
+
+      const moves: Array<{ id: string; x: number; y: number }> = [];
+      for (const node of nodes) {
+        const pos = result.positions[node.id];
+        if (pos) {
+          node.x = pos.x;
+          node.y = pos.y;
+          moves.push({ id: node.id, x: pos.x, y: pos.y });
+        }
+      }
+
+      // Notify canvas listeners of updated positions
+      this.engine.setScene(nodes, this.engine.getEdges());
+
+      const shouldPersist = opts?.persist ?? this.flavor.persistLayout ?? false;
+      if (shouldPersist && !this.engine.readOnly && moves.length > 0) {
+        this.engine.dispatchIntent({ type: 'moveNodes', moves });
+      }
+
+      this.onLayoutMetrics?.({
+        layoutId: engine.id,
+        epoch: result.epoch,
+        durationMs: result.durationMs ?? 0,
+        nodeCount: moves.length,
+      });
+
+      if (result.routes && Object.keys(result.routes).length > 0) {
+        this.engine.updateEdgeRoutes(new Map(Object.entries(result.routes)));
+      } else {
+        await this.rerouteCurrentScene();
+      }
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   async rerouteCurrentScene(dirtyEdgeIds?: ReadonlySet<string>): Promise<void> {
+    await this.rerouteWithEngine(this.router, dirtyEdgeIds);
+  }
+
+  /** Fast live-drag preview reroute (uses `dragPreviewRouter`, e.g. OrthogonalManhattanRouter). */
+  async rerouteForDrag(dirtyEdgeIds?: ReadonlySet<string>): Promise<void> {
+    await this.rerouteWithEngine(this.dragPreviewRouter, dirtyEdgeIds);
+  }
+
+  private async rerouteWithEngine(
+    engine: IRouteEngine,
+    dirtyEdgeIds?: ReadonlySet<string>,
+  ): Promise<void> {
     const nodes = this.engine.getNodes();
     const edges = this.engine.getEdges();
     if (edges.length === 0) return;
@@ -236,12 +376,12 @@ export class WebGMEVisualizer {
     });
 
     try {
-      const result = await this.router.route(snapshot, abort.signal);
+      const result = await engine.route(snapshot, abort.signal);
       if (abort.signal.aborted || result.epoch < this.routeEpoch) return;
       const routes = unpackRoutingResult(result, edgeIdByIndex);
       this.engine.updateEdgeRoutes(routes);
       this.onRouteMetrics?.({
-        routerId: this.router.id,
+        routerId: engine.id,
         epoch: result.epoch,
         durationMs: result.durationMs ?? 0,
         edgeCount: routes.size,
@@ -311,8 +451,11 @@ export class WebGMEVisualizer {
 
   destroy(): void {
     this.routeAbort?.abort();
+    this.layoutAbort?.abort();
     this.unsubIntent();
     this.territory.destroy();
     this.router.dispose();
+    this.dragPreviewRouter.dispose();
+    this.layoutEngine?.dispose();
   }
 }

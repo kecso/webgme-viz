@@ -66,6 +66,7 @@ export function packRoutingSnapshot(input: RoutingSceneInput): PackedRoutingScen
   const nodeMap = new Map<string, { node: SceneNode; idx: number }>();
 
   const obstacles = new Float32Array(nodes.length * OBSTACLE_STRIDE);
+  let obstaclePolygons: Array<Point[] | null> | undefined;
   for (let i = 0; i < nodes.length; i++) {
     const n = nodes[i]!;
     nodeMap.set(n.id, { node: n, idx: i });
@@ -76,6 +77,10 @@ export function packRoutingSnapshot(input: RoutingSceneInput): PackedRoutingScen
     obstacles[off + 3] = n.w;
     obstacles[off + 4] = n.h;
     obstacles[off + 5] = obstaclePadding;
+    if (n.obstaclePolygon && n.obstaclePolygon.length >= 3) {
+      if (!obstaclePolygons) obstaclePolygons = new Array<Point[] | null>(nodes.length).fill(null);
+      obstaclePolygons[i] = n.obstaclePolygon.map((p) => ({ x: n.x + p.x, y: n.y + p.y }));
+    }
   }
 
   const portRecords: number[] = [];
@@ -140,6 +145,7 @@ export function packRoutingSnapshot(input: RoutingSceneInput): PackedRoutingScen
     edges: new Uint32Array(edgeRecords),
     waypoints: new Float32Array(waypointRecords),
     dirtyEdges: dirtyEdgeIds ? new Uint32Array(dirtyIndices) : undefined,
+    obstaclePolygons,
   };
 
   return { snapshot, edgeIdByIndex };
