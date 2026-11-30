@@ -78,7 +78,23 @@ export interface GmeJsonMeta {
       items?: Array<{ id: string; min?: number; max?: number }>;
     }
   >;
-  attributes?: Record<string, { type?: string; default?: unknown; enum?: string[] }>;
+  attributes?: Record<
+    string,
+    {
+      type?: string;
+      default?: unknown;
+      desc?: string;
+      readonly?: boolean;
+      hidden?: boolean;
+      min?: number;
+      max?: number;
+      regexp?: string;
+      multiline?: boolean;
+      multilineType?: string;
+      isPassword?: boolean;
+      enum?: Array<string | number>;
+    }
+  >;
   aspects?: Record<string, string[]>;
   constraints?: Record<string, Record<string, unknown>>;
   mixins?: string[];

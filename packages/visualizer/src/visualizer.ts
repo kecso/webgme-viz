@@ -446,6 +446,14 @@ export class WebGMEVisualizer {
     return action.isEnabled ? action.isEnabled(this.context, this.options.client, target) : true;
   }
 
+  resolveActionLabel(
+    action: FlavorActionDescriptor,
+    targetOpts?: { nodeId?: string; edgeId?: string },
+  ): string {
+    if (!action.resolveLabel) return action.label;
+    return action.resolveLabel(this.context, this.options.client, this.resolveActionTarget(targetOpts));
+  }
+
   async invokeAction(
     actionIdOrSvgTrigger: string,
     opts?: { nodeId?: string; edgeId?: string; payload?: unknown; trigger?: 'action' | 'click' },

@@ -34,6 +34,7 @@ import {
   type ShapeResolver,
 } from '@webgme-viz/svg-shapes';
 import {
+  isActionFormFieldVisible,
   validateActionFormValues,
   type FlavorModalRequest,
   type WebGMEVisualizer,
@@ -1099,6 +1100,7 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
       dialog.appendChild(body);
 
       const fieldWrappers = new Map<string, HTMLDivElement>();
+      const checkboxEls = new Map<string, HTMLInputElement>();
       const errorEls = new Map<string, HTMLDivElement>();
       let firstFocusable: HTMLElement | null = null;
 
@@ -1107,8 +1109,7 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
           if (!f.visibleWhen) continue;
           const wrap = fieldWrappers.get(f.name);
           if (!wrap) continue;
-          const shown = values[f.visibleWhen.field] === f.visibleWhen.equals;
-          wrap.style.display = shown ? '' : 'none';
+          wrap.style.display = isActionFormFieldVisible(f, values) ? '' : 'none';
         }
       };
 
@@ -1142,8 +1143,16 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
           cb.id = inputId;
           cb.type = 'checkbox';
           cb.checked = Boolean(values[field.name]);
+          checkboxEls.set(field.name, cb);
           cb.addEventListener('change', () => {
             values[field.name] = cb.checked;
+            if (cb.checked && field.mutuallyExclusiveWith) {
+              for (const otherName of field.mutuallyExclusiveWith) {
+                values[otherName] = false;
+                const otherCb = checkboxEls.get(otherName);
+                if (otherCb) otherCb.checked = false;
+              }
+            }
             updateVisibility();
           });
           wrap.append(cb, label);
@@ -1289,6 +1298,7 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
   private attachDomListeners(): void {
     this.svg.addEventListener('pointerdown', (ev) => {
       if (!this.engine) return;
+      this.svg.focus({ preventScroll: true });
       this.hideActionMenu();
       const targetEl = ev.target instanceof Element ? ev.target : null;
 
@@ -1565,7 +1575,7 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
         this.showActionMenu(
           screenPt,
           actions.map((a) => ({
-            label: a.label,
+            label: this.visualizer!.resolveActionLabel(a, { nodeId }),
             group: a.group,
             danger: a.group === 'danger',
             shortcut: a.shortcut,
@@ -1586,7 +1596,7 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
         this.showActionMenu(
           screenPt,
           actions.map((a) => ({
-            label: a.label,
+            label: this.visualizer!.resolveActionLabel(a, { edgeId }),
             group: a.group,
             danger: a.group === 'danger',
             shortcut: a.shortcut,
@@ -1603,7 +1613,7 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
       this.showActionMenu(
         screenPt,
         canvasActions.map((a) => ({
-          label: a.label,
+          label: this.visualizer!.resolveActionLabel(a),
           group: a.group,
           danger: a.group === 'danger',
           shortcut: a.shortcut,

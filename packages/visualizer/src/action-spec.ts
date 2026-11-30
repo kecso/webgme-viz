@@ -19,6 +19,17 @@ export interface ActionFormFieldOption {
   readonly label: string;
 }
 
+export interface ActionFormCondition {
+  readonly field: string;
+  readonly equals?: unknown;
+  readonly notEquals?: unknown;
+  readonly in?: readonly unknown[];
+}
+
+export type ActionFormVisibilityRule =
+  | ActionFormCondition
+  | readonly ActionFormCondition[];
+
 export interface ActionFormField {
   readonly name: string;
   readonly label: string;
@@ -33,8 +44,12 @@ export interface ActionFormField {
   readonly options?: readonly ActionFormFieldOption[];
   /** Serializable regex string validated against trimmed string value */
   readonly pattern?: string;
-  /** Serializable conditional visibility predicate */
-  readonly visibleWhen?: { readonly field: string; readonly equals: unknown };
+  /** When true, verifies the entered string compiles as a valid JS RegExp */
+  readonly validateRegExp?: boolean;
+  /** Serializable conditional visibility predicate (single condition or logical AND array) */
+  readonly visibleWhen?: ActionFormVisibilityRule;
+  /** For boolean fields: unchecks listed sibling boolean fields when toggled true */
+  readonly mutuallyExclusiveWith?: readonly string[];
 }
 
 export interface ActionFormSchema {
@@ -53,9 +68,29 @@ export interface ActionFormValidationResult {
   readonly errors: Record<string, string>;
 }
 
+function matchesCondition(cond: ActionFormCondition, values: Record<string, unknown>): boolean {
+  const val = values[cond.field];
+  if (cond.equals !== undefined && val !== cond.equals) return false;
+  if (cond.notEquals !== undefined && val === cond.notEquals) return false;
+  if (cond.in !== undefined && !cond.in.includes(val)) return false;
+  return true;
+}
+
+/** Evaluates a field's JSON-serializable `visibleWhen` rule against current form values. */
+export function isActionFormFieldVisible(
+  field: ActionFormField,
+  values: Record<string, unknown>,
+): boolean {
+  if (!field.visibleWhen) return true;
+  if (Array.isArray(field.visibleWhen)) {
+    return field.visibleWhen.every((c) => matchesCondition(c, values));
+  }
+  return matchesCondition(field.visibleWhen as ActionFormCondition, values);
+}
+
 /**
  * Pure, JSON-schema-driven validation for pop-up action forms.
- * Evaluates `visibleWhen` before checking `required`, `min`/`max`, and `pattern`.
+ * Evaluates `visibleWhen` before checking `required`, `min`/`max`, `pattern`, and `validateRegExp`.
  */
 export function validateActionFormValues(
   schema: ActionFormSchema,
@@ -65,9 +100,7 @@ export function validateActionFormValues(
 
   for (const field of schema.fields) {
     if (field.type === 'readonly-list') continue;
-    if (field.visibleWhen && values[field.visibleWhen.field] !== field.visibleWhen.equals) {
-      continue;
-    }
+    if (!isActionFormFieldVisible(field, values)) continue;
 
     const raw = values[field.name];
     const str = raw === undefined || raw === null ? '' : String(raw).trim();
@@ -96,6 +129,14 @@ export function validateActionFormValues(
       const regex = new RegExp(field.pattern);
       if (!regex.test(str)) {
         errors[field.name] = `${field.label} has an invalid format.`;
+      }
+    }
+
+    if (field.validateRegExp && str.length > 0) {
+      try {
+        new RegExp(str);
+      } catch {
+        errors[field.name] = `${field.label} must be a valid regular expression.`;
       }
     }
   }

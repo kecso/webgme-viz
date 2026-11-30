@@ -135,6 +135,7 @@
       </label>
       <input id="search-input" placeholder="Search nodes..." />
       <button id="add-port-btn" type="button">+ Dynamic Port</button>
+      <button id="delete-sel-btn" type="button" title="Delete selected nodes/edges (Del)">Delete Selected</button>
       <button id="export-svg-btn" type="button">Export SVG</button>
       <span class="metrics" id="metrics">ready</span>
     </header>
@@ -145,9 +146,9 @@
       <div class="palette-item" draggable="true" data-meta="/meta/Sensor">Sensor (Output Port)</div>
       <div class="palette-item" draggable="true" data-meta="/meta/Actuator">Actuator (Input Port)</div>
       <p class="hint">
-        • <strong>Right-click</strong> any node, edge, or canvas background for flavor context actions.<br/>
-        • In <strong>MetaEditor</strong>: click <code>+</code>, any attribute/aspect/constraint row, the <code>[A/C]</code> badge, or an edge cardinality (<code>0..*</code>) to open pop-up forms.<br/>
-        • Slide <strong>Load</strong> or click <strong>+ Dynamic Port</strong> in ModelEditor to watch Tier 1 SVG directives update in place.
+        • <strong>Right-click different nodes &amp; edges</strong> to see context-driven menus (e.g. <code>FCO</code> vs <code>Component</code> vs <code>Signal</code> vs <code>inheritance</code>/<code>pointer</code> edges in MetaEditor; <code>TempSensor</code> vs <code>Controller</code> vs <code>Motor</code> vs <code>PowerBus (Locked)</code> in ModelEditor).<br/>
+        • In <strong>MetaEditor</strong>: click <code>+</code> or any attribute (try <code>controlLaw</code> or <code>gain</code>) for the full WebGME Attribute Details form (multiline language, regexp, min/max, enum, readonly/hidden/password).<br/>
+        • Select any node/edge and press <strong>Del</strong> or click <strong>Delete Selected</strong> (or right-click → Delete) to remove elements.
       </p>
     </aside>
     <main>

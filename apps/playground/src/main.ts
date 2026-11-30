@@ -118,6 +118,7 @@ interface StoredMetaNode {
   id: string;
   name: string;
   baseId: string | null;
+  isLibraryElement?: boolean;
   registry: Record<string, unknown>;
   attrs: Record<string, unknown>;
   sets: Record<string, string[]>;
@@ -128,9 +129,9 @@ interface StoredMetaNode {
 
 /**
  * In-memory WebGME client backing BOTH:
- *  - Interactive ModelEditor demo (dynamic SVG directives + ports + context/edge actions)
- *  - Full MetaEditorFlavor (real `MetaSheetScope`, all 5 relation types, attributes/aspects/constraints,
- *    edge cardinality/rename/delete, node creation/rename/abstract toggle, consistency check)
+ *  - Interactive ModelEditor demo (context-distinct Sensor/Controller/Actuator/LockedRef nodes + dynamic SVG)
+ *  - Full MetaEditorFlavor (real `MetaSheetScope`, FCO/Abstract/Connection/Concrete nodes, full WebGME Attribute Details,
+ *    edge cardinality/rename/delete, and element removal)
  */
 class PlaygroundGmeClient implements GmeClientLike {
   private callbacks = new Map<string, (events: TerritoryEvent[]) => void>();
@@ -144,6 +145,9 @@ class PlaygroundGmeClient implements GmeClientLike {
   public modelEdges: SceneEdge[] = [];
   public dynamicPortCount = 2;
   public controllerLoad = 62;
+  public sensorOffset = 0;
+  public sensorUnit = 'C';
+  public motorEstop = false;
   public overflowPolicy: PortOverflowPolicy = 'expand';
   public metaStore = new Map<string, StoredMetaNode>();
 
@@ -157,6 +161,7 @@ class PlaygroundGmeClient implements GmeClientLike {
       id: data.id,
       name: data.name ?? data.id,
       baseId: data.baseId ?? null,
+      isLibraryElement: data.isLibraryElement ?? false,
       registry: data.registry ?? {},
       attrs: data.attrs ?? { name: data.name ?? data.id },
       sets: data.sets ?? {},
@@ -175,29 +180,36 @@ class PlaygroundGmeClient implements GmeClientLike {
         MetaSheets: [{ SetID: DEFAULT_META_SHEET_ID, title: 'META', order: 0 }],
       },
       sets: {
-        [DEFAULT_META_SHEET_ID]: ['/meta/Component', '/meta/Controller', '/meta/Port', '/meta/Signal'],
+        [DEFAULT_META_SHEET_ID]: ['/meta/FCO', '/meta/Component', '/meta/Controller', '/meta/Port', '/meta/Signal'],
       },
       memberRegistries: {
         [DEFAULT_META_SHEET_ID]: {
-          '/meta/Component': { position: { x: 250, y: 40 } },
-          '/meta/Controller': { position: { x: 80, y: 245 } },
-          '/meta/Port': { position: { x: 350, y: 245 } },
-          '/meta/Signal': { position: { x: 610, y: 140 } },
+          '/meta/FCO': { position: { x: 40, y: 40 } },
+          '/meta/Component': { position: { x: 270, y: 40 } },
+          '/meta/Controller': { position: { x: 100, y: 255 } },
+          '/meta/Port': { position: { x: 370, y: 255 } },
+          '/meta/Signal': { position: { x: 630, y: 120 } },
+        },
+      },
+    });
+    this.putMeta({
+      id: '/meta/FCO',
+      name: 'FCO',
+      isLibraryElement: true,
+      ownMeta: {
+        attributes: {
+          name: { type: 'string', desc: 'Human-readable node identifier' },
         },
       },
     });
     this.putMeta({
       id: '/meta/Component',
       name: 'Component',
+      baseId: '/meta/FCO',
       registry: { isAbstract: true },
       ownMeta: {
         attributes: {
-          name: { type: 'string' },
-          periodMs: { type: 'integer', default: 10 },
-        },
-        aspects: {
-          DataFlow: ['/meta/Port'],
-          Hardware: ['/meta/Controller'],
+          periodMs: { type: 'integer', default: 10, min: 1, max: 10000, desc: 'Execution period in ms' },
         },
         children: {
           items: [{ id: '/meta/Port', min: 0, max: -1 }],
@@ -210,28 +222,35 @@ class PlaygroundGmeClient implements GmeClientLike {
       baseId: '/meta/Component',
       ownMeta: {
         attributes: {
-          gain: { type: 'float', default: 1.0 },
-        },
-        constraints: {
-          PositiveGain: { priority: 1, script: 'return node.getAttribute("gain") > 0;' },
+          gain: { type: 'float', default: 1.5, min: 0, max: 100, desc: 'Proportional controller gain' },
+          controlLaw: {
+            type: 'string',
+            multiline: true,
+            multilineType: 'python',
+            default: 'def step(err, gain):\n    return err * gain',
+            desc: 'Python control law snippet',
+          },
         },
       },
     });
     this.putMeta({
       id: '/meta/Port',
       name: 'Port',
+      baseId: '/meta/FCO',
       ownMeta: {
         attributes: {
-          direction: { type: 'string', enum: ['in', 'out'] },
+          direction: { type: 'string', enum: ['in', 'out', 'inout'], default: 'in' },
         },
       },
     });
     this.putMeta({
       id: '/meta/Signal',
       name: 'Signal',
+      baseId: '/meta/FCO',
       ownMeta: {
         attributes: {
-          bandwidth: { type: 'integer', default: 100 },
+          bandwidth: { type: 'integer', default: 100, min: 1 },
+          encrypted: { type: 'boolean', default: false },
         },
         pointers: {
           src: { min: 1, max: 1, items: [{ id: '/meta/Port', min: 1, max: 1 }] },
@@ -254,6 +273,7 @@ class PlaygroundGmeClient implements GmeClientLike {
       id: '/m/proc',
       name: prev?.name ?? 'Controller',
       displayName: prev?.displayName ?? 'Controller (Tier 1 SVG)',
+      metaType: 'Controller',
       x: existingPos?.x ?? 290,
       y: existingPos?.y ?? 65,
       w: 180,
@@ -314,10 +334,11 @@ class PlaygroundGmeClient implements GmeClientLike {
       {
         id: '/m/sensor',
         name: 'TempSensor',
-        displayName: 'TempSensor',
+        displayName: `TempSensor (${this.sensorOffset >= 0 ? '+' : ''}${this.sensorOffset}°${this.sensorUnit})`,
+        metaType: 'Sensor',
         x: 50,
         y: 80,
-        w: 130,
+        w: 145,
         h: 70,
         color: '#eff6ff',
         borderColor: '#2563eb',
@@ -326,7 +347,7 @@ class PlaygroundGmeClient implements GmeClientLike {
             id: '/m/sensor/out',
             ownerNodeId: '/m/sensor',
             name: 'data',
-            localX: 130,
+            localX: 145,
             localY: 35,
             angleDeg: 0,
             sideMask: SideMask.E,
@@ -339,13 +360,14 @@ class PlaygroundGmeClient implements GmeClientLike {
       {
         id: '/m/act',
         name: 'Motor',
-        displayName: 'Motor',
+        displayName: this.motorEstop ? 'Motor [E-STOP]' : 'Motor',
+        metaType: 'Actuator',
         x: 575,
         y: 90,
-        w: 130,
+        w: 135,
         h: 70,
-        color: '#f0fdf4',
-        borderColor: '#16a34a',
+        color: this.motorEstop ? '#fef2f2' : '#f0fdf4',
+        borderColor: this.motorEstop ? '#dc2626' : '#16a34a',
         ports: [
           {
             id: '/m/act/in',
@@ -357,6 +379,32 @@ class PlaygroundGmeClient implements GmeClientLike {
             sideMask: SideMask.W,
             kind: 'fixed',
             metaType: 'InputPort',
+          },
+        ],
+      },
+      {
+        id: '/m/power',
+        name: 'PowerBus',
+        displayName: 'PowerBus (Locked)',
+        metaType: 'ReadOnlyRef',
+        x: 295,
+        y: 255,
+        w: 165,
+        h: 62,
+        color: '#f1f5f9',
+        borderColor: '#64748b',
+        isAbstract: true,
+        ports: [
+          {
+            id: '/m/power/vcc',
+            ownerNodeId: '/m/power',
+            name: '24V',
+            localX: 82.5,
+            localY: 0,
+            angleDeg: 270,
+            sideMask: SideMask.N,
+            kind: 'fixed',
+            metaType: 'OutputPort',
           },
         ],
       },
@@ -462,6 +510,7 @@ class PlaygroundGmeClient implements GmeClientLike {
       isAbstract: () => Boolean(d.registry['isAbstract']),
       isConnection: () => Boolean(d.ownMeta.pointers?.['src'] && d.ownMeta.pointers?.['dst']),
       isLibraryRoot: () => false,
+      isLibraryElement: () => Boolean(d.isLibraryElement),
     };
   }
 
@@ -486,6 +535,31 @@ class PlaygroundGmeClient implements GmeClientLike {
     });
     this.notifyAll();
     return id;
+  }
+
+  deleteNode(nodeId: string): void {
+    const target = this.metaStore.get(nodeId);
+    if (!target || target.isLibraryElement) return;
+    this.metaStore.delete(nodeId);
+    for (const node of this.metaStore.values()) {
+      if (node.baseId === nodeId) node.baseId = null;
+      node.mixins = node.mixins.filter((m) => m !== nodeId);
+      for (const setName of Object.keys(node.sets)) {
+        node.sets[setName] = node.sets[setName]!.filter((m) => m !== nodeId);
+      }
+      if (node.ownMeta.children?.items) {
+        node.ownMeta.children.items = node.ownMeta.children.items.filter((i) => i.id !== nodeId);
+      }
+      if (node.ownMeta.pointers) {
+        for (const [ptrName, ptrDef] of Object.entries(node.ownMeta.pointers)) {
+          if (ptrDef.items) {
+            ptrDef.items = ptrDef.items.filter((i) => i.id !== nodeId);
+            if (ptrDef.items.length === 0) delete node.ownMeta.pointers[ptrName];
+          }
+        }
+      }
+    }
+    this.notifyAll();
   }
 
   setAttribute(nodeId: string, name: string, value: unknown): void {
@@ -709,7 +783,10 @@ const modelScope: INodeScope = {
       });
       client.notifyAll();
     } else if (intent.type === 'deleteSelection') {
-      const delNodes = new Set(intent.nodeIds);
+      const lockedIds = new Set(
+        client.modelNodes.filter((n) => n.metaType === 'ReadOnlyRef').map((n) => n.id),
+      );
+      const delNodes = new Set(intent.nodeIds.filter((id) => !lockedIds.has(id)));
       const delEdges = new Set(intent.edgeIds);
       client.modelNodes = client.modelNodes.filter((n) => !delNodes.has(n.id));
       client.modelEdges = client.modelEdges.filter(
@@ -778,14 +855,54 @@ const modelScope: INodeScope = {
   },
 };
 
+const isModelNodeUnlocked = (target?: { node?: SceneNode }) =>
+  target?.node?.metaType !== 'ReadOnlyRef';
+
 const modelActions: FlavorActionDescriptor[] = [
+  {
+    id: 'model:calibrate-sensor',
+    label: 'Calibrate Sensor...',
+    group: 'specialized',
+    surfaces: ['node-context'],
+    isVisible: (_ctx, _c, target) => target?.node?.metaType === 'Sensor',
+    async run({ nodeId, requestModal }) {
+      const node = client.modelNodes.find((n) => n.id === nodeId);
+      if (!node) return;
+      const res = await requestModal({
+        kind: 'calibrate-sensor',
+        title: `Calibrate ${node.name}`,
+        initialData: { offset: client.sensorOffset, unit: client.sensorUnit },
+        form: {
+          fields: [
+            { name: 'offset', label: 'Calibration Offset', type: 'number', required: true, min: -50, max: 50 },
+            {
+              name: 'unit',
+              label: 'Temperature Unit',
+              type: 'select',
+              options: [
+                { value: 'C', label: 'Celsius (°C)' },
+                { value: 'F', label: 'Fahrenheit (°F)' },
+                { value: 'K', label: 'Kelvin (K)' },
+              ],
+            },
+          ],
+          submitLabel: 'Apply Calibration',
+        },
+      });
+      if (!res || res['offset'] === undefined) return;
+      client.sensorOffset = Number(res['offset']);
+      client.sensorUnit = String(res['unit'] ?? 'C');
+      node.displayName = `${node.name} (${client.sensorOffset >= 0 ? '+' : ''}${client.sensorOffset}°${client.sensorUnit})`;
+      client.notifyAll();
+    },
+  },
   {
     id: 'model:set-load',
     label: 'Set CPU Load...',
-    group: 'node',
+    group: 'specialized',
     surfaces: ['svg-trigger', 'node-context'],
     svgClickId: 'controller-load-gauge',
-    isVisible: (_ctx, _c, target) => target?.nodeId === '/m/proc',
+    isVisible: (_ctx, _c, target) => target?.node?.metaType === 'Controller',
     async run({ requestModal }) {
       const res = await requestModal({
         kind: 'set-load',
@@ -803,10 +920,62 @@ const modelActions: FlavorActionDescriptor[] = [
     },
   },
   {
+    id: 'model:add-output-port',
+    label: '+ Add Output Port',
+    group: 'specialized',
+    surfaces: ['node-context'],
+    isVisible: (_ctx, _c, target) => target?.node?.metaType === 'Controller',
+    run() {
+      client.addDynamicOutputPort();
+    },
+  },
+  {
+    id: 'model:toggle-estop',
+    label: 'Toggle E-Stop',
+    group: 'specialized',
+    surfaces: ['node-context'],
+    isVisible: (_ctx, _c, target) => target?.node?.metaType === 'Actuator',
+    resolveLabel: () => (client.motorEstop ? 'Release E-Stop' : 'Engage E-Stop'),
+    run({ nodeId }) {
+      const node = client.modelNodes.find((n) => n.id === nodeId);
+      if (!node) return;
+      client.motorEstop = !client.motorEstop;
+      node.displayName = client.motorEstop ? `${node.name} [E-STOP]` : node.name;
+      node.color = client.motorEstop ? '#fef2f2' : '#f0fdf4';
+      node.borderColor = client.motorEstop ? '#dc2626' : '#16a34a';
+      client.notifyAll();
+    },
+  },
+  {
+    id: 'model:inspect-locked',
+    label: 'Inspect Locked Reference...',
+    group: 'info',
+    surfaces: ['node-context'],
+    isVisible: (_ctx, _c, target) => target?.node?.metaType === 'ReadOnlyRef',
+    async run({ node, requestModal }) {
+      await requestModal({
+        kind: 'inspect-locked',
+        title: `Locked Library Reference: ${node?.name ?? 'PowerBus'}`,
+        initialData: {
+          info: [
+            `Node ID: ${node?.id ?? '/m/power'}`,
+            'Meta Type: ReadOnlyRef (read-only external bus)',
+            'Editing, styling, and deletion are hidden by context predicates.',
+          ],
+        },
+        form: {
+          fields: [{ name: 'info', label: 'Reference Details', type: 'readonly-list' }],
+          submitLabel: 'Close',
+        },
+      });
+    },
+  },
+  {
     id: 'model:rename-node',
     label: 'Rename Node...',
     group: 'node',
     surfaces: ['node-context'],
+    isVisible: (_ctx, _c, target) => isModelNodeUnlocked(target),
     async run({ nodeId, requestModal }) {
       const node = client.modelNodes.find((n) => n.id === nodeId);
       if (!node) return;
@@ -830,6 +999,7 @@ const modelActions: FlavorActionDescriptor[] = [
     label: 'Edit Appearance...',
     group: 'node',
     surfaces: ['node-context'],
+    isVisible: (_ctx, _c, target) => isModelNodeUnlocked(target),
     async run({ nodeId, requestModal }) {
       const node = client.modelNodes.find((n) => n.id === nodeId);
       if (!node) return;
@@ -860,7 +1030,9 @@ const modelActions: FlavorActionDescriptor[] = [
     id: 'model:delete-node',
     label: 'Delete Node',
     group: 'danger',
+    shortcut: 'Del',
     surfaces: ['node-context'],
+    isVisible: (_ctx, _c, target) => isModelNodeUnlocked(target),
     run({ nodeId, dispatchIntent }) {
       if (nodeId) dispatchIntent?.({ type: 'deleteSelection', nodeIds: [nodeId], edgeIds: [] });
     },
@@ -892,6 +1064,7 @@ const modelActions: FlavorActionDescriptor[] = [
     id: 'model:delete-edge',
     label: 'Delete Connection',
     group: 'danger',
+    shortcut: 'Del',
     surfaces: ['edge-context'],
     run({ edgeId, dispatchIntent }) {
       if (edgeId) dispatchIntent?.({ type: 'deleteSelection', nodeIds: [], edgeIds: [edgeId] });
@@ -1021,6 +1194,17 @@ document.getElementById('add-port-btn')!.addEventListener('click', () => {
 
 document.getElementById('search-input')!.addEventListener('input', (ev) => {
   visualizer.search((ev.target as HTMLInputElement).value);
+});
+
+document.getElementById('delete-sel-btn')!.addEventListener('click', () => {
+  const sel = visualizer.engine.getSelection();
+  if (sel.nodeIds.length === 0 && sel.edgeIds.length === 0) return;
+  visualizer.engine.dispatchIntent({
+    type: 'deleteSelection',
+    nodeIds: [...sel.nodeIds],
+    edgeIds: [...sel.edgeIds],
+  });
+  visualizer.engine.setSelection([], []);
 });
 
 document.getElementById('export-svg-btn')!.addEventListener('click', () => {

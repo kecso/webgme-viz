@@ -22,11 +22,11 @@ export interface MetaEditorFlavor extends VisualizationFlavor {
 export interface CreateMetaEditorFlavorOptions extends MetaEditorFlavorOptions {
   /** Additional or overriding UI-triggered actions (matched by id to override built-ins) */
   actions?: readonly FlavorActionDescriptor[];
-  /** Decoupled modal handler (AttributeDetails, AspectDetails, ConstraintDetails, Cardinality, ConsistencyReport) */
+  /** Decoupled modal handler (AttributeDetails, Cardinality, CreateMetaNode, ConsistencyReport) */
   onModalRequest?: FlavorModalHandler;
 }
 
-const ATTRIBUTE_TYPE_OPTIONS = [
+export const WEB_GME_ATTRIBUTE_TYPES = [
   { value: 'string', label: 'string' },
   { value: 'integer', label: 'integer' },
   { value: 'float', label: 'float' },
@@ -34,34 +34,168 @@ const ATTRIBUTE_TYPE_OPTIONS = [
   { value: 'asset', label: 'asset' },
 ] as const;
 
-const ADD_ATTRIBUTE_FORM: ActionFormSchema = {
+/**
+ * Official WebGME `CONSTANTS.ATTRIBUTE_MULTILINE_TYPES` language list
+ * from `webgme-engine/src/common/Constants.js` (plus `json`).
+ */
+export const WEB_GME_MULTILINE_TYPES = [
+  { value: '', label: '(plain / default)' },
+  { value: 'plaintext', label: 'plaintext' },
+  { value: 'c', label: 'c' },
+  { value: 'cpp', label: 'cpp' },
+  { value: 'csharp', label: 'csharp' },
+  { value: 'css', label: 'css' },
+  { value: 'erlang', label: 'erlang' },
+  { value: 'html', label: 'html' },
+  { value: 'java', label: 'java' },
+  { value: 'javascript', label: 'javascript' },
+  { value: 'json', label: 'json' },
+  { value: 'latex', label: 'latex' },
+  { value: 'lua', label: 'lua' },
+  { value: 'markdown', label: 'markdown' },
+  { value: 'mathematica', label: 'mathematica' },
+  { value: 'modelica', label: 'modelica' },
+  { value: 'python', label: 'python' },
+  { value: 'sql', label: 'sql' },
+  { value: 'tex', label: 'tex' },
+  { value: 'ttcn', label: 'ttcn' },
+  { value: 'yaml', label: 'yaml' },
+] as const;
+
+/**
+ * Full WebGME Attribute Details schema matching classic `AttributeDetailsDialog`:
+ * name, description, type, read-only, hidden, enumeration, multiline + syntax language
+ * (`multilineType`), password, type-aware default value, regexp, numeric min/max range,
+ * and per-line enum values.
+ */
+export const ATTRIBUTE_DETAILS_FORM: ActionFormSchema = {
   fields: [
-    { name: 'name', label: 'Attribute Name', type: 'text', required: true, placeholder: 'e.g. gain' },
-    { name: 'type', label: 'Type', type: 'select', required: true, defaultValue: 'string', options: ATTRIBUTE_TYPE_OPTIONS },
-    { name: 'default', label: 'Default Value', type: 'text', placeholder: 'Optional default' },
-    { name: 'enumValues', label: 'Enum Values (comma-separated)', type: 'text', placeholder: 'e.g. low, medium, high' },
+    { name: 'name', label: 'Name', type: 'text', required: true, placeholder: 'e.g. gain' },
+    { name: 'desc', label: 'Description', type: 'textarea', placeholder: 'Optional attribute description...' },
+    {
+      name: 'type',
+      label: 'Type',
+      type: 'select',
+      required: true,
+      defaultValue: 'string',
+      options: WEB_GME_ATTRIBUTE_TYPES,
+    },
+    { name: 'readonly', label: 'Read-only (settable only on Meta nodes)', type: 'boolean', defaultValue: false },
+    { name: 'hidden', label: 'Hidden (omitted from Property Editor GUI)', type: 'boolean', defaultValue: false },
+    {
+      name: 'isEnum',
+      label: 'Enumeration',
+      type: 'boolean',
+      defaultValue: false,
+      visibleWhen: { field: 'type', in: ['string', 'integer', 'float'] },
+      mutuallyExclusiveWith: ['multiline', 'isPassword'],
+    },
+    {
+      name: 'multiline',
+      label: 'Multiline',
+      type: 'boolean',
+      defaultValue: false,
+      visibleWhen: { field: 'type', equals: 'string' },
+      mutuallyExclusiveWith: ['isEnum', 'isPassword'],
+    },
+    {
+      name: 'isPassword',
+      label: 'Password',
+      type: 'boolean',
+      defaultValue: false,
+      visibleWhen: { field: 'type', equals: 'string' },
+      mutuallyExclusiveWith: ['isEnum', 'multiline'],
+    },
+    {
+      name: 'multilineType',
+      label: 'Multiline Language / Subtype',
+      type: 'select',
+      defaultValue: '',
+      options: WEB_GME_MULTILINE_TYPES,
+      visibleWhen: [
+        { field: 'type', equals: 'string' },
+        { field: 'multiline', equals: true },
+      ],
+    },
+    {
+      name: 'default',
+      label: 'Default Value',
+      type: 'text',
+      placeholder: 'Optional default value',
+      visibleWhen: [
+        { field: 'type', in: ['string', 'integer', 'float'] },
+        { field: 'multiline', notEquals: true },
+      ],
+    },
+    {
+      name: 'defaultMultiline',
+      label: 'Default Value (Multiline)',
+      type: 'textarea',
+      placeholder: 'Enter multiline default value...',
+      visibleWhen: [
+        { field: 'type', equals: 'string' },
+        { field: 'multiline', equals: true },
+      ],
+    },
+    {
+      name: 'defaultBoolean',
+      label: 'Default Value',
+      type: 'select',
+      defaultValue: 'false',
+      options: [
+        { value: 'true', label: 'TRUE' },
+        { value: 'false', label: 'FALSE' },
+      ],
+      visibleWhen: { field: 'type', equals: 'boolean' },
+    },
+    {
+      name: 'regexp',
+      label: 'Regular Expression',
+      type: 'text',
+      placeholder: 'Pattern without leading/trailing slashes',
+      validateRegExp: true,
+      visibleWhen: [
+        { field: 'type', equals: 'string' },
+        { field: 'isEnum', notEquals: true },
+      ],
+    },
+    {
+      name: 'min',
+      label: 'Minimum Value (inclusive)',
+      type: 'number',
+      placeholder: 'minimum',
+      visibleWhen: [
+        { field: 'type', in: ['integer', 'float'] },
+        { field: 'isEnum', notEquals: true },
+      ],
+    },
+    {
+      name: 'max',
+      label: 'Maximum Value (inclusive)',
+      type: 'number',
+      placeholder: 'maximum',
+      visibleWhen: [
+        { field: 'type', in: ['integer', 'float'] },
+        { field: 'isEnum', notEquals: true },
+      ],
+    },
+    {
+      name: 'enumValues',
+      label: 'Enumeration Values (one per line)',
+      type: 'textarea',
+      placeholder: 'Enter each allowed value on its own line',
+      visibleWhen: [
+        { field: 'type', in: ['string', 'integer', 'float'] },
+        { field: 'isEnum', equals: true },
+      ],
+    },
   ],
-  submitLabel: 'Add Attribute',
+  submitLabel: 'Save Attribute',
 };
 
 const EDIT_ATTRIBUTE_FORM: ActionFormSchema = {
-  fields: ADD_ATTRIBUTE_FORM.fields,
-  submitLabel: 'Save Attribute',
+  ...ATTRIBUTE_DETAILS_FORM,
   dangerAction: { label: 'Delete Attribute', resultKey: 'delete' },
-};
-
-const CONSTRAINT_FORM: ActionFormSchema = {
-  fields: [
-    { name: 'name', label: 'Constraint Name', type: 'text', required: true, placeholder: 'e.g. PositiveGain' },
-    { name: 'priority', label: 'Priority', type: 'number', defaultValue: 1, min: 0, max: 100 },
-    { name: 'script', label: 'Script', type: 'textarea', placeholder: 'function(core, node, callback) { ... }' },
-  ],
-  submitLabel: 'Save Constraint',
-};
-
-const EDIT_CONSTRAINT_FORM: ActionFormSchema = {
-  ...CONSTRAINT_FORM,
-  dangerAction: { label: 'Delete Constraint', resultKey: 'delete' },
 };
 
 const CARDINALITY_FORM: ActionFormSchema = {
@@ -112,22 +246,87 @@ function mergeActions(
   return Array.from(map.values());
 }
 
-function buildAttributeSchema(
+function parseNumeric(raw: unknown, type: 'integer' | 'float'): number | undefined {
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  const num = type === 'integer' ? Number.parseInt(String(raw), 10) : Number.parseFloat(String(raw));
+  return Number.isFinite(num) ? num : undefined;
+}
+
+function splitEnumLines(raw: unknown): string[] {
+  if (Array.isArray(raw)) return raw.map((v) => String(v).trim()).filter(Boolean);
+  if (typeof raw !== 'string') return [];
+  const parts = raw.includes('\n') ? raw.split(/\r?\n/) : raw.split(',');
+  return parts.map((s) => s.trim()).filter(Boolean);
+}
+
+/**
+ * Converts modal form output into a normalized WebGME `setAttributeMeta` schema object
+ * matching `webgme`'s `AttributeDetailsDialog` conventions.
+ */
+export function buildAttributeSchemaFromForm(
   modalResult: Record<string, unknown> | null,
   fallbackType = 'string',
 ): Record<string, unknown> {
-  const schema: Record<string, unknown> = {
-    type: String(modalResult?.['type'] ?? fallbackType),
-  };
-  if (modalResult?.['default'] !== undefined && modalResult['default'] !== '') {
-    schema['default'] = modalResult['default'];
+  const type = String(modalResult?.['type'] ?? fallbackType);
+  const schema: Record<string, unknown> = { type };
+
+  if (typeof modalResult?.['desc'] === 'string' && modalResult['desc'].trim().length > 0) {
+    schema['desc'] = modalResult['desc'].trim();
   }
-  if (typeof modalResult?.['enumValues'] === 'string' && modalResult['enumValues'].trim().length > 0) {
-    schema['enum'] = modalResult['enumValues']
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
+  if (modalResult?.['readonly'] === true) schema['readonly'] = true;
+  if (modalResult?.['hidden'] === true) schema['hidden'] = true;
+
+  const isEnum = modalResult?.['isEnum'] === true || (
+    modalResult?.['isEnum'] === undefined &&
+    typeof modalResult?.['enumValues'] === 'string' &&
+    modalResult['enumValues'].trim().length > 0
+  );
+
+  if (type === 'integer' || type === 'float') {
+    const defNum = parseNumeric(modalResult?.['default'], type);
+    if (defNum !== undefined) schema['default'] = defNum;
+    if (isEnum) {
+      const nums = splitEnumLines(modalResult?.['enumValues'])
+        .map((s) => parseNumeric(s, type))
+        .filter((n): n is number => n !== undefined);
+      if (nums.length > 0) schema['enum'] = nums;
+    } else {
+      const minNum = parseNumeric(modalResult?.['min'], type);
+      const maxNum = parseNumeric(modalResult?.['max'], type);
+      if (minNum !== undefined) schema['min'] = minNum;
+      if (maxNum !== undefined) schema['max'] = maxNum;
+    }
+  } else if (type === 'boolean') {
+    if (modalResult?.['defaultBoolean'] !== undefined) {
+      schema['default'] = modalResult['defaultBoolean'] === true || modalResult['defaultBoolean'] === 'true';
+    } else if (modalResult?.['default'] !== undefined) {
+      schema['default'] = Boolean(modalResult['default']);
+    }
+  } else if (type === 'string') {
+    if (modalResult?.['multiline'] === true) {
+      schema['multiline'] = true;
+      if (typeof modalResult['multilineType'] === 'string' && modalResult['multilineType'].trim()) {
+        schema['multilineType'] = modalResult['multilineType'].trim();
+      }
+      const multiDef = modalResult['defaultMultiline'] ?? modalResult['default'];
+      if (typeof multiDef === 'string' && multiDef.length > 0) {
+        schema['default'] = multiDef;
+      }
+    } else if (modalResult?.['default'] !== undefined && modalResult['default'] !== '') {
+      schema['default'] = String(modalResult['default']);
+    }
+
+    if (modalResult?.['isPassword'] === true && !isEnum && modalResult?.['multiline'] !== true) {
+      schema['isPassword'] = true;
+    }
+    if (isEnum) {
+      const vals = splitEnumLines(modalResult?.['enumValues']);
+      if (vals.length > 0) schema['enum'] = vals;
+    } else if (typeof modalResult?.['regexp'] === 'string' && modalResult['regexp'].trim()) {
+      schema['regexp'] = modalResult['regexp'].trim();
+    }
   }
+
   return schema;
 }
 
@@ -158,6 +357,12 @@ function resolveCardinalityResult(
   if (!Number.isFinite(min) || !Number.isFinite(max)) return null;
   if (max !== -1 && min >= 0 && max < min) return null;
   return { min, max };
+}
+
+function isProtectedMetaNode(client: GmeClientLike, nodeId?: string): boolean {
+  if (!nodeId) return false;
+  const gmeNode = client.getNode(nodeId);
+  return Boolean(gmeNode?.isLibraryElement?.());
 }
 
 function buildMetaActions(scope: MetaSheetScope): FlavorActionDescriptor[] {
@@ -259,12 +464,14 @@ function buildMetaActions(scope: MetaSheetScope): FlavorActionDescriptor[] {
     },
   };
 
+  // ---- Attribute Actions (Full WebGME AttributeDetailsDialog Parity) ----
+
   const addAttributeAction: FlavorActionDescriptor = {
     id: 'add-attribute',
     label: 'Add Attribute...',
     group: 'meta-members',
     surfaces: ['svg-trigger', 'node-context'],
-    form: ADD_ATTRIBUTE_FORM,
+    form: ATTRIBUTE_DETAILS_FORM,
     isEnabled: writable,
     async run({ client, nodeId, hasModalHandler, requestModal }) {
       if (!nodeId) return;
@@ -272,15 +479,32 @@ function buildMetaActions(scope: MetaSheetScope): FlavorActionDescriptor[] {
         kind: 'attribute-details',
         title: 'Add Attribute',
         nodeId,
-        initialData: { name: '', type: 'string', default: '', enumValues: '' },
-        form: ADD_ATTRIBUTE_FORM,
+        initialData: {
+          name: '',
+          desc: '',
+          type: 'string',
+          readonly: false,
+          hidden: false,
+          isEnum: false,
+          multiline: false,
+          isPassword: false,
+          multilineType: '',
+          default: '',
+          defaultMultiline: '',
+          defaultBoolean: 'false',
+          regexp: '',
+          min: '',
+          max: '',
+          enumValues: '',
+        },
+        form: ATTRIBUTE_DETAILS_FORM,
       });
       if (hasModalHandler && !modalResult) return;
 
       const attrName =
         (typeof modalResult?.['name'] === 'string' && modalResult['name'].trim()) ||
         `attr_${Object.keys(client.getNode(nodeId)?.getOwnJsonMeta?.().attributes ?? {}).length + 1}`;
-      const schema = buildAttributeSchema(modalResult, 'string');
+      const schema = buildAttributeSchemaFromForm(modalResult, 'string');
       withTx(client, `Add attribute ${attrName}`, () => {
         client.setAttributeMeta?.(nodeId, attrName, schema);
       });
@@ -298,17 +522,31 @@ function buildMetaActions(scope: MetaSheetScope): FlavorActionDescriptor[] {
     async run({ client, nodeId, svgParam, svgAction, requestModal }) {
       const attrName = svgParam ?? svgAction?.slice('edit-attribute:'.length) ?? '';
       if (!nodeId || !attrName) return;
-      const currentSchema = client.getNode(nodeId)?.getOwnJsonMeta?.().attributes?.[attrName] ?? {
-        type: 'string',
-      };
+      const cur = client.getNode(nodeId)?.getOwnJsonMeta?.().attributes?.[attrName] ?? { type: 'string' };
+      const isEnum = Array.isArray(cur.enum) && cur.enum.length > 0;
+      const isMultiline = cur.multiline === true;
+
       const modalResult = await requestModal({
         kind: 'attribute-details',
         title: `Edit Attribute '${attrName}'`,
         nodeId,
         initialData: {
           name: attrName,
-          ...currentSchema,
-          enumValues: Array.isArray(currentSchema.enum) ? currentSchema.enum.join(', ') : '',
+          desc: cur.desc ?? '',
+          type: cur.type ?? 'string',
+          readonly: cur.readonly === true,
+          hidden: cur.hidden === true,
+          isEnum,
+          multiline: isMultiline,
+          isPassword: cur.isPassword === true,
+          multilineType: cur.multilineType ?? '',
+          default: !isMultiline && cur.default !== undefined ? String(cur.default) : '',
+          defaultMultiline: isMultiline && cur.default !== undefined ? String(cur.default) : '',
+          defaultBoolean: cur.default === true ? 'true' : 'false',
+          regexp: cur.regexp ?? '',
+          min: cur.min ?? '',
+          max: cur.max ?? '',
+          enumValues: isEnum ? cur.enum!.join('\n') : '',
         },
         form: EDIT_ATTRIBUTE_FORM,
       });
@@ -323,156 +561,71 @@ function buildMetaActions(scope: MetaSheetScope): FlavorActionDescriptor[] {
           client.setAttributeMeta?.(
             nodeId,
             nextName,
-            buildAttributeSchema(modalResult, currentSchema.type ?? 'string'),
+            buildAttributeSchemaFromForm(modalResult, cur.type ?? 'string'),
           );
         }
       });
     },
   };
 
-  const addAspectAction: FlavorActionDescriptor = {
-    id: 'add-aspect',
-    label: 'Add Aspect...',
-    group: 'meta-members',
-    surfaces: ['svg-trigger', 'node-context'],
-    isEnabled: writable,
-    async run({ client, context, nodeId, requestModal }) {
-      if (!nodeId) return;
-      const rootNode = client.getNode(scope.getRootId(context));
-      const sheetId = scope.getActiveSheetId(context, client);
-      const memberIds = rootNode?.getMemberIds?.(sheetId) ?? [];
-      const targetOptions = memberIds.map((id) => ({
-        value: id,
-        label: String(client.getNode(id)?.getAttribute('name') ?? id),
-      }));
-      const modalResult = await requestModal({
-        kind: 'aspect-details',
-        title: 'Add Aspect',
-        nodeId,
-        initialData: { name: '', targetId: targetOptions[0]?.value ?? nodeId },
-        form: {
-          fields: [
-            { name: 'name', label: 'Aspect Name', type: 'text', required: true, placeholder: 'e.g. DataFlow' },
-            targetOptions.length > 0
-              ? { name: 'targetId', label: 'Included Target Type', type: 'select', options: targetOptions }
-              : { name: 'targetId', label: 'Target Node ID', type: 'text', placeholder: nodeId },
-          ],
-          submitLabel: 'Add Aspect',
-        },
-      });
-      if (!modalResult || typeof modalResult['name'] !== 'string' || !modalResult['name'].trim()) {
-        return;
-      }
-      const aspName = modalResult['name'].trim();
-      withTx(client, `Add aspect ${aspName}`, () => {
-        client.setAspectMetaTarget?.(nodeId, aspName, String(modalResult['targetId'] ?? nodeId));
-      });
-    },
-  };
+  // ---- Context-Driven Node Actions ----
 
-  const editAspectAction: FlavorActionDescriptor = {
-    id: 'edit-aspect',
-    label: 'Edit Aspect',
-    group: 'meta-members',
-    surfaces: ['svg-trigger'],
-    svgActionPrefix: 'edit-aspect:',
-    isEnabled: writable,
-    async run({ client, nodeId, svgParam, svgAction, requestModal }) {
-      const aspName = svgParam ?? svgAction?.slice('edit-aspect:'.length) ?? '';
-      if (!nodeId || !aspName) return;
-      const targets = client.getNode(nodeId)?.getOwnJsonMeta?.().aspects?.[aspName] ?? [];
-      const modalResult = await requestModal({
-        kind: 'aspect-details',
-        title: `Edit Aspect '${aspName}'`,
-        nodeId,
-        initialData: { name: aspName, targetId: targets[0] ?? nodeId },
-        form: {
-          fields: [
-            { name: 'name', label: 'Aspect Name', type: 'text', required: true },
-            { name: 'targetId', label: 'Add Target ID (optional)', type: 'text' },
-          ],
-          submitLabel: 'Save Aspect',
-          dangerAction: { label: 'Delete Aspect', resultKey: 'delete' },
-        },
-      });
-      if (!modalResult) return;
-      withTx(client, `Update aspect ${aspName}`, () => {
-        if (modalResult['delete'] === true) {
-          client.delAspectMeta?.(nodeId, aspName);
-        } else {
-          const nextName = String(modalResult['name'] ?? aspName).trim() || aspName;
-          const targetId = String(modalResult['targetId'] ?? targets[0] ?? nodeId);
-          if (nextName !== aspName) client.delAspectMeta?.(nodeId, aspName);
-          client.setAspectMetaTarget?.(nodeId, nextName, targetId);
-        }
-      });
-    },
-  };
-
-  const addConstraintAction: FlavorActionDescriptor = {
-    id: 'add-constraint',
-    label: 'Add Constraint...',
-    group: 'meta-members',
-    surfaces: ['svg-trigger', 'node-context'],
-    form: CONSTRAINT_FORM,
-    isEnabled: writable,
+  const inspectBuiltinAction: FlavorActionDescriptor = {
+    id: 'meta:inspect-builtin',
+    label: 'Inspect Built-in Type...',
+    group: 'info',
+    surfaces: ['node-context'],
+    isVisible: (_ctx, client, target) => isProtectedMetaNode(client, target?.nodeId),
     async run({ client, nodeId, requestModal }) {
       if (!nodeId) return;
-      const modalResult = await requestModal({
-        kind: 'constraint-details',
-        title: 'Add Constraint',
-        nodeId,
-        initialData: { name: '', script: '', priority: 1 },
-        form: CONSTRAINT_FORM,
-      });
-      if (!modalResult || typeof modalResult['name'] !== 'string' || !modalResult['name'].trim()) {
-        return;
-      }
-      const cName = modalResult['name'].trim();
-      withTx(client, `Add constraint ${cName}`, () => {
-        client.setConstraint?.(nodeId, cName, {
-          script: String(modalResult['script'] ?? ''),
-          priority: Number(modalResult['priority'] ?? 1),
-        });
+      const gmeNode = client.getNode(nodeId);
+      const name = String(gmeNode?.getAttribute('name') ?? nodeId);
+      const attrNames = Object.keys(gmeNode?.getOwnJsonMeta?.().attributes ?? {});
+      await requestModal({
+        kind: 'inspect-builtin',
+        title: `Built-in Meta Type: ${name}`,
+        initialData: {
+          details: [
+            `ID: ${nodeId}`,
+            'Protected built-in / library root (cannot be renamed or deleted).',
+            `Own attributes: ${attrNames.length > 0 ? attrNames.join(', ') : '(none)'}`,
+          ],
+        },
+        form: {
+          fields: [{ name: 'details', label: 'Meta Type Summary', type: 'readonly-list' }],
+          submitLabel: 'Close',
+        },
       });
     },
   };
 
-  const editConstraintAction: FlavorActionDescriptor = {
-    id: 'edit-constraint',
-    label: 'Edit Constraint',
-    group: 'meta-members',
-    surfaces: ['svg-trigger'],
-    svgActionPrefix: 'edit-constraint:',
-    form: EDIT_CONSTRAINT_FORM,
-    isEnabled: writable,
-    async run({ client, nodeId, svgParam, svgAction, requestModal }) {
-      const cName = svgParam ?? svgAction?.slice('edit-constraint:'.length) ?? '';
-      if (!nodeId || !cName) return;
-      const current = client.getNode(nodeId)?.getOwnJsonMeta?.().constraints?.[cName] ?? {};
-      const modalResult = await requestModal({
-        kind: 'constraint-details',
-        title: `Edit Constraint '${cName}'`,
-        nodeId,
+  const inspectConnectionMetaAction: FlavorActionDescriptor = {
+    id: 'meta:inspect-connection-rules',
+    label: 'Inspect Connection Endpoints (src → dst)...',
+    group: 'info',
+    surfaces: ['node-context'],
+    isVisible: (_ctx, client, target) => Boolean(target?.nodeId && client.getNode(target.nodeId)?.isConnection?.()),
+    async run({ client, nodeId, requestModal }) {
+      if (!nodeId) return;
+      const gmeNode = client.getNode(nodeId);
+      const pointers = gmeNode?.getOwnJsonMeta?.().pointers ?? {};
+      const fmtTargets = (ptrName: string) => {
+        const items = pointers[ptrName]?.items ?? [];
+        if (items.length === 0) return '(none)';
+        return items
+          .map((i) => `${String(client.getNode(i.id)?.getAttribute('name') ?? i.id)} [${formatMultiplicity(i.min, i.max)}]`)
+          .join(', ');
+      };
+      await requestModal({
+        kind: 'inspect-connection-meta',
+        title: `Connection Meta Rules: ${String(gmeNode?.getAttribute('name') ?? nodeId)}`,
         initialData: {
-          name: cName,
-          priority: typeof current['priority'] === 'number' ? current['priority'] : 1,
-          script: typeof current['script'] === 'string' ? current['script'] : '',
+          endpoints: [`src → ${fmtTargets('src')}`, `dst → ${fmtTargets('dst')}`],
         },
-        form: EDIT_CONSTRAINT_FORM,
-      });
-      if (!modalResult) return;
-      withTx(client, `Update constraint ${cName}`, () => {
-        if (modalResult['delete'] === true) {
-          client.delConstraint?.(nodeId, cName);
-        } else {
-          const nextName = String(modalResult['name'] ?? cName).trim() || cName;
-          if (nextName !== cName) client.delConstraint?.(nodeId, cName);
-          client.setConstraint?.(nodeId, nextName, {
-            script: String(modalResult['script'] ?? ''),
-            priority: Number(modalResult['priority'] ?? 1),
-          });
-        }
+        form: {
+          fields: [{ name: 'endpoints', label: 'Defined Connection Endpoints', type: 'readonly-list' }],
+          submitLabel: 'Close',
+        },
       });
     },
   };
@@ -483,6 +636,12 @@ function buildMetaActions(scope: MetaSheetScope): FlavorActionDescriptor[] {
     group: 'node',
     surfaces: ['node-context', 'svg-trigger'],
     svgClickId: 'meta-header-abstract',
+    isVisible: (_ctx, client, target) => !isProtectedMetaNode(client, target?.nodeId),
+    resolveLabel: (_ctx, client, target) => {
+      const gmeNode = target?.nodeId ? client.getNode(target.nodeId) : null;
+      const isAbs = Boolean(gmeNode?.isAbstract?.() || gmeNode?.getRegistry('isAbstract'));
+      return isAbs ? 'Make Concrete' : 'Make Abstract';
+    },
     isEnabled: writable,
     run({ client, nodeId }) {
       if (!nodeId) return;
@@ -499,6 +658,7 @@ function buildMetaActions(scope: MetaSheetScope): FlavorActionDescriptor[] {
     label: 'Rename Meta Node...',
     group: 'node',
     surfaces: ['node-context'],
+    isVisible: (_ctx, client, target) => !isProtectedMetaNode(client, target?.nodeId),
     isEnabled: writable,
     async run({ client, nodeId, node, requestModal }) {
       if (!nodeId) return;
@@ -527,6 +687,7 @@ function buildMetaActions(scope: MetaSheetScope): FlavorActionDescriptor[] {
     label: 'Remove from MetaSheet',
     group: 'danger',
     surfaces: ['node-context'],
+    isVisible: (_ctx, client, target) => !isProtectedMetaNode(client, target?.nodeId),
     isEnabled: writable,
     run({ nodeId, dispatchIntent }) {
       if (!nodeId) return;
@@ -534,7 +695,27 @@ function buildMetaActions(scope: MetaSheetScope): FlavorActionDescriptor[] {
     },
   };
 
-  // ---- Edge Actions (Cardinality, Relation Rename, Delete Rule) ----
+  const deleteMetaNodeAction: FlavorActionDescriptor = {
+    id: 'meta:delete-node',
+    label: 'Delete Meta Node',
+    group: 'danger',
+    shortcut: 'Del',
+    surfaces: ['node-context'],
+    isVisible: (_ctx, client, target) => !isProtectedMetaNode(client, target?.nodeId),
+    isEnabled: writable,
+    run({ client, context, nodeId }) {
+      if (!nodeId) return;
+      const rootId = scope.getRootId(context);
+      const sheetId = scope.getActiveSheetId(context, client);
+      withTx(client, 'Delete meta node', () => {
+        if (client.delMember) client.delMember(rootId, nodeId, sheetId);
+        else client.removeMember?.(rootId, nodeId, sheetId);
+        client.deleteNode?.(nodeId);
+      });
+    },
+  };
+
+  // ---- Context-Driven Edge Actions (Cardinality, Relation Rename, Delete Rule) ----
 
   const editCardinalityAction: FlavorActionDescriptor = {
     id: 'meta:edit-cardinality',
@@ -545,6 +726,14 @@ function buildMetaActions(scope: MetaSheetScope): FlavorActionDescriptor[] {
     targetKinds: ['containment', 'pointer', 'set'],
     form: CARDINALITY_FORM,
     isEnabled: writable,
+    resolveLabel: (_ctx, _client, target) => {
+      const parsed = target?.edgeId ? decodeMetaEdgeId(target.edgeId) : null;
+      const mult = target?.edge?.labels?.dstText;
+      if (parsed?.relName) {
+        return mult ? `Set Cardinality [${parsed.relName}: ${mult}]...` : `Set Cardinality [${parsed.relName}]...`;
+      }
+      return mult ? `Set Cardinality (${mult})...` : 'Set Cardinality...';
+    },
     async run({ client, edgeId, edge, requestModal }) {
       if (!edgeId) return;
       const parsed = decodeMetaEdgeId(edgeId);
@@ -600,6 +789,10 @@ function buildMetaActions(scope: MetaSheetScope): FlavorActionDescriptor[] {
     surfaces: ['edge-context'],
     targetKinds: ['pointer', 'set'],
     isEnabled: writable,
+    resolveLabel: (_ctx, _client, target) => {
+      const parsed = target?.edgeId ? decodeMetaEdgeId(target.edgeId) : null;
+      return parsed?.relName ? `Rename Relation '${parsed.relName}'...` : 'Rename Relation...';
+    },
     async run({ client, edgeId, requestModal }) {
       if (!edgeId) return;
       const parsed = decodeMetaEdgeId(edgeId);
@@ -637,6 +830,7 @@ function buildMetaActions(scope: MetaSheetScope): FlavorActionDescriptor[] {
     id: 'meta:delete-relation',
     label: 'Delete Meta Rule',
     group: 'danger',
+    shortcut: 'Del',
     surfaces: ['edge-context'],
     isEnabled: writable,
     run({ edgeId, dispatchIntent }) {
@@ -650,15 +844,14 @@ function buildMetaActions(scope: MetaSheetScope): FlavorActionDescriptor[] {
     ...filterActions,
     createMetaNodeAction,
     consistencyAction,
+    inspectBuiltinAction,
+    inspectConnectionMetaAction,
     addAttributeAction,
     editAttributeAction,
-    addAspectAction,
-    editAspectAction,
-    addConstraintAction,
-    editConstraintAction,
     toggleAbstractAction,
     renameNodeAction,
     removeFromSheetAction,
+    deleteMetaNodeAction,
     editCardinalityAction,
     renameRelationAction,
     deleteRelationAction,
@@ -670,9 +863,8 @@ function buildMetaActions(scope: MetaSheetScope): FlavorActionDescriptor[] {
  * unified visualizer engine as `ModelEditor`:
  * - `MetaSheetScope` (2-stage ROOT -> Sheet territory expansion, 5 meta-rule edge types, editable tabs)
  * - Preset-first `ShapeResolver` (`preset:meta-card` & `preset:meta-doc-note`)
- * - Full set of structured, schema-form-driven `FlavorActionDescriptor`s for toolbar,
- *   node context menus, edge context menus (cardinality, rename, delete), canvas context menus,
- *   and inline SVG `data-gme-action` / `data-gme-click` triggers
+ * - Full WebGME Attribute Details schema form (including multiline syntax language, regexp, range, enum, readonly/hidden/password)
+ * - Context-driven node & edge actions (cardinality setting, relation rename, element removal)
  */
 export function createMetaEditorFlavor(
   options: CreateMetaEditorFlavorOptions = {},

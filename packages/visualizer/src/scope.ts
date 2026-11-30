@@ -224,6 +224,12 @@ export interface FlavorActionDescriptor {
   readonly form?: import('./action-spec.js').ActionFormSchema;
   readonly icon?: string;
   readonly shortcut?: string;
+  /** Optional dynamic label formatter tailored to the clicked node or edge (e.g. 'Make Concrete', 'Set Cardinality [src: 1]...') */
+  readonly resolveLabel?: (
+    ctx: ScopeContext,
+    client: GmeClientLike,
+    target?: FlavorActionTarget,
+  ) => string;
   readonly isActive?: (ctx: ScopeContext) => boolean;
   readonly isVisible?: (
     ctx: ScopeContext,

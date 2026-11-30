@@ -383,12 +383,21 @@ export class MetaSheetScope implements INodeScope {
       }
 
       const ownMeta: GmeJsonMeta = gmeNode.getOwnJsonMeta?.() ?? gmeNode.getJsonMeta?.() ?? {};
-      const attributes = Object.entries(ownMeta.attributes ?? {}).map(([attrName, schema]) => ({
-        name: attrName,
-        type: String(schema.type ?? 'string'),
-        defaultValue: schema.default,
-        enumValues: schema.enum,
-      }));
+      const attributes = Object.entries(ownMeta.attributes ?? {}).map(([attrName, schema]) => {
+        const baseType = String(schema.type ?? 'string');
+        const tags: string[] = [];
+        if (schema.multiline) tags.push(schema.multilineType || 'multiline');
+        if (schema.isPassword) tags.push('pwd');
+        if (Array.isArray(schema.enum) && schema.enum.length > 0) tags.push('enum');
+        if (schema.readonly) tags.push('ro');
+        const displayType = tags.length > 0 ? `${baseType} [${tags.join(',')}]` : baseType;
+        return {
+          name: attrName,
+          type: displayType,
+          defaultValue: schema.default,
+          enumValues: schema.enum?.map(String),
+        };
+      });
       const aspects = Object.keys(ownMeta.aspects ?? {});
       const constraints = Object.keys(ownMeta.constraints ?? {});
       const w = this.defaultCardWidth;
@@ -582,6 +591,7 @@ export class MetaSheetScope implements INodeScope {
         if (intent.nodeIds.length === 0 && intent.edgeIds.length === 0) return;
         withTransaction(client, 'Remove MetaSheet items/rules', () => {
           for (const nodeId of intent.nodeIds) {
+            if (client.getNode(nodeId)?.isLibraryElement?.()) continue;
             if (client.delMember) client.delMember(rootId, nodeId, activeSheetId);
             else client.removeMember?.(rootId, nodeId, activeSheetId);
           }

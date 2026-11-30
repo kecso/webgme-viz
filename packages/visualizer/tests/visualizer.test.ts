@@ -16,6 +16,7 @@ import {
   TerritoryController,
   WebGMEVisualizer,
   compileDeclarativeAction,
+  isActionFormFieldVisible,
   mergeTerritoryPatterns,
   validateActionFormValues,
   type GmeClientLike,
@@ -590,6 +591,35 @@ describe('@webgme-viz/visualizer: TerritoryController & Pluggable INodeScope', (
       errors: {},
     });
 
+    // Multi-condition AND visibility (`equals`, `notEquals`, `in`) & `validateRegExp`
+    const regexSchema = {
+      fields: [
+        { name: 'type', label: 'Type', type: 'select' as const },
+        { name: 'isEnum', label: 'Enum', type: 'boolean' as const },
+        {
+          name: 'regexp',
+          label: 'RegExp',
+          type: 'text' as const,
+          validateRegExp: true,
+          visibleWhen: [
+            { field: 'type', in: ['string'] },
+            { field: 'isEnum', notEquals: true },
+          ],
+        },
+      ],
+    };
+    expect(isActionFormFieldVisible(regexSchema.fields[2]!, { type: 'string', isEnum: false })).toBe(true);
+    expect(isActionFormFieldVisible(regexSchema.fields[2]!, { type: 'string', isEnum: true })).toBe(false);
+    expect(isActionFormFieldVisible(regexSchema.fields[2]!, { type: 'integer', isEnum: false })).toBe(false);
+    expect(validateActionFormValues(regexSchema, { type: 'string', isEnum: false, regexp: '^[A-Z]+$' })).toEqual({
+      valid: true,
+      errors: {},
+    });
+    expect(validateActionFormValues(regexSchema, { type: 'string', isEnum: false, regexp: '[unclosed' })).toEqual({
+      valid: false,
+      errors: { regexp: 'RegExp must be a valid regular expression.' },
+    });
+
     // 2. DeclarativeActionSpec compilation + WebGMEVisualizer edgeAction, svgClickId, targetKinds & fallback modal
     const mutations: string[] = [];
     const attrs: Record<string, Record<string, unknown>> = { '/n1': { name: 'Alpha' } };
@@ -692,21 +722,44 @@ describe('@webgme-viz/visualizer: TerritoryController & Pluggable INodeScope', (
       isVisible: () => false,
       run: () => {},
     };
+    const dynamicLabelAction = {
+      id: 'decl:dyn-label',
+      label: 'Static Fallback',
+      surfaces: ['node-context' as const],
+      resolveLabel: (_ctx: unknown, _c: unknown, target?: { node?: { name: string } }) =>
+        `Inspect ${target?.node?.name ?? 'Unknown'}`,
+      run: () => {},
+    };
 
     const viz = new WebGMEVisualizer({
       client,
       flavor: {
         id: 'decl-flavor',
         scope,
-        actions: [editNodeSpec, deleteNodeSpec, deleteEdgeSpec, filterSpec, fixedFilterSpec, noopSpec, hiddenAction],
+        actions: [
+          editNodeSpec,
+          deleteNodeSpec,
+          deleteEdgeSpec,
+          filterSpec,
+          fixedFilterSpec,
+          noopSpec,
+          hiddenAction,
+          dynamicLabelAction,
+        ],
         capabilities: { allowRotation: false, connectToConnection: false, allowDragCopy: false, editableTabs: false },
       },
       initialContext: { activeObjectId: '/n1' },
     });
     viz.start();
 
-    // Target filtering & isVisible & isActionEnabled
-    expect(viz.getActions('node-context', { nodeId: '/n1' }).map((a) => a.id)).toEqual(['decl:edit-node', 'decl:del-node']);
+    // Target filtering, dynamic resolveActionLabel, isVisible & isActionEnabled
+    expect(viz.getActions('node-context', { nodeId: '/n1' }).map((a) => a.id)).toEqual([
+      'decl:edit-node',
+      'decl:del-node',
+      'decl:dyn-label',
+    ]);
+    expect(viz.resolveActionLabel(editNodeSpec, { nodeId: '/n1' })).toBe('Edit Node');
+    expect(viz.resolveActionLabel(dynamicLabelAction, { nodeId: '/n1' })).toBe('Inspect Alpha');
     expect(viz.getActions('edge-context', { edgeId: '/e1' }).map((a) => a.id)).toEqual(['decl:del-edge']);
     expect(viz.isActionEnabled(editNodeSpec, { nodeId: '/n1' })).toBe(true);
     expect(viz.isActionEnabled(deleteEdgeSpec, { nodeId: '/n1' })).toBe(false);

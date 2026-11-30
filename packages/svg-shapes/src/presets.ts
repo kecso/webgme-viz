@@ -274,23 +274,10 @@ export function renderMetaClassCardSvg(ctx: NodeRenderContext): SvgElementNode {
               <g key="section:aspects">
                 <line x1="0" y1=${aspectY} x2=${w} y2=${aspectY} stroke="#cbd5e1" stroke-width="1" />
                 <text x="8" y=${aspectY + 13} font-size="10" font-weight="700" fill="#475569">ASPECTS</text>
-                <g class="gme-svg-action" data-gme-action="add-aspect" cursor="pointer">
-                  <title>Add Aspect</title>
-                  <rect x=${w - 22} y=${aspectY + 2} width="16" height="14" rx="2" fill="#e2e8f0" />
-                  <text x=${w - 14} y=${aspectY + 13} text-anchor="middle" font-size="12" font-weight="700" fill="#1e293b">+</text>
-                </g>
                 <g clip-path="url(#${clipId})">
                   ${aspects.map(
                     (asp, idx) => svg`
-                      <text
-                        key=${`asp:${asp}`}
-                        x="10"
-                        y=${aspectY + sectionH + idx * rowH + 12}
-                        font-size="11"
-                        fill="#334155"
-                        data-gme-action=${`edit-aspect:${asp}`}
-                        cursor="pointer"
-                      >• ${asp}</text>
+                      <text key=${`asp:${asp}`} x="10" y=${aspectY + sectionH + idx * rowH + 12} font-size="11" fill="#334155">• ${asp}</text>
                     `,
                   )}
                 </g>
@@ -305,23 +292,10 @@ export function renderMetaClassCardSvg(ctx: NodeRenderContext): SvgElementNode {
               <g key="section:constraints">
                 <line x1="0" y1=${constraintY} x2=${w} y2=${constraintY} stroke="#cbd5e1" stroke-width="1" />
                 <text x="8" y=${constraintY + 13} font-size="10" font-weight="700" fill="#475569">CONSTRAINTS</text>
-                <g class="gme-svg-action" data-gme-action="add-constraint" cursor="pointer">
-                  <title>Add Constraint</title>
-                  <rect x=${w - 22} y=${constraintY + 2} width="16" height="14" rx="2" fill="#e2e8f0" />
-                  <text x=${w - 14} y=${constraintY + 13} text-anchor="middle" font-size="12" font-weight="700" fill="#1e293b">+</text>
-                </g>
                 <g clip-path="url(#${clipId})">
                   ${constraints.map(
                     (c, idx) => svg`
-                      <text
-                        key=${`con:${c}`}
-                        x="10"
-                        y=${constraintY + sectionH + idx * rowH + 12}
-                        font-size="11"
-                        fill="#334155"
-                        data-gme-action=${`edit-constraint:${c}`}
-                        cursor="pointer"
-                      >⚡ ${c}</text>
+                      <text key=${`con:${c}`} x="10" y=${constraintY + sectionH + idx * rowH + 12} font-size="11" fill="#334155">⚡ ${c}</text>
                     `,
                   )}
                 </g>
