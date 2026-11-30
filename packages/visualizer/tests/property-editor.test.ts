@@ -4,6 +4,7 @@ import {
   createPropertiesAction,
   inspectNodeProperties,
   resetPropertyValue,
+  resolveEffectivePropertyGroups,
   type FlavorModalRequest,
   type GmeClientLike,
   type GmeNodeLike,
@@ -350,5 +351,60 @@ describe('@webgme-viz/visualizer: Property Editor Core (Attributes, Pointers, Me
       },
     });
     expect(seen).toHaveLength(1);
+  });
+
+  it('supports configurable PropertyEditorConfig blacklisting tabs, subgroups, keys, and readOnlyKeys', () => {
+    const client = new MockPropClient();
+    client.put({
+      id: '/n1',
+      attrs: { name: 'Node1', count: 2, gain: 1.5 },
+      ownAttrs: { name: 'Node1', count: 2 },
+      attrMeta: {
+        name: { type: 'string' },
+        count: { type: 'integer' },
+        gain: { type: 'float' },
+      },
+      registry: { color: '#112233', isAbstract: false, SVGIcon: 'icon.svg' },
+      pointers: { ref: '/other', base: '/meta/FCO' },
+    });
+
+    expect(resolveEffectivePropertyGroups()).toEqual(['attributes', 'pointers', 'meta', 'preferences']);
+    expect(resolveEffectivePropertyGroups({ hiddenGroups: ['meta'] })).toEqual([
+      'attributes',
+      'pointers',
+      'preferences',
+    ]);
+    expect(
+      resolveEffectivePropertyGroups({ groups: ['preferences', 'attributes'], hiddenGroups: ['attributes'] }),
+    ).toEqual(['preferences']);
+
+    const filtered = inspectNodeProperties(client, ['/n1'], {
+      hiddenGroups: ['meta'],
+      hiddenSubGroups: ['Icon'],
+      hiddenKeys: ['gain', 'pointers.ref', 'preferences.boxDecoration'],
+      readOnlyKeys: ['name', 'preferences.color'],
+    });
+
+    expect(filtered.groups.meta).toEqual([]);
+    expect(filtered.groups.attributes.map((a) => a.name)).toEqual(['name', 'count']);
+    expect(filtered.groups.attributes.find((a) => a.name === 'name')?.readOnly).toBe(true);
+    expect(filtered.groups.attributes.find((a) => a.name === 'count')?.readOnly).toBe(false);
+    expect(filtered.groups.pointers.map((p) => p.name)).toEqual(['base']);
+    expect(filtered.groups.preferences.some((p) => p.subGroup === 'Icon')).toBe(false);
+    expect(filtered.groups.preferences.some((p) => p.name === 'boxDecoration')).toBe(false);
+    expect(filtered.groups.preferences.find((p) => p.name === 'color')?.readOnly).toBe(true);
+
+    // Also test meta key filtering & readOnlyKeys when meta group is enabled
+    const metaFiltered = inspectNodeProperties(client, ['/n1'], {
+      groups: ['meta'],
+      hiddenKeys: ['usedAddOns'],
+      readOnlyKeys: ['meta.isPort'],
+    });
+    expect(metaFiltered.groups.attributes).toEqual([]);
+    expect(metaFiltered.groups.pointers).toEqual([]);
+    expect(metaFiltered.groups.preferences).toEqual([]);
+    expect(metaFiltered.groups.meta.some((m) => m.name === 'usedAddOns')).toBe(false);
+    expect(metaFiltered.groups.meta.find((m) => m.name === 'isPort')?.readOnly).toBe(true);
+    expect(metaFiltered.groups.meta.find((m) => m.name === 'isAbstract')?.readOnly).toBe(false);
   });
 });

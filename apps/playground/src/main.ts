@@ -1,13 +1,18 @@
 import '@webgme-viz/diagram-canvas/themes/webgme-classic.css';
 import {
+  defineCreateWidgetElement,
   defineDiagramCanvasElement,
+  defineObjectBrowserElement,
+  definePropertyEditorElement,
+  defineToolbarElement,
+  type GmeCreateWidgetElement,
   type GmeDiagramCanvasElement,
+  type GmeObjectBrowserElement,
   type GmePropertyEditorElement,
+  type GmeToolbarElement,
 } from '@webgme-viz/diagram-canvas';
 import {
   SideMask,
-  dragSession,
-  writeDragPayload,
   type NodeDragMode,
   type PortOverflowPolicy,
   type SceneEdge,
@@ -33,7 +38,11 @@ import {
   TERRITORY_EVENT_COMPLETE,
   TERRITORY_EVENT_LOAD,
   WebGMEVisualizer,
+  bindVisualizerToToolbar,
+  createGlobalFunctionHouse,
+  createOpenCreateWidgetAction,
   createPropertiesAction,
+  getGlobalToolbarRegistry,
   type CreateNodeParams,
   type FlavorActionDescriptor,
   type GmeClientLike,
@@ -46,6 +55,10 @@ import {
 } from '@webgme-viz/visualizer';
 
 defineDiagramCanvasElement();
+definePropertyEditorElement();
+defineCreateWidgetElement();
+defineObjectBrowserElement();
+defineToolbarElement();
 
 const directiveEngine = new DirectiveSvgShapeEngine();
 
@@ -531,7 +544,10 @@ class PlaygroundGmeClient implements GmeClientLike {
         getMetaTypeId: () => d.baseId,
         getParentId: () => (d.id === '' ? null : ''),
         getBaseId: () => d.baseId,
-        getChildrenIds: () => [],
+        getChildrenIds: () =>
+          d.id === ''
+            ? ['/m', ...Array.from(this.metaStore.keys()).filter((k) => k !== '')]
+            : [],
         getAttribute: (k) => (k === 'name' ? d.name : d.attrs[k]),
         getOwnAttributeNames: () => ['name', ...Object.keys(d.attrs)],
         getAttributeNames: () => ['name', ...Object.keys(d.attrs)],
@@ -564,7 +580,7 @@ class PlaygroundGmeClient implements GmeClientLike {
         getParentId: () => '',
         getBaseId: () => '/meta/Component',
         getMetaTypeId: () => '/meta/Component',
-        getChildrenIds: () => this.modelNodes.map((n) => n.id),
+        getChildrenIds: () => [...this.modelNodes.map((n) => n.id), ...this.modelEdges.map((e) => e.id)],
         getAttribute: (k) => (k === 'name' ? 'ControlSystem' : undefined),
         getAttributeNames: () => ['name'],
         getOwnAttributeNames: () => ['name'],
@@ -1299,6 +1315,7 @@ const modelActions: FlavorActionDescriptor[] = [
       client.setAttribute(edge.id, 'name', res['name'].trim());
     },
   },
+  createOpenCreateWidgetAction(),
   {
     id: 'model:delete-edge',
     label: 'Delete Connection',
@@ -1315,6 +1332,37 @@ const modelFlavor: VisualizationFlavor = {
   id: 'model-editor',
   scope: modelScope,
   actions: modelActions,
+  propertyEditor: {
+    hiddenGroups: ['meta'],
+  },
+  createWidget: {
+    resolveItems: () => [
+      {
+        id: '/meta/Processor',
+        name: 'Processor',
+        category: 'Blocks',
+        description: 'Dynamic SVG controller with ports',
+        color: '#f8fafc',
+        borderColor: '#334155',
+      },
+      {
+        id: '/meta/Sensor',
+        name: 'Sensor',
+        category: 'Blocks',
+        description: 'Sensor block with output port',
+        color: '#eff6ff',
+        borderColor: '#2563eb',
+      },
+      {
+        id: '/meta/Actuator',
+        name: 'Actuator',
+        category: 'Blocks',
+        description: 'Actuator block with input port',
+        color: '#f0fdf4',
+        borderColor: '#16a34a',
+      },
+    ],
+  },
   capabilities: {
     allowRotation: true,
     connectToConnection: true,
@@ -1324,12 +1372,50 @@ const modelFlavor: VisualizationFlavor = {
 };
 
 const metaFlavor = createMetaEditorFlavor();
+const metaFlavorWithCreate: VisualizationFlavor = {
+  ...metaFlavor,
+  createWidget: {
+    hideAbstract: false,
+    hideConnections: false,
+    resolveItems: (_ctx, c) =>
+      Array.from(client.metaStore.values())
+        .filter((n) => n.id !== '' && !n.isLibraryElement)
+        .map((n) => ({
+          id: n.id,
+          name: String(c.getNode(n.id)?.getAttribute('name') ?? n.name),
+          category: 'Meta Types',
+          description: 'Add existing meta node to active sheet',
+          color: '#eff6ff',
+          borderColor: '#1d4ed8',
+        })),
+  },
+};
 
-const metricsEl = document.getElementById('metrics')!;
-const toolbarEl = document.getElementById('flavor-toolbar')!;
 const canvas = document.getElementById('canvas') as GmeDiagramCanvasElement;
+const mainToolbarEl = document.getElementById('main-toolbar') as GmeToolbarElement;
+const openToolbarBtn = document.getElementById('open-toolbar-btn') as HTMLButtonElement;
+const createDockEl = document.getElementById('create-dock')!;
+const createWidgetEl = document.getElementById('create-widget') as GmeCreateWidgetElement;
+const projectMapEl = document.getElementById('project-map') as GmeObjectBrowserElement;
 const propDockEl = document.getElementById('prop-dock')!;
 const propEditorEl = document.getElementById('prop-editor') as GmePropertyEditorElement;
+
+const toolbarRegistry = getGlobalToolbarRegistry();
+toolbarRegistry.clear();
+
+let selectedRouter = 'visibility';
+let selectedDrag: NodeDragMode = 'live';
+let selectedLayout = 'layered';
+let showMetricsBadge = true;
+let searchQuery = '';
+let statusBadgeText = 'ready';
+
+const getSelectedLayoutEngine = () => {
+  if (selectedLayout === 'tree') return new TreeLayoutEngine();
+  if (selectedLayout === 'grid') return new GridLayoutEngine();
+  if (selectedLayout === 'force') return new ForceDirectedLayoutEngine();
+  return new LayeredDagLayoutEngine();
+};
 
 const visualizer = new WebGMEVisualizer({
   client,
@@ -1338,45 +1424,314 @@ const visualizer = new WebGMEVisualizer({
   router: new OrthogonalVisibilityRouter(),
   layoutEngine: new LayeredDagLayoutEngine(),
   onRouteMetrics(m) {
-    metricsEl.textContent = `router=${m.routerId} | edges=${m.edgeCount} | ${m.durationMs.toFixed(2)}ms`;
+    statusBadgeText = `${m.routerId} · ${m.edgeCount}e · ${m.durationMs.toFixed(1)}ms`;
+    updateStatusHouse();
   },
   onLayoutMetrics(m) {
-    metricsEl.textContent = `layout=${m.layoutId} | nodes=${m.nodeCount} | ${m.durationMs.toFixed(2)}ms`;
+    statusBadgeText = `${m.layoutId} · ${m.nodeCount}n · ${m.durationMs.toFixed(1)}ms`;
+    updateStatusHouse();
   },
 });
 
-function renderFlavorToolbar(): void {
-  toolbarEl.replaceChildren();
-  const actions = visualizer.getActions('toolbar');
-  if (actions.length === 0) return;
-  const ctx = visualizer.getContext();
-  let prevGroup: string | undefined;
-  actions.forEach((act, idx) => {
-    if (idx > 0 && act.group !== prevGroup && (act.group || prevGroup)) {
-      const sep = document.createElement('span');
-      sep.className = 'tb-sep';
-      toolbarEl.appendChild(sep);
-    }
-    prevGroup = act.group;
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.textContent = act.label;
-    if (act.isActive?.(ctx)) btn.classList.add('active');
-    btn.disabled = !visualizer.isActionEnabled(act);
-    btn.addEventListener('click', async () => {
-      await visualizer.invokeAction(act.id);
-      renderFlavorToolbar();
-    });
-    toolbarEl.appendChild(btn);
-  });
+canvas.attachVisualizer(visualizer);
+createWidgetEl.attachVisualizer(visualizer);
+projectMapEl.attachVisualizer(visualizer);
+propEditorEl.attachVisualizer(visualizer, { followSelection: true, fallbackToActiveObject: true });
+
+// 1. Bridge active flavor's toolbar actions into the central ToolbarRegistry
+const flavorToolbarBridge = bindVisualizerToToolbar(visualizer, toolbarRegistry, 'visualizer:flavor', {
+  priority: 10,
+});
+
+// 2. Hidden global function houses contributing to the central ToolbarRegistry
+const navHouse = createGlobalFunctionHouse(
+  toolbarRegistry,
+  'global:navigation',
+  [
+    {
+      id: 'global:project-map',
+      kind: 'button',
+      label: 'Project Map',
+      group: 'navigation',
+      title: 'Open Object Browser / Project Map',
+      onClick: () => projectMapEl.openPopup(),
+    },
+    {
+      id: 'global:create-popup',
+      kind: 'button',
+      label: '+ Create',
+      group: 'navigation',
+      title: 'Create element',
+      onClick: () => {
+        if (canvas.createWidgetMode === 'popup') {
+          void canvas.openModal({ kind: 'create-widget', title: 'Create Element' });
+        } else {
+          createDockEl.classList.toggle('hidden');
+        }
+      },
+    },
+  ],
+  { priority: 20 },
+);
+
+const buildRoutingItems = () => [
+  {
+    id: 'global:router',
+    kind: 'dropdown' as const,
+    label: 'Router',
+    group: 'routing',
+    value: selectedRouter,
+    options: [
+      { value: 'visibility', label: 'Visibility A*' },
+      { value: 'ortho', label: 'Manhattan' },
+      { value: 'bezier', label: 'Bezier' },
+      { value: 'straight', label: 'Straight' },
+    ],
+    onChange: (val: string) => {
+      selectedRouter = val;
+      if (val === 'straight') visualizer.setRouter(new StraightRouter());
+      else if (val === 'bezier') visualizer.setRouter(new BezierRouter());
+      else if (val === 'ortho') visualizer.setRouter(new OrthogonalManhattanRouter());
+      else visualizer.setRouter(new OrthogonalVisibilityRouter());
+      routingHouse.update(buildRoutingItems());
+    },
+  },
+  {
+    id: 'global:drag',
+    kind: 'dropdown' as const,
+    label: 'Drag',
+    group: 'routing',
+    value: selectedDrag,
+    options: [
+      { value: 'live', label: 'Live' },
+      { value: 'ghost', label: 'Ghost Box' },
+      { value: 'disabled', label: 'Disabled' },
+    ],
+    onChange: (val: string) => {
+      selectedDrag = val as NodeDragMode;
+      visualizer.setNodeDragMode(selectedDrag);
+      canvas.nodeDragMode = selectedDrag;
+      routingHouse.update(buildRoutingItems());
+    },
+  },
+  {
+    id: 'global:layout',
+    kind: 'dropdown' as const,
+    label: 'Layout',
+    group: 'routing',
+    value: selectedLayout,
+    options: [
+      { value: 'layered', label: 'Layered DAG' },
+      { value: 'tree', label: 'Tree' },
+      { value: 'grid', label: 'Grid' },
+      { value: 'force', label: 'Force' },
+    ],
+    onChange: (val: string) => {
+      selectedLayout = val;
+      visualizer.setLayoutEngine(getSelectedLayoutEngine());
+      routingHouse.update(buildRoutingItems());
+    },
+  },
+  {
+    id: 'global:apply-layout',
+    kind: 'button' as const,
+    label: 'Apply Layout',
+    group: 'routing',
+    onClick: () => {
+      visualizer.setLayoutEngine(getSelectedLayoutEngine());
+      void visualizer.applyLayout({ persist: true });
+    },
+  },
+];
+const routingHouse = createGlobalFunctionHouse(toolbarRegistry, 'global:routing', buildRoutingItems(), {
+  priority: 30,
+});
+
+const searchHouse = createGlobalFunctionHouse(
+  toolbarRegistry,
+  'global:search',
+  [
+    {
+      id: 'global:search-nodes',
+      kind: 'search',
+      group: 'search',
+      placeholder: 'Search nodes...',
+      value: searchQuery,
+      onInput: (val: string) => {
+        searchQuery = val;
+        visualizer.search(val);
+      },
+    },
+  ],
+  { priority: 40 },
+);
+
+const pluginHouse = createGlobalFunctionHouse(
+  toolbarRegistry,
+  'global:plugins',
+  [
+    {
+      id: 'global:run-plugin',
+      kind: 'button',
+      label: 'Run Check Plugin',
+      group: 'plugins',
+      title: 'Example hidden global plugin executor contribution',
+      onClick: async () => {
+        const nodes = visualizer.engine.getNodes();
+        const edges = visualizer.engine.getEdges();
+        await canvas.openModal({
+          kind: 'plugin-report',
+          title: 'Plugin Execution Report (Demo)',
+          initialData: {
+            report: [
+              `Active flavor: ${visualizer.getFlavor().id}`,
+              `Nodes in view: ${nodes.length}`,
+              `Edges in view: ${edges.length}`,
+              'Status: OK (contributed by hidden global:plugins house)',
+            ],
+          },
+          form: {
+            fields: [{ name: 'report', label: 'Plugin Output', type: 'readonly-list' }],
+            submitLabel: 'Close',
+          },
+        });
+      },
+    },
+  ],
+  { priority: 50 },
+);
+
+const selectionHouse = createGlobalFunctionHouse(
+  toolbarRegistry,
+  'global:selection',
+  [
+    {
+      id: 'global:delete-selected',
+      kind: 'button',
+      label: 'Delete Selected',
+      variant: 'danger',
+      group: 'actions',
+      title: 'Delete selected nodes/edges (Del)',
+      onClick: () => {
+        const sel = visualizer.engine.getSelection();
+        if (sel.nodeIds.length === 0 && sel.edgeIds.length === 0) return;
+        visualizer.engine.dispatchIntent({
+          type: 'deleteSelection',
+          nodeIds: [...sel.nodeIds],
+          edgeIds: [...sel.edgeIds],
+        });
+        visualizer.engine.setSelection([], []);
+      },
+    },
+    {
+      id: 'global:export-svg',
+      kind: 'button',
+      label: 'Export SVG',
+      group: 'actions',
+      onClick: () => {
+        const svgStr = canvas.exportSvg({ title: 'webgme-viz-diagram' });
+        const blob = new Blob([svgStr], { type: 'image/svg+xml' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'webgme-diagram.svg';
+        a.click();
+        URL.revokeObjectURL(url);
+      },
+    },
+  ],
+  { priority: 60 },
+);
+
+const buildStatusItems = () => [
+  {
+    id: 'global:metrics-toggle',
+    kind: 'switch' as const,
+    label: 'Metrics',
+    group: 'status',
+    checked: showMetricsBadge,
+    onChange: (checked: boolean) => {
+      showMetricsBadge = checked;
+      toolbarRegistry.configure({
+        hiddenIds: showMetricsBadge ? [] : ['global:metrics-badge'],
+      });
+      updateStatusHouse();
+    },
+  },
+  {
+    id: 'global:metrics-badge',
+    kind: 'badge' as const,
+    text: statusBadgeText,
+    tone: 'info' as const,
+    group: 'status',
+  },
+];
+const statusHouse = createGlobalFunctionHouse(toolbarRegistry, 'global:status', buildStatusItems(), {
+  priority: 70,
+});
+function updateStatusHouse(): void {
+  statusHouse.update(buildStatusItems());
 }
 
-canvas.attachVisualizer(visualizer);
-propEditorEl.attachVisualizer(visualizer, { followSelection: true, fallbackToActiveObject: true });
-visualizer.start();
-renderFlavorToolbar();
+// Keep references live so bundlers/TS know all global function houses are active
+void navHouse;
+void searchHouse;
+void pluginHouse;
+void selectionHouse;
 
-// Wire configurable Property Editor placement: Popup Context Form vs Docked Layout Widget
+mainToolbarEl.registry = toolbarRegistry;
+visualizer.start();
+
+// ---- Wire Component Placement Mode Selectors ----
+
+const flavorSelectEl = document.getElementById('flavor-select') as HTMLSelectElement;
+
+const switchFlavor = (value: 'model' | 'meta') => {
+  flavorSelectEl.value = value;
+  if (value === 'meta') {
+    visualizer.setFlavor(metaFlavorWithCreate);
+    visualizer.setContext({ activeObjectId: '', activeTabId: DEFAULT_META_SHEET_ID });
+  } else {
+    visualizer.setFlavor(modelFlavor);
+    visualizer.setContext({ activeObjectId: '/m', activeTabId: null });
+  }
+  flavorToolbarBridge.refresh();
+  createWidgetEl.render();
+  propEditorEl.render();
+};
+
+flavorSelectEl.addEventListener('change', () => {
+  switchFlavor(flavorSelectEl.value === 'meta' ? 'meta' : 'model');
+});
+
+// Toolbar Inplace vs Popup
+document.getElementById('toolbar-mode-select')!.addEventListener('change', (ev) => {
+  const mode = (ev.target as HTMLSelectElement).value === 'popup' ? 'popup' : 'inplace';
+  mainToolbarEl.mode = mode;
+  openToolbarBtn.classList.toggle('hidden', mode !== 'popup');
+});
+openToolbarBtn.addEventListener('click', () => mainToolbarEl.toggle());
+
+// Create Widget Docked Panel vs Popup
+const applyCreateMode = (mode: 'panel' | 'popup') => {
+  if (mode === 'panel') {
+    canvas.createWidgetMode = 'external';
+    createDockEl.classList.remove('hidden');
+    createWidgetEl.render();
+  } else {
+    canvas.createWidgetMode = 'popup';
+    createDockEl.classList.add('hidden');
+  }
+};
+applyCreateMode('panel');
+document.getElementById('create-mode-select')!.addEventListener('change', (ev) => {
+  applyCreateMode((ev.target as HTMLSelectElement).value === 'popup' ? 'popup' : 'panel');
+});
+canvas.addEventListener('gme-open-create-widget', () => {
+  createDockEl.classList.remove('hidden');
+});
+
+// Property Editor Popup vs Docked Panel
 const applyPropertyEditorMode = (mode: 'popup' | 'panel') => {
   if (mode === 'panel') {
     canvas.propertyEditorMode = 'external';
@@ -1388,12 +1743,9 @@ const applyPropertyEditorMode = (mode: 'popup' | 'panel') => {
   }
 };
 applyPropertyEditorMode('popup');
-
 document.getElementById('prop-mode-select')!.addEventListener('change', (ev) => {
-  const mode = (ev.target as HTMLSelectElement).value === 'panel' ? 'panel' : 'popup';
-  applyPropertyEditorMode(mode);
+  applyPropertyEditorMode((ev.target as HTMLSelectElement).value === 'panel' ? 'panel' : 'popup');
 });
-
 canvas.addEventListener('gme-open-properties', (ev) => {
   const detail = (ev as CustomEvent<{ nodeIds?: string[] }>).detail;
   if (detail?.nodeIds && detail.nodeIds.length > 0) {
@@ -1402,104 +1754,23 @@ canvas.addEventListener('gme-open-properties', (ev) => {
   }
 });
 
-// Wire UI controls
-document.getElementById('flavor-select')!.addEventListener('change', (ev) => {
-  const value = (ev.target as HTMLSelectElement).value;
-  if (value === 'meta') {
-    visualizer.setFlavor(metaFlavor);
-    visualizer.setContext({ activeObjectId: '', activeTabId: DEFAULT_META_SHEET_ID });
-  } else {
-    visualizer.setFlavor(modelFlavor);
-    visualizer.setContext({ activeObjectId: '/m', activeTabId: null });
+// Project Map double-click navigation (switch between ControlSystem ModelEditor & ROOT MetaEditor)
+projectMapEl.addEventListener('gme-object-open', (ev) => {
+  const detail = (ev as CustomEvent<{ nodeId?: string }>).detail;
+  if (detail?.nodeId === '' || detail?.nodeId?.startsWith('/meta/')) {
+    switchFlavor('meta');
+  } else if (detail?.nodeId === '/m' || detail?.nodeId?.startsWith('/m/')) {
+    switchFlavor('model');
   }
-  renderFlavorToolbar();
 });
 
-document.getElementById('router-select')!.addEventListener('change', (ev) => {
-  const value = (ev.target as HTMLSelectElement).value;
-  if (value === 'straight') visualizer.setRouter(new StraightRouter());
-  else if (value === 'bezier') visualizer.setRouter(new BezierRouter());
-  else if (value === 'ortho') visualizer.setRouter(new OrthogonalManhattanRouter());
-  else visualizer.setRouter(new OrthogonalVisibilityRouter());
-});
-
-document.getElementById('drag-select')!.addEventListener('change', (ev) => {
-  const mode = (ev.target as HTMLSelectElement).value as NodeDragMode;
-  visualizer.setNodeDragMode(mode);
-  canvas.nodeDragMode = mode;
-});
-
-const getSelectedLayoutEngine = () => {
-  const value = (document.getElementById('layout-select') as HTMLSelectElement).value;
-  if (value === 'tree') return new TreeLayoutEngine();
-  if (value === 'grid') return new GridLayoutEngine();
-  if (value === 'force') return new ForceDirectedLayoutEngine();
-  return new LayeredDagLayoutEngine();
-};
-
-document.getElementById('layout-select')!.addEventListener('change', () => {
-  visualizer.setLayoutEngine(getSelectedLayoutEngine());
-});
-
-document.getElementById('apply-layout-btn')!.addEventListener('click', () => {
-  visualizer.setLayoutEngine(getSelectedLayoutEngine());
-  void visualizer.applyLayout({ persist: true });
-});
-
+// Dynamic SVG Demo Controls
 document.getElementById('load-slider')!.addEventListener('input', (ev) => {
-  const val = Number((ev.target as HTMLInputElement).value);
-  client.setControllerLoad(val);
+  client.setControllerLoad(Number((ev.target as HTMLInputElement).value));
 });
-
 document.getElementById('overflow-select')!.addEventListener('change', (ev) => {
-  const val = (ev.target as HTMLSelectElement).value as PortOverflowPolicy;
-  client.setOverflowPolicy(val);
+  client.setOverflowPolicy((ev.target as HTMLSelectElement).value as PortOverflowPolicy);
 });
-
 document.getElementById('add-port-btn')!.addEventListener('click', () => {
   client.addDynamicOutputPort();
-});
-
-document.getElementById('search-input')!.addEventListener('input', (ev) => {
-  visualizer.search((ev.target as HTMLInputElement).value);
-});
-
-document.getElementById('delete-sel-btn')!.addEventListener('click', () => {
-  const sel = visualizer.engine.getSelection();
-  if (sel.nodeIds.length === 0 && sel.edgeIds.length === 0) return;
-  visualizer.engine.dispatchIntent({
-    type: 'deleteSelection',
-    nodeIds: [...sel.nodeIds],
-    edgeIds: [...sel.edgeIds],
-  });
-  visualizer.engine.setSelection([], []);
-});
-
-document.getElementById('export-svg-btn')!.addEventListener('click', () => {
-  const svgStr = canvas.exportSvg({ title: 'webgme-viz-diagram' });
-  const blob = new Blob([svgStr], { type: 'image/svg+xml' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = 'webgme-diagram.svg';
-  a.click();
-  URL.revokeObjectURL(url);
-});
-
-// Wire external HTML5 PartBrowser draggable items
-document.querySelectorAll<HTMLElement>('.palette-item').forEach((el) => {
-  el.addEventListener('dragstart', (ev) => {
-    const metaId = el.dataset['meta'] ?? '/meta/Block';
-    const payload = {
-      version: 1 as const,
-      sourceWidgetId: 'playground-partbrowser',
-      items: [metaId],
-      effects: ['DRAG_CREATE_INSTANCE' as const],
-    };
-    dragSession.start(payload);
-    if (ev.dataTransfer) {
-      writeDragPayload(ev.dataTransfer, payload);
-    }
-  });
-  el.addEventListener('dragend', () => dragSession.end());
 });

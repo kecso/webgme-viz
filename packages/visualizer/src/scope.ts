@@ -263,4 +263,8 @@ export interface VisualizationFlavor {
   readonly autoLayout?: boolean;
   /** Whether layout application persists new coordinates via `moveNodes` intent */
   readonly persistLayout?: boolean;
+  /** Optional flavor-specific Property Editor configuration (e.g. hiding Meta tab in ModelEditor) */
+  readonly propertyEditor?: import('./property-editor.js').PropertyEditorConfig;
+  /** Optional flavor-specific Create Widget (PartBrowser) configuration */
+  readonly createWidget?: import('./create-widget.js').CreateWidgetConfig;
 }

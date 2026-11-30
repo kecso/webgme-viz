@@ -3,7 +3,9 @@ import {
   applyPropertyChange,
   inspectNodeProperties,
   resetPropertyValue,
+  resolveEffectivePropertyGroups,
   type GmeClientLike,
+  type PropertyEditorConfig,
   type PropertyEditorMode,
   type PropertyGroup,
   type PropertyItem,
@@ -31,10 +33,9 @@ export interface AttachPropertyEditorOptions {
  * - `mode="panel"` — a docked layout widget synced to canvas selection or explicit `nodeIds`
  * - `mode="popup"` — a popup context form opened on demand over the canvas via `openForNodes(ids)`
  *
- * Supports all four classic WebGME Property Editor groups (`Attributes`, `Pointers`, `Meta`,
- * `Preferences`), multi-selection common-value intersection, inherited vs. own override reset,
- * and type-aware inline editors (multiline + syntax language, password, regexp, min/max, enum,
- * color swatches, pointers, booleans).
+ * Configurable via `config` (`PropertyEditorConfig`, also inherited automatically from the
+ * active `VisualizationFlavor.propertyEditor`) to hide entire tabs, preference subgroups,
+ * or specific keys, or force keys read-only.
  */
 const BaseHTMLElement = (
   typeof HTMLElement !== 'undefined' ? HTMLElement : class {}
@@ -47,12 +48,13 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
   private visualizer: WebGMEVisualizer | null = null;
   private unsubs: Array<() => void> = [];
   private _mode: PropertyEditorMode = 'panel';
-  private _groups: PropertyGroup[] = [...ALL_PROPERTY_GROUPS];
+  private _groups: PropertyGroup[] | null = null;
+  private _config: PropertyEditorConfig = {};
+  private popupConfigOverride: PropertyEditorConfig | null = null;
   private activeGroup: PropertyGroup = 'attributes';
   private nodeIds: string[] = [];
   private followSelection = true;
   private fallbackToActiveObject = true;
-  private showHidden = false;
   private isOpen = false;
   private popupResolve: (() => void) | null = null;
   private inlineErrors = new Map<string, string>();
@@ -422,14 +424,57 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
     this.render();
   }
 
+  get config(): PropertyEditorConfig {
+    return this._config;
+  }
+
+  set config(value: PropertyEditorConfig) {
+    this._config = { ...value };
+    this.render();
+  }
+
+  private getEffectiveConfig(): PropertyEditorConfig {
+    const flavorCfg = this.visualizer?.getFlavor().propertyEditor ?? {};
+    const merged: PropertyEditorConfig = {
+      ...flavorCfg,
+      ...this._config,
+      ...(this.popupConfigOverride ?? {}),
+      hiddenGroups: [
+        ...(flavorCfg.hiddenGroups ?? []),
+        ...(this._config.hiddenGroups ?? []),
+        ...(this.popupConfigOverride?.hiddenGroups ?? []),
+      ],
+      hiddenSubGroups: [
+        ...(flavorCfg.hiddenSubGroups ?? []),
+        ...(this._config.hiddenSubGroups ?? []),
+        ...(this.popupConfigOverride?.hiddenSubGroups ?? []),
+      ],
+      hiddenKeys: [
+        ...(flavorCfg.hiddenKeys ?? []),
+        ...(this._config.hiddenKeys ?? []),
+        ...(this.popupConfigOverride?.hiddenKeys ?? []),
+      ],
+      readOnlyKeys: [
+        ...(flavorCfg.readOnlyKeys ?? []),
+        ...(this._config.readOnlyKeys ?? []),
+        ...(this.popupConfigOverride?.readOnlyKeys ?? []),
+      ],
+    };
+    if (this._groups && !this.popupConfigOverride?.groups) {
+      return { ...merged, groups: this._groups };
+    }
+    return merged;
+  }
+
   get groups(): readonly PropertyGroup[] {
-    return this._groups;
+    return resolveEffectivePropertyGroups(this.getEffectiveConfig());
   }
 
   set groups(value: readonly PropertyGroup[]) {
-    this._groups = value.length > 0 ? [...value] : [...ALL_PROPERTY_GROUPS];
-    if (!this._groups.includes(this.activeGroup)) {
-      this.activeGroup = this._groups[0]!;
+    this._groups = value.length > 0 ? [...value] : null;
+    const eff = this.groups;
+    if (eff.length > 0 && !eff.includes(this.activeGroup)) {
+      this.activeGroup = eff[0]!;
     }
     this.render();
   }
@@ -499,15 +544,18 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
    */
   openForNodes(
     nodeIds: readonly string[],
-    opts?: { groups?: readonly PropertyGroup[]; initialGroup?: PropertyGroup },
+    opts?: {
+      groups?: readonly PropertyGroup[];
+      config?: PropertyEditorConfig;
+      initialGroup?: PropertyGroup;
+    },
   ): Promise<void> {
-    if (opts?.groups && opts.groups.length > 0) {
-      this._groups = [...opts.groups];
-    }
-    if (opts?.initialGroup && this._groups.includes(opts.initialGroup)) {
+    this.popupConfigOverride = opts?.config ?? (opts?.groups ? { groups: opts.groups } : null);
+    const effGroups = resolveEffectivePropertyGroups(this.getEffectiveConfig());
+    if (opts?.initialGroup && effGroups.includes(opts.initialGroup)) {
       this.activeGroup = opts.initialGroup;
-    } else if (!this._groups.includes(this.activeGroup)) {
-      this.activeGroup = this._groups[0]!;
+    } else if (effGroups.length > 0 && !effGroups.includes(this.activeGroup)) {
+      this.activeGroup = effGroups[0]!;
     }
     this.nodeIds = [...nodeIds];
     this.inlineErrors.clear();
@@ -531,7 +579,11 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
 
   close(): void {
     if (!this.isOpen) return;
+    if (this.shadowRoot?.activeElement instanceof HTMLElement) {
+      this.shadowRoot.activeElement.blur();
+    }
     this.isOpen = false;
+    this.popupConfigOverride = null;
     this.containerEl.classList.remove('open');
     if (this.keydownHandler) {
       window.removeEventListener('keydown', this.keydownHandler);
@@ -552,10 +604,13 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
       return;
     }
 
-    const inspection = inspectNodeProperties(this.client, this.nodeIds, {
-      showHidden: this.showHidden,
-      groups: this._groups,
-    });
+    const effectiveCfg = this.getEffectiveConfig();
+    const visibleGroups = resolveEffectivePropertyGroups(effectiveCfg);
+    if (visibleGroups.length > 0 && !visibleGroups.includes(this.activeGroup)) {
+      this.activeGroup = visibleGroups[0]!;
+    }
+
+    const inspection = inspectNodeProperties(this.client, this.nodeIds, effectiveCfg);
 
     // Header
     const header = document.createElement('div');
@@ -612,10 +667,10 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
     this.panelEl.appendChild(header);
 
     // Group Tabs
-    if (this._groups.length > 1) {
+    if (visibleGroups.length > 1) {
       const tabs = document.createElement('div');
       tabs.className = 'pe-tabs';
-      for (const grp of this._groups) {
+      for (const grp of visibleGroups) {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = grp === this.activeGroup ? 'pe-tab active' : 'pe-tab';
@@ -638,6 +693,11 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
       const empty = document.createElement('div');
       empty.className = 'pe-empty';
       empty.textContent = 'Select a node or connection to inspect its properties.';
+      body.appendChild(empty);
+    } else if (visibleGroups.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'pe-empty';
+      empty.textContent = 'All property groups are hidden by configuration.';
       body.appendChild(empty);
     } else {
       const items = inspection.groups[this.activeGroup] ?? [];
@@ -665,13 +725,12 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
     if (this._mode === 'popup') {
       const footer = document.createElement('div');
       footer.className = 'pe-footer';
-      const hint = document.createElement('span');
-      hint.textContent = 'Changes apply immediately to the model.';
-      const doneBtn = document.createElement('button');
-      doneBtn.type = 'button';
-      doneBtn.textContent = 'Done';
-      doneBtn.addEventListener('click', () => this.close());
-      footer.append(hint, doneBtn);
+      footer.style.justifyContent = 'flex-end';
+      const updateBtn = document.createElement('button');
+      updateBtn.type = 'button';
+      updateBtn.textContent = 'Update';
+      updateBtn.addEventListener('click', () => this.close());
+      footer.appendChild(updateBtn);
       this.panelEl.appendChild(footer);
     }
   }

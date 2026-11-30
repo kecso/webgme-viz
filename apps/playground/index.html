@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>webgme-viz Playground (Phase 2: Dynamic SVG Shapes & Ports)</title>
+    <title>webgme-viz Playground — Modular WebGME UI Components</title>
     <style>
       * { box-sizing: border-box; }
       body {
@@ -11,7 +11,7 @@
         height: 100vh;
         display: grid;
         grid-template-rows: 46px auto 1fr;
-        grid-template-columns: 220px 1fr auto;
+        grid-template-columns: auto 1fr auto;
         font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
         color: #1e293b;
         background: #f8fafc;
@@ -24,10 +24,11 @@
         padding: 0 14px;
         background: #0f172a;
         color: #f8fafc;
-        font-size: 13px;
+        font-size: 12px;
         overflow-x: auto;
       }
-      header strong { font-size: 14px; margin-right: 6px; }
+      header strong { font-size: 14px; margin-right: 4px; white-space: nowrap; }
+      header label { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; color: #cbd5e1; }
       header select, header button, header input {
         font-size: 12px;
         padding: 4px 8px;
@@ -37,48 +38,35 @@
         color: #f8fafc;
         cursor: pointer;
       }
-      header input[type="text"], header input:not([type]) { width: 130px; cursor: text; }
-      header input[type="range"] { width: 80px; padding: 0; vertical-align: middle; }
-      header .metrics { margin-left: auto; font-family: monospace; color: #94a3b8; white-space: nowrap; }
-      .flavor-toolbar {
-        grid-column: 1 / -1;
-        display: flex;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 6px;
-        padding: 6px 14px;
-        background: #e2e8f0;
-        border-bottom: 1px solid #cbd5e1;
-        font-size: 11px;
-      }
-      .flavor-toolbar:empty { display: none; }
-      .flavor-toolbar .tb-sep { width: 1px; height: 18px; background: #94a3b8; margin: 0 4px; }
-      .flavor-toolbar button {
-        font-size: 11px;
-        padding: 3px 8px;
-        border-radius: 4px;
-        border: 1px solid #94a3b8;
-        background: #ffffff;
-        color: #1e293b;
-        cursor: pointer;
-      }
-      .flavor-toolbar button.active {
+      header input[type="range"] { width: 72px; padding: 0; vertical-align: middle; }
+      header .popup-tb-btn {
         background: #2563eb;
-        border-color: #1d4ed8;
-        color: #ffffff;
+        border-color: #3b82f6;
         font-weight: 600;
       }
-      aside.palette {
+      header .hidden { display: none; }
+      .toolbar-host {
+        grid-column: 1 / -1;
+      }
+      aside.create-dock {
+        width: 225px;
         border-right: 1px solid #cbd5e1;
-        padding: 12px;
-        background: #f1f5f9;
+        background: #f8fafc;
         display: flex;
         flex-direction: column;
-        gap: 10px;
-        font-size: 12px;
-        overflow-y: auto;
+        overflow: hidden;
       }
-      aside.palette h3 { margin: 0 0 4px; font-size: 11px; text-transform: uppercase; color: #475569; letter-spacing: 0.05em; }
+      aside.create-dock.hidden { display: none; }
+      aside.create-dock gme-create-widget { flex: 1; min-height: 0; }
+      aside.create-dock .hint {
+        margin: 0;
+        padding: 10px;
+        border-top: 1px solid #e2e8f0;
+        background: #f1f5f9;
+        color: #64748b;
+        line-height: 1.4;
+        font-size: 11px;
+      }
       aside.prop-dock {
         width: 310px;
         border-left: 1px solid #cbd5e1;
@@ -89,92 +77,72 @@
       }
       aside.prop-dock.hidden { display: none; }
       aside.prop-dock gme-property-editor { height: 100%; }
-      .palette-item {
-        padding: 8px 10px;
-        background: #ffffff;
-        border: 1px solid #cbd5e1;
-        border-radius: 5px;
-        cursor: grab;
-        box-shadow: 0 1px 2px rgba(0,0,0,0.04);
-      }
-      .palette-item:hover { border-color: #3b82f6; }
-      .hint { color: #64748b; line-height: 1.4; font-size: 11px; }
       main { position: relative; overflow: hidden; }
     </style>
   </head>
   <body>
     <header>
       <strong>webgme-viz</strong>
-      <label>Flavor:
+      <label>Flavor
         <select id="flavor-select">
-          <option value="model">ModelEditor (Dynamic SVG + Ports)</option>
-          <option value="meta">MetaEditor (Full Actions + Forms)</option>
+          <option value="model">ModelEditor</option>
+          <option value="meta">MetaEditor</option>
         </select>
       </label>
-      <label>Properties:
+      <label>Toolbar
+        <select id="toolbar-mode-select">
+          <option value="inplace">Inplace</option>
+          <option value="popup">Popup</option>
+        </select>
+      </label>
+      <button id="open-toolbar-btn" class="popup-tb-btn hidden" type="button">Open Toolbar</button>
+      <label>Create Widget
+        <select id="create-mode-select">
+          <option value="panel">Docked Panel</option>
+          <option value="popup">Popup</option>
+        </select>
+      </label>
+      <label>Properties
         <select id="prop-mode-select">
-          <option value="popup">Popup Context Form</option>
+          <option value="popup">Popup</option>
           <option value="panel">Docked Panel</option>
         </select>
       </label>
-      <label>Router:
-        <select id="router-select">
-          <option value="visibility">Visibility A* (MIT Default)</option>
-          <option value="ortho">Orthogonal Manhattan</option>
-          <option value="bezier">Bezier</option>
-          <option value="straight">Straight</option>
-        </select>
-      </label>
-      <label>Drag:
-        <select id="drag-select">
-          <option value="live">Live (2-tier)</option>
-          <option value="ghost">Ghost Box</option>
-          <option value="disabled">Disabled (Drop-Only)</option>
-        </select>
-      </label>
-      <label>Layout:
-        <select id="layout-select">
-          <option value="layered">Layered DAG</option>
-          <option value="tree">Tree</option>
-          <option value="grid">Grid</option>
-          <option value="force">Force</option>
-        </select>
-      </label>
-      <button id="apply-layout-btn" type="button">Apply Layout</button>
-      <label>Load:
+      <label>Load
         <input id="load-slider" type="range" min="0" max="100" value="62" />
       </label>
-      <label>Overflow:
+      <label>Overflow
         <select id="overflow-select">
           <option value="expand">expand</option>
           <option value="compress">compress</option>
           <option value="cluster">cluster</option>
         </select>
       </label>
-      <input id="search-input" placeholder="Search nodes..." />
-      <button id="add-port-btn" type="button">+ Dynamic Port</button>
-      <button id="delete-sel-btn" type="button" title="Delete selected nodes/edges (Del)">Delete Selected</button>
-      <button id="export-svg-btn" type="button">Export SVG</button>
-      <span class="metrics" id="metrics">ready</span>
+      <button id="add-port-btn" type="button">+ Port</button>
     </header>
-    <div id="flavor-toolbar" class="flavor-toolbar"></div>
-    <aside class="palette">
-      <h3>External PartBrowser</h3>
-      <div class="palette-item" draggable="true" data-meta="/meta/Processor">Processor (SVG + Ports)</div>
-      <div class="palette-item" draggable="true" data-meta="/meta/Sensor">Sensor (Output Port)</div>
-      <div class="palette-item" draggable="true" data-meta="/meta/Actuator">Actuator (Input Port)</div>
+
+    <div class="toolbar-host">
+      <gme-toolbar id="main-toolbar" mode="inplace"></gme-toolbar>
+    </div>
+
+    <aside id="create-dock" class="create-dock">
+      <gme-create-widget id="create-widget" mode="panel"></gme-create-widget>
       <p class="hint">
-        • <strong>Right-click any node or edge</strong> → <em>Properties...</em> opens the Property Editor popup (or switch <strong>Properties</strong> above to <em>Docked Panel</em> for a live side widget).<br/>
-        • Context menus adapt per item (<code>FCO</code> vs <code>Component</code> vs <code>Signal</code> in MetaEditor; <code>TempSensor</code> vs <code>Controller</code> vs <code>Motor</code> vs <code>PowerBus (Locked)</code> in ModelEditor).<br/>
-        • Select any item and press <strong>Del</strong> or click <strong>Delete Selected</strong> to remove it.
+        • Drag or click items above to create (or switch <strong>Create Widget</strong> to <em>Popup</em> and right-click canvas).<br/>
+        • Click <strong>Project Map</strong> on the toolbar to browse the object hierarchy.<br/>
+        • Right-click any node/edge → <em>Properties...</em> (ModelEditor hides the <em>Meta</em> tab by default).
       </p>
     </aside>
+
     <main>
       <gme-diagram-canvas id="canvas"></gme-diagram-canvas>
+      <gme-object-browser id="project-map" mode="popup"></gme-object-browser>
     </main>
+
     <aside id="prop-dock" class="prop-dock hidden">
       <gme-property-editor id="prop-editor" mode="panel"></gme-property-editor>
     </aside>
+
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

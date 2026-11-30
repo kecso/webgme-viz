@@ -16,6 +16,10 @@ export interface CreateModelEditorFlavorOptions extends ModelEditorFlavorOptions
   actions?: readonly FlavorActionDescriptor[];
   /** Optional modal/dialog handler for specialized actions */
   onModalRequest?: FlavorModalHandler;
+  /** Optional Property Editor configuration (defaults to hiding the `meta` tab for modelers) */
+  propertyEditor?: import('@webgme-viz/visualizer').PropertyEditorConfig;
+  /** Optional Create Widget configuration */
+  createWidget?: import('@webgme-viz/visualizer').CreateWidgetConfig;
 }
 
 function mergeActions(
@@ -142,6 +146,8 @@ export function createModelEditorFlavor(
     shapeContributor: scope.shapeResolver,
     actions,
     onModalRequest: options.onModalRequest,
+    propertyEditor: options.propertyEditor ?? { hiddenGroups: ['meta'] },
+    createWidget: options.createWidget,
     capabilities: {
       allowRotation: options.allowRotation ?? true,
       connectToConnection: options.connectToConnection ?? true,

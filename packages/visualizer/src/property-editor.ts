@@ -155,16 +155,39 @@ export interface PropertyInspection {
   readonly groups: Record<PropertyGroup, PropertyItem[]>;
 }
 
-export interface InspectPropertiesOptions {
+export interface PropertyEditorConfig {
   /** Include attributes marked `hidden: true` in their meta schema (default `false`) */
   readonly showHidden?: boolean;
-  /** Restrict inspection to a subset of groups (default all 4) */
+  /** Explicit whitelist of visible tabs (default all 4 groups) */
   readonly groups?: readonly PropertyGroup[];
+  /** Blacklist entire tabs (e.g. `['meta']` in ModelEditor) */
+  readonly hiddenGroups?: readonly PropertyGroup[];
+  /** Blacklist preference subgroups (e.g. `['Icon']`) */
+  readonly hiddenSubGroups?: readonly string[];
+  /** Blacklist specific property names or qualified `group.name` keys (e.g. `'DisplayFormat'`, `'preferences.boxDecoration'`) */
+  readonly hiddenKeys?: readonly string[];
+  /** Force specific property names or qualified `group.name` keys read-only */
+  readonly readOnlyKeys?: readonly string[];
+}
+
+export type InspectPropertiesOptions = PropertyEditorConfig;
+
+/** Resolves the effective ordered list of visible Property Editor tabs from config. */
+export function resolveEffectivePropertyGroups(
+  config: PropertyEditorConfig = {},
+): PropertyGroup[] {
+  const base = config.groups && config.groups.length > 0 ? config.groups : ALL_PROPERTY_GROUPS;
+  const hidden = new Set(config.hiddenGroups ?? []);
+  return base.filter((g) => !hidden.has(g));
 }
 
 export interface PropertyChangeResult {
   readonly ok: boolean;
   readonly error?: string;
+}
+
+function isKeyListed(list: ReadonlySet<string>, group: PropertyGroup, name: string): boolean {
+  return list.has(name) || list.has(`${group}.${name}`);
 }
 
 function valuesEqual(a: unknown, b: unknown): boolean {
@@ -239,9 +262,9 @@ function resolveAttributeValueType(meta: Record<string, unknown> | undefined, va
 }
 
 /**
- * Inspects one or more WebGME nodes and computes the full 4-group Property Editor
- * model (`Attributes`, `Pointers`, `Meta`, `Preferences`), matching classic WebGME's
- * multi-selection intersection, inherited-vs-own tracking, and read-only rules.
+ * Inspects one or more WebGME nodes and computes the configurable 4-group Property Editor
+ * model (`Attributes`, `Pointers`, `Meta`, `Preferences`), supporting tab/subgroup/key
+ * blacklisting, multi-selection intersection, inherited-vs-own tracking, and read-only rules.
  */
 export function inspectNodeProperties(
   client: GmeClientLike,
@@ -249,7 +272,10 @@ export function inspectNodeProperties(
   options: InspectPropertiesOptions = {},
 ): PropertyInspection {
   const showHidden = options.showHidden ?? false;
-  const activeGroups = new Set<PropertyGroup>(options.groups ?? ALL_PROPERTY_GROUPS);
+  const activeGroups = new Set<PropertyGroup>(resolveEffectivePropertyGroups(options));
+  const hiddenKeys = new Set(options.hiddenKeys ?? []);
+  const hiddenSubGroups = new Set(options.hiddenSubGroups ?? []);
+  const readOnlyKeys = new Set(options.readOnlyKeys ?? []);
   const nodes: GmeNodeLike[] = [];
   for (const id of nodeIds) {
     const n = client.getNode(id);
@@ -295,6 +321,7 @@ export function inspectNodeProperties(
     );
 
     for (const attrName of commonNames) {
+      if (isKeyListed(hiddenKeys, 'attributes', attrName)) continue;
       const meta0 = getAttributeMetaForNode(nodes[0]!, attrName);
       if (!showHidden && meta0?.['hidden'] === true) continue;
 
@@ -312,7 +339,7 @@ export function inspectNodeProperties(
         valueType,
         isCommon,
         isInherited: !anyOwn,
-        readOnly: allReadOnly || metaReadonly,
+        readOnly: allReadOnly || metaReadonly || isKeyListed(readOnlyKeys, 'attributes', attrName),
         desc: typeof meta0?.['desc'] === 'string' ? meta0['desc'] : undefined,
         min: typeof meta0?.['min'] === 'number' ? meta0['min'] : undefined,
         max: typeof meta0?.['max'] === 'number' ? meta0['max'] : undefined,
@@ -332,6 +359,7 @@ export function inspectNodeProperties(
     const commonPtrs = firstPtrs.filter((p) => ptrSets.every((s) => s.has(p)));
 
     for (const ptrName of commonPtrs) {
+      if (isKeyListed(hiddenKeys, 'pointers', ptrName)) continue;
       const targets = nodes.map((n) => n.getPointerId?.(ptrName) ?? null);
       const isCommon = targets.every((t) => t === targets[0]);
       const targetId = isCommon ? targets[0] : undefined;
@@ -346,7 +374,7 @@ export function inspectNodeProperties(
         valueType: 'pointer',
         isCommon,
         isInherited: false,
-        readOnly: allReadOnly || ptrName === 'base',
+        readOnly: allReadOnly || ptrName === 'base' || isKeyListed(readOnlyKeys, 'pointers', ptrName),
         targetName,
       });
     }
@@ -355,6 +383,7 @@ export function inspectNodeProperties(
   // 3. Meta Registry Keys
   if (activeGroups.has('meta')) {
     for (const regKey of META_REGISTRY_KEYS) {
+      if (isKeyListed(hiddenKeys, 'meta', regKey)) continue;
       const isBool = regKey === 'isPort' || regKey === 'isAbstract';
       const vals = nodes.map((n) => {
         const raw = n.getRegistry(regKey);
@@ -375,7 +404,7 @@ export function inspectNodeProperties(
         valueType: isBool ? 'boolean' : 'string',
         isCommon,
         isInherited: !anyOwn,
-        readOnly: allReadOnly,
+        readOnly: allReadOnly || isKeyListed(readOnlyKeys, 'meta', regKey),
       });
     }
   }
@@ -383,6 +412,8 @@ export function inspectNodeProperties(
   // 4. Preferences Registry Keys (Basic, Color, Line, Icon)
   if (activeGroups.has('preferences')) {
     for (const spec of PREFERENCES_REGISTRY_SPEC) {
+      if (hiddenSubGroups.has(spec.subGroup)) continue;
+      if (isKeyListed(hiddenKeys, 'preferences', spec.key)) continue;
       const vals = nodes.map((n) => {
         const raw = n.getRegistry(spec.key);
         if (spec.valueType === 'boolean') return Boolean(raw);
@@ -400,7 +431,7 @@ export function inspectNodeProperties(
         valueType: spec.valueType,
         isCommon,
         isInherited: !anyOwn,
-        readOnly: allReadOnly,
+        readOnly: allReadOnly || isKeyListed(readOnlyKeys, 'preferences', spec.key),
         desc: spec.desc,
         enumValues: spec.enumValues,
       });

@@ -898,6 +898,14 @@ describe('@webgme-viz/flavor-model: ContainmentScope & ModelEditorFlavor', () =>
     expect(viz.isActionEnabled(renameAct)).toBe(false);
     client.projectReadOnly = false;
 
+    expect(viz.getFlavor().propertyEditor).toEqual({ hiddenGroups: ['meta'] });
+    const customFlavor = createModelEditorFlavor({
+      propertyEditor: { hiddenGroups: ['meta', 'pointers'] },
+      createWidget: { hideAbstract: false },
+    });
+    expect(customFlavor.propertyEditor).toEqual({ hiddenGroups: ['meta', 'pointers'] });
+    expect(customFlavor.createWidget).toEqual({ hideAbstract: false });
+
     viz.destroy();
   });
 });

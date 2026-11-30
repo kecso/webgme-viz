@@ -37,12 +37,15 @@ import {
   isActionFormFieldVisible,
   validateActionFormValues,
   type FlavorModalRequest,
+  type PropertyEditorConfig,
   type PropertyGroup,
   type WebGMEVisualizer,
 } from '@webgme-viz/visualizer';
+import { GmeCreateWidgetElement } from './create-widget-element.js';
 import { GmePropertyEditorElement } from './property-editor-element.js';
 
 export type CanvasPropertyEditorMode = 'popup' | 'external' | 'none';
+export type CanvasCreateWidgetMode = 'popup' | 'external' | 'none';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -117,7 +120,11 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
   private visualizer: WebGMEVisualizer | null = null;
   private _nodeDragMode: NodeDragMode | null = null;
   private _propertyEditorMode: CanvasPropertyEditorMode = 'popup';
+  private _propertyEditorConfig: PropertyEditorConfig = {};
+  private _createWidgetMode: CanvasCreateWidgetMode = 'popup';
   private propertyEditorPopup: GmePropertyEditorElement | null = null;
+  private createWidgetPopup: GmeCreateWidgetElement | null = null;
+  private lastContextWorldPt: Point | undefined;
   private shapeResolver: ShapeResolver = createDefaultShapeResolver();
   private unsubShapeLoaded: (() => void) | null = null;
   private unsubs: Array<() => void> = [];
@@ -161,6 +168,29 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
     this._propertyEditorMode = mode;
     if (mode !== 'popup') {
       this.propertyEditorPopup?.close();
+    }
+  }
+
+  /** Integrator-level PropertyEditorConfig override applied to the embedded popup Property Editor. */
+  get propertyEditorConfig(): PropertyEditorConfig {
+    return this._propertyEditorConfig;
+  }
+
+  set propertyEditorConfig(cfg: PropertyEditorConfig) {
+    this._propertyEditorConfig = { ...cfg };
+    if (this.propertyEditorPopup) {
+      this.propertyEditorPopup.config = this._propertyEditorConfig;
+    }
+  }
+
+  get createWidgetMode(): CanvasCreateWidgetMode {
+    return this._createWidgetMode;
+  }
+
+  set createWidgetMode(mode: CanvasCreateWidgetMode) {
+    this._createWidgetMode = mode;
+    if (mode !== 'popup') {
+      this.createWidgetPopup?.close(null);
     }
   }
 
@@ -1179,11 +1209,39 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
           this.propertyEditorPopup.mode = 'popup';
           this.shadowRoot?.appendChild(this.propertyEditorPopup);
         }
+        this.propertyEditorPopup.config = this._propertyEditorConfig;
         this.propertyEditorPopup.attachVisualizer(this.visualizer, {
           followSelection: false,
           fallbackToActiveObject: false,
         });
         return this.propertyEditorPopup.openForNodes(nodeIds, { groups }).then(() => null);
+      }
+      return Promise.resolve(null);
+    }
+
+    if (req.kind === 'create-widget') {
+      this.hideActionMenu();
+      const worldPos = this.lastContextWorldPt;
+      if (this._createWidgetMode === 'external') {
+        this.dispatchEvent(
+          new CustomEvent('gme-open-create-widget', {
+            detail: { worldPos },
+            bubbles: true,
+            composed: true,
+          }),
+        );
+        return Promise.resolve(null);
+      }
+      if (this._createWidgetMode === 'popup' && this.visualizer) {
+        if (!this.createWidgetPopup) {
+          this.createWidgetPopup = document.createElement('gme-create-widget') as GmeCreateWidgetElement;
+          this.createWidgetPopup.mode = 'popup';
+          this.shadowRoot?.appendChild(this.createWidgetPopup);
+        }
+        this.createWidgetPopup.attachVisualizer(this.visualizer);
+        return this.createWidgetPopup
+          .openPopup({ worldPos })
+          .then((item) => (item ? { itemId: item.id, item } : null));
       }
       return Promise.resolve(null);
     }
@@ -1752,6 +1810,7 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
         this.shadowRoot?.elementFromPoint(ev.clientX, ev.clientY) ??
         rawTarget;
       const screenPt = this.getScreenPoint(ev);
+      this.lastContextWorldPt = this.engine.screenToWorld(screenPt);
 
       const nodeEl = targetEl?.closest('[data-node-id]');
       if (nodeEl) {
