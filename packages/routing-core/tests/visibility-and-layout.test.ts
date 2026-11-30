@@ -10,6 +10,7 @@ import {
   attachWorkerLayoutHandler,
   packLayoutSnapshot,
   packRoutingSnapshot,
+  straightenOrthogonalRoute,
   unpackRoutingResult,
   type ILayoutEngine,
   type LayoutSnapshot,
@@ -169,6 +170,108 @@ describe('OrthogonalVisibilityRouter', () => {
     const medSnap = packRoutingSnapshot({ epoch: 2, nodes: nodes.slice(0, 30), edges: edges.slice(0, 2) });
     const medRes = await router.route(medSnap.snapshot);
     expect(medRes.edgeIndex.length).toBe(6);
+  });
+
+  it('straightenOrthogonalRoute eliminates horizontal/vertical micro-jogs and U-bumps while respecting obstacles and sibling overlaps', () => {
+    // 1. Horizontal start-port 1px Z-jog -> straightens forward without moving start port
+    const hStartJog = [
+      { x: 170, y: 105 },
+      { x: 186, y: 105 },
+      { x: 186, y: 104 },
+      { x: 244, y: 104 },
+      { x: 244, y: 205 },
+      { x: 260, y: 205 },
+    ];
+    expect(straightenOrthogonalRoute(hStartJog, [])).toEqual([
+      { x: 170, y: 105 },
+      { x: 244, y: 105 },
+      { x: 244, y: 205 },
+      { x: 260, y: 205 },
+    ]);
+
+    // 2. Horizontal end-port 1px Z-jog -> straightens backward without moving end port
+    const hEndJog = [
+      { x: 408, y: 272 },
+      { x: 408, y: 232 },
+      { x: 479, y: 232 },
+      { x: 479, y: 233 },
+      { x: 495, y: 233 },
+    ];
+    expect(straightenOrthogonalRoute(hEndJog, [])).toEqual([
+      { x: 408, y: 272 },
+      { x: 408, y: 233 },
+      { x: 495, y: 233 },
+    ]);
+
+    // 3. Vertical 2.4px U-bump -> collapses to perfectly straight 2-point vertical line
+    const vUBump = [
+      { x: 540, y: 127 },
+      { x: 540, y: 140 },
+      { x: 542.4, y: 140 },
+      { x: 542.4, y: 237 },
+      { x: 540, y: 237 },
+      { x: 540, y: 247 },
+    ];
+    expect(straightenOrthogonalRoute(vUBump, [])).toEqual([
+      { x: 540, y: 127 },
+      { x: 540, y: 247 },
+    ]);
+
+    // 4. Vertical end-port 3px jog -> aligns backward segment to end port x
+    const vEndJog = [
+      { x: 100, y: 50 },
+      { x: 200, y: 50 },
+      { x: 200, y: 140 },
+      { x: 203, y: 140 },
+      { x: 203, y: 180 },
+    ];
+    expect(straightenOrthogonalRoute(vEndJog, [])).toEqual([
+      { x: 100, y: 50 },
+      { x: 203, y: 50 },
+      { x: 203, y: 180 },
+    ]);
+
+    // 5. Refuses to straighten through an obstacle (box)
+    const blockingObs = [{ idx: 9, x: 200, y: 103, w: 30, h: 40, pad: 4 }];
+    expect(straightenOrthogonalRoute(hStartJog, blockingObs)).toEqual(hStartJog);
+
+    // 6. Refuses to straighten if doing so creates a horizontal or vertical overlap with a sibling route
+    const siblingH = [[{ x: 170, y: 105 }, { x: 250, y: 105 }]];
+    expect(straightenOrthogonalRoute(hStartJog, [], { otherRoutes: siblingH })).toEqual(hStartJog);
+    const siblingV = [[{ x: 540, y: 130 }, { x: 540, y: 245 }]];
+    expect(straightenOrthogonalRoute(vUBump, [], { otherRoutes: siblingV })).toEqual(vUBump);
+
+    // 7. Disabled threshold (maxJogPx: 0) or non-orthogonal sibling returns cleanly
+    expect(straightenOrthogonalRoute(hStartJog, [], { maxJogPx: 0 })).toEqual(hStartJog);
+    expect(
+      straightenOrthogonalRoute(hStartJog, [], {
+        otherRoutes: [[{ x: 0, y: 0 }, { x: 100, y: 100 }]],
+      }).length,
+    ).toBe(4);
+
+    // 8. Facing 4-point edge with 1-3px endpoint misalignment snaps to clean straight line (horizontal & vertical)
+    const hFacing2px = [
+      { x: 630, y: 374 },
+      { x: 646, y: 374 },
+      { x: 646, y: 372 },
+      { x: 725, y: 372 },
+    ];
+    expect(straightenOrthogonalRoute(hFacing2px, [])).toEqual([
+      { x: 630, y: 373 },
+      { x: 725, y: 373 },
+    ]);
+    expect(straightenOrthogonalRoute(hFacing2px, [], { endpointSnapTolerancePx: 0 })).toEqual(hFacing2px);
+
+    const vFacing2px = [
+      { x: 100, y: 40 },
+      { x: 100, y: 80 },
+      { x: 102, y: 80 },
+      { x: 102, y: 140 },
+    ];
+    expect(straightenOrthogonalRoute(vFacing2px, [])).toEqual([
+      { x: 101, y: 40 },
+      { x: 101, y: 140 },
+    ]);
   });
 });
 

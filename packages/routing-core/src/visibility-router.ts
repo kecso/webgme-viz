@@ -16,15 +16,45 @@ export interface OrthogonalVisibilityRouterOptions {
   sharedPenalty?: number;
   crossingPenalty?: number;
   nudgeSpacing?: number;
+  /**
+   * Maximum perpendicular micro-jog (in px) that the local straightener pass
+   * will attempt to collapse when the straightened path clears all obstacles.
+   * Default: `12`. Set to `0` to disable straightening.
+   */
+  straightenJogThreshold?: number;
+  /**
+   * Maximum coordinate delta (in px) between two directly facing endpoints
+   * where a 4-point micro-step may be snapped to a single straight line at the
+   * midpoint (shifts each endpoint by at most half this value, staying inside a
+   * typical 4.5–5px port pin). Default: `3`. Set to `0` for strict pin locking.
+   */
+  endpointSnapTolerancePx?: number;
 }
 
-interface ObstacleBox {
+export interface StraightenObstacle {
   idx: number;
   x: number;
   y: number;
   w: number;
   h: number;
   pad: number;
+  poly?: readonly Point[] | null;
+}
+
+export interface StraightenRouteOptions {
+  /** Maximum perpendicular shift (px) treated as a micro-jog (default 12) */
+  maxJogPx?: number;
+  /** Maximum facing-endpoint delta (px) eligible for straight-line midpoint snap (default 3) */
+  endpointSnapTolerancePx?: number;
+  /** Minimum clearance from non-endpoint obstacles (default 6) */
+  clearance?: number;
+  /** Obstacle indices belonging to the edge's own endpoints (skipped during hit checks) */
+  ignoreObstacleIndices?: ReadonlySet<number>;
+  /** Optional sibling routes used to prevent straightening from introducing new collinear overlaps */
+  otherRoutes?: readonly (readonly Point[])[];
+}
+
+interface ObstacleBox extends StraightenObstacle {
   poly: readonly Point[] | null;
 }
 
@@ -146,13 +176,214 @@ function segmentHitsPolygon(a: Point, b: Point, obs: ObstacleBox, pad: number): 
   return false;
 }
 
-function segmentHitsObstacle(a: Point, b: Point, obs: ObstacleBox, pad: number): boolean {
-  if (obs.poly) return segmentHitsPolygon(a, b, obs, pad);
+function segmentHitsObstacle(a: Point, b: Point, obs: StraightenObstacle, pad: number): boolean {
+  if (obs.poly && obs.poly.length >= 3) {
+    return segmentHitsPolygon(a, b, { ...obs, poly: obs.poly }, pad);
+  }
   const minX = Math.min(a.x, b.x);
   const maxX = Math.max(a.x, b.x);
   const minY = Math.min(a.y, b.y);
   const maxY = Math.max(a.y, b.y);
   return maxX > obs.x - pad && minX < obs.x + obs.w + pad && maxY > obs.y - pad && minY < obs.y + obs.h + pad;
+}
+
+function segmentOverlapsRoutes(
+  a: Point,
+  b: Point,
+  otherRoutes: readonly (readonly Point[])[] | undefined,
+): boolean {
+  if (!otherRoutes || otherRoutes.length === 0) return false;
+  const isHoriz = Math.abs(a.y - b.y) < 0.5;
+  const isVert = Math.abs(a.x - b.x) < 0.5;
+  if (!isHoriz && !isVert) return false;
+  const segMin = isHoriz ? Math.min(a.x, b.x) : Math.min(a.y, b.y);
+  const segMax = isHoriz ? Math.max(a.x, b.x) : Math.max(a.y, b.y);
+  const coord = isHoriz ? a.y : a.x;
+
+  for (const route of otherRoutes) {
+    for (let k = 0; k < route.length - 1; k++) {
+      const p = route[k]!;
+      const q = route[k + 1]!;
+      if (isHoriz && Math.abs(p.y - q.y) < 0.5 && Math.abs(p.y - coord) <= 2.0) {
+        if (Math.min(segMax, Math.max(p.x, q.x)) - Math.max(segMin, Math.min(p.x, q.x)) > 4) {
+          return true;
+        }
+      } else if (isVert && Math.abs(p.x - q.x) < 0.5 && Math.abs(p.x - coord) <= 2.0) {
+        if (Math.min(segMax, Math.max(p.y, q.y)) - Math.max(segMin, Math.min(p.y, q.y)) > 4) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Local orthogonal micro-jog corrector: detects tiny perpendicular shifts
+ * (`<= maxJogPx`, e.g. 1–12px grid-snap kinks or U-bumps) and aligns the
+ * adjacent segment onto the straight axis whenever every modified segment
+ * clears all non-endpoint obstacles (and optionally avoids sibling overlaps)
+ * without moving fixed port endpoints (`pts[0]` / `pts[pts.length - 1]`).
+ */
+export function straightenOrthogonalRoute(
+  pts: readonly Point[],
+  obstacles: readonly StraightenObstacle[],
+  options: StraightenRouteOptions = {},
+): Point[] {
+  const maxJogPx = options.maxJogPx ?? 12;
+  const endpointSnap = options.endpointSnapTolerancePx ?? 3;
+  const clearance = options.clearance ?? 6;
+  const ignore = options.ignoreObstacleIndices;
+  const otherRoutes = options.otherRoutes;
+
+  let cur = simplifyPolyline(pts.map((p) => ({ x: p.x, y: p.y })));
+  if (maxJogPx <= 0 || cur.length < 4) return cur;
+
+  const isClear = (segs: Array<[Point, Point]>): boolean => {
+    for (const [a, b] of segs) {
+      for (const o of obstacles) {
+        if (ignore?.has(o.idx)) continue;
+        if (segmentHitsObstacle(a, b, o, clearance)) return false;
+      }
+      if (segmentOverlapsRoutes(a, b, otherRoutes)) return false;
+    }
+    return true;
+  };
+
+  for (let pass = 0; pass < 6 && cur.length >= 4; pass++) {
+    let changed = false;
+
+    for (let i = 1; i <= cur.length - 3; i++) {
+      const pPrev = cur[i - 1]!;
+      const pA = cur[i]!;
+      const pB = cur[i + 1]!;
+      const pNext = cur[i + 2]!;
+
+      const prevH = Math.abs(pPrev.y - pA.y) < 0.5;
+      const nextH = Math.abs(pB.y - pNext.y) < 0.5;
+      const stepV = Math.abs(pA.x - pB.x) < 0.5;
+      const stepH = Math.abs(pA.y - pB.y) < 0.5;
+
+      // Case 1: Horizontal -> short vertical jog -> Horizontal
+      if (prevH && nextH && stepV) {
+        const jog = Math.abs(pB.y - pA.y);
+        if (jog >= 0.5 && jog <= maxJogPx) {
+          // Candidate A: align forward segment (pB..pNext) onto pA.y (keeps start port fixed)
+          if (i + 2 < cur.length - 1) {
+            const shiftedNext: Point = { x: pNext.x, y: pA.y };
+            const afterNext = cur[i + 3]!;
+            const preservesStartDir =
+              i - 1 > 0 || (pA.x - pPrev.x) * (shiftedNext.x - pPrev.x) > 0;
+            if (
+              preservesStartDir &&
+              isClear([
+                [pPrev, shiftedNext],
+                [shiftedNext, afterNext],
+              ])
+            ) {
+              cur[i + 1] = { x: pB.x, y: pA.y };
+              cur[i + 2] = shiftedNext;
+              cur = simplifyPolyline(cur);
+              changed = true;
+              break;
+            }
+          }
+          // Candidate B: align backward segment (pPrev..pA) onto pB.y (keeps end port fixed)
+          if (i - 1 > 0) {
+            const shiftedPrev: Point = { x: pPrev.x, y: pB.y };
+            const beforePrev = cur[i - 2]!;
+            const preservesEndDir =
+              i + 2 < cur.length - 1 || (pNext.x - pB.x) * (pNext.x - shiftedPrev.x) > 0;
+            if (
+              preservesEndDir &&
+              isClear([
+                [beforePrev, shiftedPrev],
+                [shiftedPrev, pNext],
+              ])
+            ) {
+              cur[i - 1] = shiftedPrev;
+              cur[i] = { x: pA.x, y: pB.y };
+              cur = simplifyPolyline(cur);
+              changed = true;
+              break;
+            }
+          }
+        }
+      }
+
+      // Case 2: Vertical -> short horizontal jog -> Vertical
+      if (!prevH && !nextH && stepH) {
+        const jog = Math.abs(pB.x - pA.x);
+        if (jog >= 0.5 && jog <= maxJogPx) {
+          // Candidate A: align forward segment onto pA.x
+          if (i + 2 < cur.length - 1) {
+            const shiftedNext: Point = { x: pA.x, y: pNext.y };
+            const afterNext = cur[i + 3]!;
+            const preservesStartDir =
+              i - 1 > 0 || (pA.y - pPrev.y) * (shiftedNext.y - pPrev.y) > 0;
+            if (
+              preservesStartDir &&
+              isClear([
+                [pPrev, shiftedNext],
+                [shiftedNext, afterNext],
+              ])
+            ) {
+              cur[i + 1] = { x: pA.x, y: pB.y };
+              cur[i + 2] = shiftedNext;
+              cur = simplifyPolyline(cur);
+              changed = true;
+              break;
+            }
+          }
+          // Candidate B: align backward segment onto pB.x
+          if (i - 1 > 0) {
+            const shiftedPrev: Point = { x: pB.x, y: pPrev.y };
+            const beforePrev = cur[i - 2]!;
+            const preservesEndDir =
+              i + 2 < cur.length - 1 || (pNext.y - pB.y) * (pNext.y - shiftedPrev.y) > 0;
+            if (
+              preservesEndDir &&
+              isClear([
+                [beforePrev, shiftedPrev],
+                [shiftedPrev, pNext],
+              ])
+            ) {
+              cur[i - 1] = shiftedPrev;
+              cur[i] = { x: pB.x, y: pA.y };
+              cur = simplifyPolyline(cur);
+              changed = true;
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    if (!changed) break;
+  }
+
+  // Case 3: Facing 4-point edge with tiny endpoint misalignment (<= endpointSnapTolerancePx, e.g. 1-3px)
+  if (endpointSnap > 0 && cur.length === 4) {
+    const p0 = cur[0]!;
+    const p1 = cur[1]!;
+    const p2 = cur[2]!;
+    const p3 = cur[3]!;
+    const horiz = Math.abs(p0.y - p1.y) < 0.5 && Math.abs(p2.y - p3.y) < 0.5;
+    const vert = Math.abs(p0.x - p1.x) < 0.5 && Math.abs(p2.x - p3.x) < 0.5;
+    if (horiz && Math.abs(p0.y - p3.y) <= endpointSnap && (p1.x - p0.x) * (p3.x - p2.x) > 0) {
+      const midY = Math.round((p0.y + p3.y) / 2);
+      const a: Point = { x: p0.x, y: midY };
+      const b: Point = { x: p3.x, y: midY };
+      if (isClear([[a, b]])) return [a, b];
+    } else if (vert && Math.abs(p0.x - p3.x) <= endpointSnap && (p1.y - p0.y) * (p3.y - p2.y) > 0) {
+      const midX = Math.round((p0.x + p3.x) / 2);
+      const a: Point = { x: midX, y: p0.y };
+      const b: Point = { x: midX, y: p3.y };
+      if (isClear([[a, b]])) return [a, b];
+    }
+  }
+
+  return cur;
 }
 
 class MinHeap {
@@ -231,6 +462,8 @@ export class OrthogonalVisibilityRouter implements IRouteEngine {
   private readonly sharedPenalty: number;
   private readonly crossingPenalty: number;
   private readonly nudgeSpacing: number;
+  private readonly straightenJogThreshold: number;
+  private readonly endpointSnapTolerancePx: number;
 
   constructor(options: OrthogonalVisibilityRouterOptions = {}) {
     this.stubLength = options.stubLength ?? 16;
@@ -239,6 +472,8 @@ export class OrthogonalVisibilityRouter implements IRouteEngine {
     this.sharedPenalty = options.sharedPenalty ?? 28;
     this.crossingPenalty = options.crossingPenalty ?? 16;
     this.nudgeSpacing = options.nudgeSpacing ?? 8;
+    this.straightenJogThreshold = options.straightenJogThreshold ?? 12;
+    this.endpointSnapTolerancePx = options.endpointSnapTolerancePx ?? 3;
   }
 
   async route(snapshot: RoutingSnapshot): Promise<RoutingResult> {
@@ -618,10 +853,35 @@ export class OrthogonalVisibilityRouter implements IRouteEngine {
         }
       }
       full.push(e.dst);
-      routes[i] = this.smoothStaircases(simplifyPolyline(full), obstacles, e.srcOwner, e.dstOwner);
+      let cleaned = this.smoothStaircases(simplifyPolyline(full), obstacles, e.srcOwner, e.dstOwner);
+      if (this.straightenJogThreshold > 0) {
+        cleaned = straightenOrthogonalRoute(cleaned, obstacles, {
+          maxJogPx: this.straightenJogThreshold,
+          endpointSnapTolerancePx: this.endpointSnapTolerancePx,
+          clearance: Math.max(3, this.padding - 2),
+          ignoreObstacleIndices: new Set([e.srcOwner, e.dstOwner]),
+        });
+      }
+      routes[i] = cleaned;
     }
 
     this.nudgeParallelSegments(routes, obstacles);
+
+    if (this.straightenJogThreshold > 0) {
+      const clearance = Math.max(3, this.padding - 2);
+      for (let i = 0; i < routes.length; i++) {
+        const e = edges[i]!;
+        const others = routes.filter((_, idx) => idx !== i);
+        routes[i] = straightenOrthogonalRoute(routes[i]!, obstacles, {
+          maxJogPx: this.straightenJogThreshold,
+          endpointSnapTolerancePx: this.endpointSnapTolerancePx,
+          clearance,
+          ignoreObstacleIndices: new Set([e.srcOwner, e.dstOwner]),
+          otherRoutes: others,
+        });
+      }
+    }
+
     return routes.map(simplifyPolyline);
   }
 
