@@ -598,7 +598,7 @@ describe('@webgme-viz/flavor-model: ContainmentScope & ModelEditorFlavor', () =>
     expect(client.nodes.get('/sys/a')?.attrs['name']).toBe('RenamedSensor');
   });
 
-  it('supports meta-aware connection/reconnection filtering, cross-widget DnD, search, guardrails, and clipboard copy/paste', () => {
+  it('supports meta-aware connection/reconnection filtering, cross-widget DnD, search, guardrails, and clipboard copy/paste', async () => {
     const client = new InMemoryGmeClient();
     seedRichModel(client);
     const scope = new ContainmentScope();
@@ -824,10 +824,24 @@ describe('@webgme-viz/flavor-model: ContainmentScope & ModelEditorFlavor', () =>
     expect(scope.canDragNode('/sys/a', ctx, client)).toBe(false);
     client.nodes.get('/sys')!.isLibraryRoot = false;
 
-    // End-to-end integration with WebGMEVisualizer
+    // End-to-end integration with WebGMEVisualizer & built-in ModelEditor actions
+    let modalResp: Record<string, unknown> | null = null;
+    const customLog: string[] = [];
     const viz = new WebGMEVisualizer({
       client,
-      flavor: createModelEditorFlavor(),
+      flavor: createModelEditorFlavor({
+        onModalRequest: () => modalResp,
+        actions: [
+          {
+            id: 'model:custom',
+            label: 'Custom Model Action',
+            surfaces: ['toolbar'],
+            run: () => {
+              customLog.push('ran');
+            },
+          },
+        ],
+      }),
       initialContext: ctx,
     });
     const routeSpy = vi.fn();
@@ -835,6 +849,51 @@ describe('@webgme-viz/flavor-model: ContainmentScope & ModelEditorFlavor', () =>
     viz.start();
     expect(viz.engine.getNodes().length).toBeGreaterThanOrEqual(2);
     expect(routeSpy).toHaveBeenCalled();
+
+    // Built-in node & edge actions (rename, appearance, delete) + custom override
+    expect(viz.getActions('node-context', { nodeId: '/sys/a' }).map((a) => a.id)).toEqual([
+      'model:rename-node',
+      'model:edit-appearance',
+      'model:delete-node',
+    ]);
+    expect(viz.getActions('edge-context', { edgeId: '/sys/c1' }).map((a) => a.id)).toEqual([
+      'model:rename-edge',
+      'model:delete-edge',
+    ]);
+
+    modalResp = { name: 'AlphaRenamed' };
+    await viz.invokeAction('model:rename-node', { nodeId: '/sys/a' });
+    expect(client.nodes.get('/sys/a')?.attrs['name']).toBe('AlphaRenamed');
+
+    modalResp = { color: '#fee2e2', borderColor: '#dc2626', textColor: '#7f1d1d' };
+    await viz.invokeAction('model:edit-appearance', { nodeId: '/sys/a' });
+    expect(client.nodes.get('/sys/a')?.registry['color']).toBe('#fee2e2');
+    expect(client.nodes.get('/sys/a')?.registry['borderColor']).toBe('#dc2626');
+    expect(client.nodes.get('/sys/a')?.registry['textColor']).toBe('#7f1d1d');
+
+    modalResp = { name: 'wire_renamed' };
+    await viz.invokeAction('edit-edge-label', { edgeId: '/sys/c1' });
+    expect(client.nodes.get('/sys/c1')?.attrs['name']).toBe('wire_renamed');
+
+    // Cancel, missing id & read-only guards
+    modalResp = null;
+    await viz.invokeAction('model:rename-node');
+    await viz.invokeAction('model:rename-node', { nodeId: '/sys/a' });
+    await viz.invokeAction('model:edit-appearance');
+    await viz.invokeAction('model:edit-appearance', { nodeId: '/sys/a' });
+    await viz.invokeAction('model:rename-edge');
+    await viz.invokeAction('model:rename-edge', { edgeId: '/sys/c1' });
+    await viz.invokeAction('model:delete-edge');
+    await viz.invokeAction('model:delete-edge', { edgeId: '/sys/c1' });
+    await viz.invokeAction('model:delete-node');
+    await viz.invokeAction('model:delete-node', { nodeId: '/sys/a' });
+    await viz.invokeAction('model:custom');
+    expect(customLog).toEqual(['ran']);
+
+    client.projectReadOnly = true;
+    expect(viz.isActionEnabled(viz.getActions('node-context', { nodeId: '/sys/a' })[0]!)).toBe(false);
+    client.projectReadOnly = false;
+
     viz.destroy();
   });
 });

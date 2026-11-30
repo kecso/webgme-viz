@@ -27,9 +27,11 @@ A compact, framework-agnostic, **pure-SVG visualization engine** refreshing WebG
 
 ## Documentation
 
-- [`docs/HOW_TO_BUILD_A_FLAVOR.md`](docs/HOW_TO_BUILD_A_FLAVOR.md): Step-by-step tutorial for authoring a custom WebGME flavor (scope, shapes, declarative UI actions, modals, and testing).
+- [`docs/HOW_TO_BUILD_A_FLAVOR.md`](docs/HOW_TO_BUILD_A_FLAVOR.md): Step-by-step tutorial for authoring a custom WebGME flavor (scope, shapes, structured schema-form actions, SVG action/click links, context menus, and testing).
 - [`docs/SVG_PORTS_AND_SHAPES_GUIDE.md`](docs/SVG_PORTS_AND_SHAPES_GUIDE.md): Reference for Tier 1/2/3 dynamic SVG shapes, fixed/dynamic ports, `PortLayoutRules`, and overflow policies.
-- [`docs/CUSTOM_ROUTER_GUIDE.md`](docs/CUSTOM_ROUTER_GUIDE.md): Reference for writing custom JS/WASM `IRouteEngine` plugins and Worker bridges.
+- [`docs/CUSTOM_ROUTER_GUIDE.md`](docs/CUSTOM_ROUTER_GUIDE.md): Reference for writing custom JS/WASM `IRouteEngine` & `ILayoutEngine` plugins and Worker bridges.
+- [`docs/ROUTER_BENCHMARK.md`](docs/ROUTER_BENCHMARK.md): Empirical router benchmark & default selection (`OrthogonalVisibilityRouter` + Miklós Maróti / `webgme/autorouter` block equal-spacing).
+- [`docs/AUTOROUTER_PORT_PLAN.md`](docs/AUTOROUTER_PORT_PLAN.md): Performance-first architecture plan for porting `webgme/autorouter` to Rust/WASM (plus OVR overlap follow-up backlog).
 - [`docs/ARCHITECTURE_AND_PLAN.md`](docs/ARCHITECTURE_AND_PLAN.md): Complete feasibility study, WebGME codebase audit, specifications, and phased roadmap.
 
 ## Development

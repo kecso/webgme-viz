@@ -32,6 +32,12 @@ importers:
       '@webgme-viz/diagram-core':
         specifier: workspace:*
         version: link:../../packages/diagram-core
+      '@webgme-viz/flavor-meta':
+        specifier: workspace:*
+        version: link:../../packages/flavor-meta
+      '@webgme-viz/flavor-model':
+        specifier: workspace:*
+        version: link:../../packages/flavor-model
       '@webgme-viz/routing-core':
         specifier: workspace:*
         version: link:../../packages/routing-core

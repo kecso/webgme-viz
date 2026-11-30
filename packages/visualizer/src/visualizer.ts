@@ -26,6 +26,8 @@ import type { GmeClientLike } from './gme-client.js';
 import type {
   FlavorActionDescriptor,
   FlavorActionSurface,
+  FlavorActionTarget,
+  FlavorModalHandler,
   FlavorModalRequest,
   INodeScope,
   IShapePatternContributor,
@@ -72,6 +74,7 @@ export class WebGMEVisualizer {
   private layoutEngine: ILayoutEngine | null;
   private layoutOptions: LayoutOptions | undefined;
   private nodeDragModeOverride: NodeDragMode | null;
+  private defaultModalHandler: FlavorModalHandler | null = null;
   private routeEpoch = 0;
   private routeAbort: AbortController | null = null;
   private layoutEpoch = 0;
@@ -393,44 +396,106 @@ export class WebGMEVisualizer {
 
   // ---- Declarative Flavor Actions & Modal Hook ----
 
-  getActions(surface?: FlavorActionSurface): FlavorActionDescriptor[] {
+  /**
+   * Registers a fallback modal handler (e.g. `<gme-diagram-canvas>`'s built-in
+   * schema form dialog) used whenever the active flavor does not define its own
+   * `onModalRequest` override.
+   */
+  setDefaultModalHandler(handler: FlavorModalHandler | null): void {
+    this.defaultModalHandler = handler;
+  }
+
+  private resolveActionTarget(opts?: { nodeId?: string; edgeId?: string }): FlavorActionTarget {
+    return {
+      nodeId: opts?.nodeId,
+      edgeId: opts?.edgeId,
+      node: opts?.nodeId ? this.engine.getNode(opts.nodeId) : undefined,
+      edge: opts?.edgeId ? this.engine.getEdge(opts.edgeId) : undefined,
+    };
+  }
+
+  private matchesTargetKinds(
+    action: FlavorActionDescriptor,
+    target: FlavorActionTarget,
+  ): boolean {
+    if (!action.targetKinds || action.targetKinds.length === 0) return true;
+    const kind = target.edge?.kind ?? target.node?.metaType;
+    return kind !== undefined && action.targetKinds.includes(kind);
+  }
+
+  getActions(
+    surface?: FlavorActionSurface,
+    targetOpts?: { nodeId?: string; edgeId?: string },
+  ): FlavorActionDescriptor[] {
     const all = this.flavor.actions ?? [];
-    if (!surface) return [...all];
-    return all.filter((a) => a.surfaces.includes(surface));
+    const target = this.resolveActionTarget(targetOpts);
+    return all.filter((a) => {
+      if (surface && !a.surfaces.includes(surface)) return false;
+      if ((target.nodeId || target.edgeId) && !this.matchesTargetKinds(a, target)) return false;
+      if (a.isVisible && !a.isVisible(this.context, this.options.client, target)) return false;
+      return true;
+    });
+  }
+
+  isActionEnabled(
+    action: FlavorActionDescriptor,
+    targetOpts?: { nodeId?: string; edgeId?: string },
+  ): boolean {
+    const target = this.resolveActionTarget(targetOpts);
+    if ((target.nodeId || target.edgeId) && !this.matchesTargetKinds(action, target)) return false;
+    return action.isEnabled ? action.isEnabled(this.context, this.options.client, target) : true;
   }
 
   async invokeAction(
-    actionIdOrSvgAction: string,
-    opts?: { nodeId?: string; edgeId?: string; payload?: unknown },
+    actionIdOrSvgTrigger: string,
+    opts?: { nodeId?: string; edgeId?: string; payload?: unknown; trigger?: 'action' | 'click' },
   ): Promise<boolean> {
     const actions = this.flavor.actions ?? [];
-    const matched = actions.find(
-      (a) =>
-        a.id === actionIdOrSvgAction ||
-        (a.svgActionPrefix !== undefined && actionIdOrSvgAction.startsWith(a.svgActionPrefix)),
-    );
+    const trigger = opts?.trigger ?? 'action';
+    const target = this.resolveActionTarget(opts);
+
+    const matched = actions.find((a) => {
+      if ((target.nodeId || target.edgeId) && !this.matchesTargetKinds(a, target)) return false;
+      if (trigger === 'click') {
+        return a.svgClickId === actionIdOrSvgTrigger || a.id === actionIdOrSvgTrigger;
+      }
+      return (
+        a.id === actionIdOrSvgTrigger ||
+        a.svgAction === actionIdOrSvgTrigger ||
+        (a.svgActionPrefix !== undefined && actionIdOrSvgTrigger.startsWith(a.svgActionPrefix))
+      );
+    });
     if (!matched) return false;
 
-    if (
-      matched.isEnabled &&
-      !matched.isEnabled(this.context, this.options.client, {
-        nodeId: opts?.nodeId,
-        edgeId: opts?.edgeId,
-      })
-    ) {
+    if (matched.isVisible && !matched.isVisible(this.context, this.options.client, target)) {
       return false;
     }
+    if (matched.isEnabled && !matched.isEnabled(this.context, this.options.client, target)) {
+      return false;
+    }
+
+    const svgParam =
+      matched.svgActionPrefix && actionIdOrSvgTrigger.startsWith(matched.svgActionPrefix)
+        ? actionIdOrSvgTrigger.slice(matched.svgActionPrefix.length)
+        : undefined;
+    const modalHandler = this.flavor.onModalRequest ?? this.defaultModalHandler;
 
     await matched.run({
       client: this.options.client,
       context: this.getContext(),
-      nodeId: opts?.nodeId,
-      edgeId: opts?.edgeId,
-      svgAction: actionIdOrSvgAction,
+      nodeId: target.nodeId,
+      edgeId: target.edgeId,
+      node: target.node,
+      edge: target.edge,
+      svgAction: trigger === 'action' ? actionIdOrSvgTrigger : undefined,
+      svgParam,
+      svgClickId: trigger === 'click' ? actionIdOrSvgTrigger : undefined,
+      trigger,
       payload: opts?.payload,
       setContext: (next) => this.setContext(next),
-      requestModal: async (req: FlavorModalRequest) =>
-        this.flavor.onModalRequest ? await this.flavor.onModalRequest(req) : null,
+      dispatchIntent: (intent) => this.engine.dispatchIntent(intent),
+      hasModalHandler: Boolean(modalHandler),
+      requestModal: async (req: FlavorModalRequest) => (modalHandler ? await modalHandler(req) : null),
     });
     return true;
   }
@@ -443,6 +508,15 @@ export class WebGMEVisualizer {
       const handled = await this.invokeAction(intent.action, {
         nodeId: intent.nodeId,
         payload: intent.payload,
+        trigger: intent.trigger,
+      });
+      if (handled) return;
+    }
+    if (intent.type === 'edgeAction') {
+      const handled = await this.invokeAction(intent.action, {
+        edgeId: intent.edgeId,
+        payload: intent.payload,
+        trigger: intent.trigger,
       });
       if (handled) return;
     }

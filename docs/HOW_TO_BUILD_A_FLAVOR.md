@@ -178,17 +178,47 @@ const fsmShapeResolver = createDefaultShapeResolver({
 
 ---
 
-## Step 3: Declare Specialized UI-Triggered Actions & Modals
+## Step 3: Declare Structured UI-Triggered Actions, Forms & SVG Links
 
-Any UI-triggered feature—toolbar buttons, node/edge/canvas context menu items, or inline `data-gme-action` clicks—belongs in `flavor.actions` as a `FlavorActionDescriptor`. Use `requestModal(...)` whenever an action needs user input so the flavor stays 100% UI-framework-agnostic.
+Any UI-triggered feature—toolbar buttons, right-click node/edge/canvas context menu items, or inline SVG clicks—belongs in `flavor.actions` as a `FlavorActionDescriptor`.
+
+### Linking SVG Elements to Actions (Nodes & Edges)
+Inside any SVG shape (or edge label), you can link elements to actions in three ways:
+1. **Direct action reference:** `data-gme-action="add-attribute"` (matches `action.id` or `action.svgAction`).
+2. **Parameterized action prefix:** `data-gme-action="edit-attribute:gain"` (matches `action.svgActionPrefix: 'edit-attribute:'` and passes `svgParam: 'gain'`).
+3. **Specific named click target + optional JSON payload:** `data-gme-click="meta-header-abstract"` + optional `data-gme-action-payload='{"slot":"top"}'` (matches `action.svgClickId` with `trigger: 'click'`).
+
+### Schema-Driven Pop-Up Forms & Model-Driven Specs
+Attach a JSON-serializable `form: ActionFormSchema` (`text`, `number`, `select`, `boolean`, `textarea`, `readonly-list`, `visibleWhen`, `pattern`, `dangerAction`) to `requestModal(...)`. `<gme-diagram-canvas>` automatically renders an accessible modal dialog for any `ActionFormSchema` when no custom `onModalRequest` override is provided (while classic WebGME or React hosts can still supply their own dialog via `onModalRequest`).
+
+For actions that can be stored in WebGME models as pure JSON, use `compileDeclarativeAction(spec: DeclarativeActionSpec)`:
 
 ```ts
-import type {
-  FlavorActionDescriptor,
-  FlavorModalHandler,
-  VisualizationFlavor,
+import {
+  compileDeclarativeAction,
+  type FlavorActionDescriptor,
+  type FlavorModalHandler,
+  type VisualizationFlavor,
 } from '@webgme-viz/visualizer';
 
+const renameStateSpec = compileDeclarativeAction({
+  id: 'fsm:rename-state',
+  label: 'Rename State...',
+  group: 'node',
+  surfaces: ['node-context'],
+  requiresWritable: true,
+  form: {
+    fields: [{ name: 'name', label: 'State Name', type: 'text', required: true }],
+    submitLabel: 'Rename',
+  },
+  mutations: [{ op: 'setAttribute', attr: 'name', valueFrom: 'name' }],
+});
+```
+
+### Edge Actions & Context Menus
+`<gme-diagram-canvas>` automatically wires right-click `contextmenu` on nodes (`node-context`), edges (`edge-context`), and canvas background (`canvas-context`), filtering actions by `targetKinds` (e.g. `targetKinds: ['containment', 'pointer', 'set']` for cardinality editing) and grouping dividers by `action.group`.
+
+```ts
 export interface CreateFsmFlavorOptions {
   actions?: readonly FlavorActionDescriptor[];
   onModalRequest?: FlavorModalHandler;
@@ -200,10 +230,13 @@ export function createStateMachineFlavor(
   const scope = new StateMachineScope();
 
   const builtInActions: FlavorActionDescriptor[] = [
+    renameStateSpec,
     {
       id: 'fsm:toggle-initial',
       label: 'Toggle Initial State',
+      group: 'node',
       surfaces: ['svg-trigger', 'node-context'],
+      svgClickId: 'initial-badge',
       isEnabled: (_ctx, client) => !client.isProjectReadOnly?.(),
       run({ client, nodeId }) {
         if (!nodeId) return;
@@ -214,8 +247,34 @@ export function createStateMachineFlavor(
       },
     },
     {
+      id: 'fsm:edit-guard',
+      label: 'Edit Transition Guard...',
+      group: 'edge',
+      surfaces: ['edge-context', 'svg-trigger'],
+      svgAction: 'edit-edge-label',
+      targetKinds: ['transition'],
+      async run({ client, edgeId, edge, requestModal }) {
+        if (!edgeId) return;
+        const res = await requestModal({
+          kind: 'transition-guard',
+          title: 'Edit Transition Guard',
+          edgeId,
+          initialData: { guard: edge?.labels?.name ?? '' },
+          form: {
+            fields: [{ name: 'guard', label: 'Guard Expression', type: 'text', required: true }],
+            submitLabel: 'Save Guard',
+          },
+        });
+        if (!res || typeof res['guard'] !== 'string') return;
+        client.startTransaction?.('Update guard');
+        client.setAttribute?.(edgeId, 'name', res['guard']);
+        client.completeTransaction?.('Update guard');
+      },
+    },
+    {
       id: 'fsm:validate',
       label: 'Validate FSM',
+      group: 'sheet',
       surfaces: ['toolbar', 'canvas-context'],
       async run({ client, context, requestModal }) {
         const container = context.activeObjectId ? client.getNode(context.activeObjectId) : null;
@@ -226,7 +285,13 @@ export function createStateMachineFlavor(
         await requestModal({
           kind: 'fsm-validation-report',
           title: 'State Machine Validation',
-          initialData: { ok: hasInitial, stateCount: states.length },
+          initialData: {
+            report: [hasInitial ? '✓ Initial state found' : '✗ Missing initial state', `States: ${states.length}`],
+          },
+          form: {
+            fields: [{ name: 'report', label: 'Validation Results', type: 'readonly-list' }],
+            submitLabel: 'Close',
+          },
         });
       },
     },

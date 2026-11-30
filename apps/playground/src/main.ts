@@ -12,6 +12,7 @@ import {
   type SceneEdge,
   type SceneNode,
 } from '@webgme-viz/diagram-core';
+import { DEFAULT_META_SHEET_ID, createMetaEditorFlavor } from '@webgme-viz/flavor-meta';
 import {
   BezierRouter,
   ForceDirectedLayoutEngine,
@@ -24,8 +25,6 @@ import {
 } from '@webgme-viz/routing-core';
 import {
   DirectiveSvgShapeEngine,
-  PRESET_META_CARD,
-  PRESET_META_DOC_NOTE,
   createNodeRenderContextFromSceneNode,
   resolveShapeAndPorts,
 } from '@webgme-viz/svg-shapes';
@@ -33,11 +32,15 @@ import {
   TERRITORY_EVENT_COMPLETE,
   TERRITORY_EVENT_LOAD,
   WebGMEVisualizer,
+  type CreateNodeParams,
+  type FlavorActionDescriptor,
   type GmeClientLike,
+  type GmeJsonMeta,
   type GmeNodeLike,
   type INodeScope,
   type TerritoryEvent,
   type TerritoryPatterns,
+  type VisualizationFlavor,
 } from '@webgme-viz/visualizer';
 
 defineDiagramCanvasElement();
@@ -58,14 +61,17 @@ function buildControllerSvgMarkup(overflowPolicy: PortOverflowPolicy): string {
         data-gme-text="displayName"
         data-gme-attr="fill: reg('textColor') || '#0f172a'">Controller</text>
 
-  <!-- Live CSP-safe node-aware load gauge bar -->
-  <rect x="24" y="34" width="132" height="10" rx="4" fill="#e2e8f0" />
-  <rect x="24" y="34" height="10" rx="4"
-        data-gme-if="attr('load') != null"
-        data-gme-attr="width: clamp(attr('load'), 0, 100) * 1.32;
-                       fill: attr('load') > 80 ? '#ef4444' : attr('load') > 55 ? '#f59e0b' : '#22c55e'" />
-  <text x="90" y="57" text-anchor="middle" font-size="9" fill="#475569"
-        data-gme-text="format('CPU Load: {0}%', round(attr('load')))">CPU Load</text>
+  <!-- Live CSP-safe node-aware load gauge bar (click gauge to edit load via SVG click trigger) -->
+  <g data-gme-click="controller-load-gauge" cursor="pointer">
+    <title>Click to set CPU Load</title>
+    <rect x="24" y="34" width="132" height="10" rx="4" fill="#e2e8f0" />
+    <rect x="24" y="34" height="10" rx="4"
+          data-gme-if="attr('load') != null"
+          data-gme-attr="width: clamp(attr('load'), 0, 100) * 1.32;
+                         fill: attr('load') > 80 ? '#ef4444' : attr('load') > 55 ? '#f59e0b' : '#22c55e'" />
+    <text x="90" y="57" text-anchor="middle" font-size="9" fill="#475569"
+          data-gme-text="format('CPU Load: {0}%', round(attr('load')))">CPU Load</text>
+  </g>
 
   <!-- FIXED PORT: drawn directly in SVG, bound by PortLayoutRules -->
   <g data-gme-port="clk"
@@ -108,18 +114,131 @@ function buildControllerSvgMarkup(overflowPolicy: PortOverflowPolicy): string {
 </svg>`.trim();
 }
 
-// Minimal in-memory WebGME client backing both ModelEditor and MetaEditor flavors
+interface StoredMetaNode {
+  id: string;
+  name: string;
+  baseId: string | null;
+  registry: Record<string, unknown>;
+  attrs: Record<string, unknown>;
+  sets: Record<string, string[]>;
+  memberRegistries: Record<string, Record<string, Record<string, unknown>>>;
+  ownMeta: GmeJsonMeta;
+  mixins: string[];
+}
+
+/**
+ * In-memory WebGME client backing BOTH:
+ *  - Interactive ModelEditor demo (dynamic SVG directives + ports + context/edge actions)
+ *  - Full MetaEditorFlavor (real `MetaSheetScope`, all 5 relation types, attributes/aspects/constraints,
+ *    edge cardinality/rename/delete, node creation/rename/abstract toggle, consistency check)
+ */
 class PlaygroundGmeClient implements GmeClientLike {
   private callbacks = new Map<string, (events: TerritoryEvent[]) => void>();
+  private territoryPatterns = new Map<string, TerritoryPatterns>();
   private nextId = 1;
+  private createdSeq = 1;
+  private txDepth = 0;
+  private txDirty = false;
+
   public modelNodes: SceneNode[] = [];
   public modelEdges: SceneEdge[] = [];
   public dynamicPortCount = 2;
   public controllerLoad = 62;
   public overflowPolicy: PortOverflowPolicy = 'expand';
+  public metaStore = new Map<string, StoredMetaNode>();
 
   constructor() {
     this.seedModel();
+    this.seedMeta();
+  }
+
+  private putMeta(data: Partial<StoredMetaNode> & { id: string }): void {
+    this.metaStore.set(data.id, {
+      id: data.id,
+      name: data.name ?? data.id,
+      baseId: data.baseId ?? null,
+      registry: data.registry ?? {},
+      attrs: data.attrs ?? { name: data.name ?? data.id },
+      sets: data.sets ?? {},
+      memberRegistries: data.memberRegistries ?? {},
+      ownMeta: data.ownMeta ?? {},
+      mixins: data.mixins ?? [],
+    });
+  }
+
+  private seedMeta(): void {
+    this.metaStore.clear();
+    this.putMeta({
+      id: '',
+      name: 'ROOT',
+      registry: {
+        MetaSheets: [{ SetID: DEFAULT_META_SHEET_ID, title: 'META', order: 0 }],
+      },
+      sets: {
+        [DEFAULT_META_SHEET_ID]: ['/meta/Component', '/meta/Controller', '/meta/Port', '/meta/Signal'],
+      },
+      memberRegistries: {
+        [DEFAULT_META_SHEET_ID]: {
+          '/meta/Component': { position: { x: 250, y: 40 } },
+          '/meta/Controller': { position: { x: 80, y: 245 } },
+          '/meta/Port': { position: { x: 350, y: 245 } },
+          '/meta/Signal': { position: { x: 610, y: 140 } },
+        },
+      },
+    });
+    this.putMeta({
+      id: '/meta/Component',
+      name: 'Component',
+      registry: { isAbstract: true },
+      ownMeta: {
+        attributes: {
+          name: { type: 'string' },
+          periodMs: { type: 'integer', default: 10 },
+        },
+        aspects: {
+          DataFlow: ['/meta/Port'],
+          Hardware: ['/meta/Controller'],
+        },
+        children: {
+          items: [{ id: '/meta/Port', min: 0, max: -1 }],
+        },
+      },
+    });
+    this.putMeta({
+      id: '/meta/Controller',
+      name: 'Controller',
+      baseId: '/meta/Component',
+      ownMeta: {
+        attributes: {
+          gain: { type: 'float', default: 1.0 },
+        },
+        constraints: {
+          PositiveGain: { priority: 1, script: 'return node.getAttribute("gain") > 0;' },
+        },
+      },
+    });
+    this.putMeta({
+      id: '/meta/Port',
+      name: 'Port',
+      ownMeta: {
+        attributes: {
+          direction: { type: 'string', enum: ['in', 'out'] },
+        },
+      },
+    });
+    this.putMeta({
+      id: '/meta/Signal',
+      name: 'Signal',
+      ownMeta: {
+        attributes: {
+          bandwidth: { type: 'integer', default: 100 },
+        },
+        pointers: {
+          src: { min: 1, max: 1, items: [{ id: '/meta/Port', min: 1, max: 1 }] },
+          dst: { min: 1, max: 1, items: [{ id: '/meta/Port', min: 1, max: 1 }] },
+        },
+      },
+    });
   }
 
   private buildControllerNode(existingPos?: { x: number; y: number }): SceneNode {
@@ -130,16 +249,18 @@ class PlaygroundGmeClient implements GmeClientLike {
       key: `controller:${this.overflowPolicy}`,
     });
 
+    const prev = this.modelNodes.find((n) => n.id === '/m/proc');
     const baseNode: SceneNode = {
       id: '/m/proc',
-      name: 'Controller',
-      displayName: 'Controller (Tier 1 SVG)',
+      name: prev?.name ?? 'Controller',
+      displayName: prev?.displayName ?? 'Controller (Tier 1 SVG)',
       x: existingPos?.x ?? 290,
       y: existingPos?.y ?? 65,
       w: 180,
       h: 116,
-      color: '#f8fafc',
-      borderColor: '#334155',
+      color: prev?.color ?? '#f8fafc',
+      borderColor: prev?.borderColor ?? '#334155',
+      textColor: prev?.textColor,
       svgTemplate: markup,
       ports: [],
       data: {
@@ -268,7 +389,7 @@ class PlaygroundGmeClient implements GmeClientLike {
   }
 
   setControllerLoad(load: number): void {
-    this.controllerLoad = load;
+    this.controllerLoad = Math.max(0, Math.min(100, load));
     this.refreshController();
     this.notifyAll();
   }
@@ -279,12 +400,30 @@ class PlaygroundGmeClient implements GmeClientLike {
     this.notifyAll();
   }
 
+  private emitForTerritory(id: string): void {
+    const cb = this.callbacks.get(id);
+    if (!cb) return;
+    const patterns = this.territoryPatterns.get(id) ?? {};
+    const events: TerritoryEvent[] = [];
+    for (const key of Object.keys(patterns)) {
+      if (this.metaStore.has(key) || key === '/m') {
+        events.push({ eid: key, etype: TERRITORY_EVENT_LOAD });
+      }
+    }
+    if (events.length === 0) {
+      events.push({ eid: '/m', etype: TERRITORY_EVENT_LOAD });
+    }
+    events.push({ eid: null, etype: TERRITORY_EVENT_COMPLETE });
+    cb(events);
+  }
+
   notifyAll(): void {
-    for (const cb of this.callbacks.values()) {
-      cb([
-        { eid: '/m', etype: TERRITORY_EVENT_LOAD },
-        { eid: null, etype: TERRITORY_EVENT_COMPLETE },
-      ]);
+    if (this.txDepth > 0) {
+      this.txDirty = true;
+      return;
+    }
+    for (const id of this.callbacks.keys()) {
+      this.emitForTerritory(id);
     }
   }
 
@@ -296,20 +435,247 @@ class PlaygroundGmeClient implements GmeClientLike {
 
   removeUI(territoryId: string): void {
     this.callbacks.delete(territoryId);
+    this.territoryPatterns.delete(territoryId);
   }
 
-  updateTerritory(territoryId: string, _patterns: TerritoryPatterns): void {
-    const cb = this.callbacks.get(territoryId);
-    queueMicrotask(() => {
-      cb?.([
-        { eid: '/m', etype: TERRITORY_EVENT_LOAD },
-        { eid: null, etype: TERRITORY_EVENT_COMPLETE },
-      ]);
+  updateTerritory(territoryId: string, patterns: TerritoryPatterns): void {
+    this.territoryPatterns.set(territoryId, patterns);
+    queueMicrotask(() => this.emitForTerritory(territoryId));
+  }
+
+  getNode(nodeId: string): GmeNodeLike | null {
+    const d = this.metaStore.get(nodeId);
+    if (!d) return null;
+    return {
+      getId: () => d.id,
+      getParentId: () => (d.id === '' ? null : ''),
+      getBaseId: () => d.baseId,
+      getChildrenIds: () => [],
+      getAttribute: (k) => (k === 'name' ? d.name : d.attrs[k]),
+      getRegistry: (k) => d.registry[k],
+      getSetNames: () => Object.keys(d.sets),
+      getMemberIds: (setName) => d.sets[setName] ?? [],
+      getMemberRegistry: (setName, memberId, regName) =>
+        d.memberRegistries[setName]?.[memberId]?.[regName],
+      getOwnJsonMeta: () => d.ownMeta,
+      getOwnMixinPaths: () => d.mixins,
+      isAbstract: () => Boolean(d.registry['isAbstract']),
+      isConnection: () => Boolean(d.ownMeta.pointers?.['src'] && d.ownMeta.pointers?.['dst']),
+      isLibraryRoot: () => false,
+    };
+  }
+
+  startTransaction(): void {
+    this.txDepth++;
+  }
+
+  completeTransaction(): void {
+    this.txDepth = Math.max(0, this.txDepth - 1);
+    if (this.txDepth === 0 && this.txDirty) {
+      this.txDirty = false;
+      this.notifyAll();
+    }
+  }
+
+  createNode(params: CreateNodeParams): string {
+    const id = `/meta/Type_${this.createdSeq++}`;
+    this.putMeta({
+      id,
+      name: `Type_${this.createdSeq - 1}`,
+      registry: params.position ? { position: params.position } : {},
     });
+    this.notifyAll();
+    return id;
   }
 
-  getNode(_nodeId: string): GmeNodeLike | null {
-    return null;
+  setAttribute(nodeId: string, name: string, value: unknown): void {
+    const d = this.metaStore.get(nodeId);
+    if (d) {
+      if (name === 'name') d.name = String(value);
+      d.attrs[name] = value;
+      this.notifyAll();
+    }
+  }
+
+  setRegistry(nodeId: string, name: string, value: unknown): void {
+    const d = this.metaStore.get(nodeId);
+    if (d) {
+      d.registry[name] = value;
+      this.notifyAll();
+    }
+  }
+
+  setMemberRegistry(nodeId: string, setName: string, memberId: string, regName: string, value: unknown): void {
+    const d = this.metaStore.get(nodeId);
+    if (!d) return;
+    d.memberRegistries[setName] ??= {};
+    d.memberRegistries[setName]![memberId] ??= {};
+    d.memberRegistries[setName]![memberId]![regName] = value;
+    this.notifyAll();
+  }
+
+  addMember(nodeId: string, memberId: string, setName: string): void {
+    const d = this.metaStore.get(nodeId);
+    if (!d) return;
+    d.sets[setName] ??= [];
+    if (!d.sets[setName]!.includes(memberId)) d.sets[setName]!.push(memberId);
+    this.notifyAll();
+  }
+
+  delMember(nodeId: string, memberId: string, setName: string): void {
+    const d = this.metaStore.get(nodeId);
+    if (!d || !d.sets[setName]) return;
+    d.sets[setName] = d.sets[setName]!.filter((x) => x !== memberId);
+    this.notifyAll();
+  }
+
+  createSet(nodeId: string, setName: string): void {
+    const d = this.metaStore.get(nodeId);
+    if (d) {
+      d.sets[setName] ??= [];
+      this.notifyAll();
+    }
+  }
+
+  deleteSet(nodeId: string, setName: string): void {
+    const d = this.metaStore.get(nodeId);
+    if (d) {
+      delete d.sets[setName];
+      this.notifyAll();
+    }
+  }
+
+  setBase(nodeId: string, baseId: string): void {
+    const d = this.metaStore.get(nodeId);
+    if (d) {
+      d.baseId = baseId;
+      this.notifyAll();
+    }
+  }
+
+  delBase(nodeId: string): void {
+    const d = this.metaStore.get(nodeId);
+    if (d) {
+      d.baseId = null;
+      this.notifyAll();
+    }
+  }
+
+  addMixin(nodeId: string, mixinId: string): void {
+    const d = this.metaStore.get(nodeId);
+    if (d && !d.mixins.includes(mixinId)) {
+      d.mixins.push(mixinId);
+      this.notifyAll();
+    }
+  }
+
+  delMixin(nodeId: string, mixinId: string): void {
+    const d = this.metaStore.get(nodeId);
+    if (d) {
+      d.mixins = d.mixins.filter((x) => x !== mixinId);
+      this.notifyAll();
+    }
+  }
+
+  setChildMeta(nodeId: string, childId: string, min = -1, max = -1): void {
+    const d = this.metaStore.get(nodeId);
+    if (!d) return;
+    d.ownMeta.children ??= { items: [] };
+    d.ownMeta.children.items ??= [];
+    const existing = d.ownMeta.children.items.find((x) => x.id === childId);
+    if (existing) {
+      existing.min = min;
+      existing.max = max;
+    } else {
+      d.ownMeta.children.items.push({ id: childId, min, max });
+    }
+    this.notifyAll();
+  }
+
+  delChildMeta(nodeId: string, childId: string): void {
+    const d = this.metaStore.get(nodeId);
+    if (!d?.ownMeta.children?.items) return;
+    d.ownMeta.children.items = d.ownMeta.children.items.filter((x) => x.id !== childId);
+    this.notifyAll();
+  }
+
+  setPointerMetaTarget(nodeId: string, name: string, targetId: string, min = -1, max = 1): void {
+    const d = this.metaStore.get(nodeId);
+    if (!d) return;
+    d.ownMeta.pointers ??= {};
+    d.ownMeta.pointers[name] ??= { min, max, items: [] };
+    d.ownMeta.pointers[name]!.max = max;
+    const items = (d.ownMeta.pointers[name]!.items ??= []);
+    const existing = items.find((x) => x.id === targetId);
+    if (existing) {
+      existing.min = min;
+      existing.max = max;
+    } else {
+      items.push({ id: targetId, min, max });
+    }
+    this.notifyAll();
+  }
+
+  delPointerMetaTarget(nodeId: string, name: string, targetId: string): void {
+    const d = this.metaStore.get(nodeId);
+    const items = d?.ownMeta.pointers?.[name]?.items;
+    if (!items) return;
+    d!.ownMeta.pointers![name]!.items = items.filter((x) => x.id !== targetId);
+    if (d!.ownMeta.pointers![name]!.items!.length === 0) {
+      delete d!.ownMeta.pointers![name];
+    }
+    this.notifyAll();
+  }
+
+  setAttributeMeta(nodeId: string, name: string, schema: Record<string, unknown>): void {
+    const d = this.metaStore.get(nodeId);
+    if (!d) return;
+    d.ownMeta.attributes ??= {};
+    d.ownMeta.attributes[name] = schema as { type?: string; default?: unknown; enum?: string[] };
+    this.notifyAll();
+  }
+
+  delAttributeMeta(nodeId: string, name: string): void {
+    const d = this.metaStore.get(nodeId);
+    if (d?.ownMeta.attributes) {
+      delete d.ownMeta.attributes[name];
+      this.notifyAll();
+    }
+  }
+
+  setAspectMetaTarget(nodeId: string, aspectName: string, targetId: string): void {
+    const d = this.metaStore.get(nodeId);
+    if (!d) return;
+    d.ownMeta.aspects ??= {};
+    d.ownMeta.aspects[aspectName] ??= [];
+    if (!d.ownMeta.aspects[aspectName]!.includes(targetId)) {
+      d.ownMeta.aspects[aspectName]!.push(targetId);
+    }
+    this.notifyAll();
+  }
+
+  delAspectMeta(nodeId: string, aspectName: string): void {
+    const d = this.metaStore.get(nodeId);
+    if (d?.ownMeta.aspects) {
+      delete d.ownMeta.aspects[aspectName];
+      this.notifyAll();
+    }
+  }
+
+  setConstraint(nodeId: string, name: string, constraint: Record<string, unknown>): void {
+    const d = this.metaStore.get(nodeId);
+    if (!d) return;
+    d.ownMeta.constraints ??= {};
+    d.ownMeta.constraints[name] = constraint;
+    this.notifyAll();
+  }
+
+  delConstraint(nodeId: string, name: string): void {
+    const d = this.metaStore.get(nodeId);
+    if (d?.ownMeta.constraints) {
+      delete d.ownMeta.constraints[name];
+      this.notifyAll();
+    }
   }
 }
 
@@ -341,6 +707,14 @@ const modelScope: INodeScope = {
         style: { lineType: 'orthogonal', endMarker: 'arrow-classic', jumpCrossings: true },
         labels: { name: 'link' },
       });
+      client.notifyAll();
+    } else if (intent.type === 'deleteSelection') {
+      const delNodes = new Set(intent.nodeIds);
+      const delEdges = new Set(intent.edgeIds);
+      client.modelNodes = client.modelNodes.filter((n) => !delNodes.has(n.id));
+      client.modelEdges = client.modelEdges.filter(
+        (e) => !delEdges.has(e.id) && !delNodes.has(e.src.nodeId) && !delNodes.has(e.dst.nodeId),
+      );
       client.notifyAll();
     }
   },
@@ -404,124 +778,148 @@ const modelScope: INodeScope = {
   },
 };
 
-const metaNodes: SceneNode[] = [
+const modelActions: FlavorActionDescriptor[] = [
   {
-    id: '/meta/Component',
-    name: 'Component',
-    displayName: 'Component',
-    x: 240,
-    y: 40,
-    w: 190,
-    h: 110,
-    isAbstract: true,
-    svgTemplate: PRESET_META_CARD,
-    ports: [],
-    data: {
-      attributes: [
-        { name: 'name', type: 'string' },
-        { name: 'periodMs', type: 'integer' },
-      ],
-      aspects: ['DataFlow', 'Hardware'],
+    id: 'model:set-load',
+    label: 'Set CPU Load...',
+    group: 'node',
+    surfaces: ['svg-trigger', 'node-context'],
+    svgClickId: 'controller-load-gauge',
+    isVisible: (_ctx, _c, target) => target?.nodeId === '/m/proc',
+    async run({ requestModal }) {
+      const res = await requestModal({
+        kind: 'set-load',
+        title: 'Set Controller CPU Load',
+        initialData: { load: client.controllerLoad },
+        form: {
+          fields: [{ name: 'load', label: 'CPU Load (%)', type: 'number', required: true, min: 0, max: 100 }],
+          submitLabel: 'Apply Load',
+        },
+      });
+      if (!res || res['load'] === undefined) return;
+      const val = Number(res['load']);
+      (document.getElementById('load-slider') as HTMLInputElement).value = String(val);
+      client.setControllerLoad(val);
     },
   },
   {
-    id: '/meta/Controller',
-    name: 'Controller',
-    displayName: 'Controller',
-    x: 110,
-    y: 230,
-    w: 190,
-    h: 100,
-    svgTemplate: PRESET_META_CARD,
-    ports: [],
-    data: {
-      attributes: [{ name: 'gain', type: 'float' }],
-      constraints: ['PositiveGain'],
+    id: 'model:rename-node',
+    label: 'Rename Node...',
+    group: 'node',
+    surfaces: ['node-context'],
+    async run({ nodeId, requestModal }) {
+      const node = client.modelNodes.find((n) => n.id === nodeId);
+      if (!node) return;
+      const res = await requestModal({
+        kind: 'rename-node',
+        title: 'Rename Block',
+        initialData: { name: node.displayName },
+        form: {
+          fields: [{ name: 'name', label: 'Display Name', type: 'text', required: true }],
+          submitLabel: 'Rename',
+        },
+      });
+      if (!res || typeof res['name'] !== 'string' || !res['name'].trim()) return;
+      node.name = res['name'].trim();
+      node.displayName = res['name'].trim();
+      client.notifyAll();
     },
   },
   {
-    id: '/meta/Port',
-    name: 'Port',
-    displayName: 'Port',
-    x: 390,
-    y: 230,
-    w: 180,
-    h: 95,
-    svgTemplate: PRESET_META_CARD,
-    ports: [],
-    data: {
-      attributes: [{ name: 'direction', type: 'enum' }],
-    },
-  },
-  {
-    id: '/meta/Note1',
-    name: 'MetaDoc',
-    displayName: 'Pure-SVG MetaNote\nClick + on cards to\nadd attributes live',
-    x: 500,
-    y: 50,
-    w: 165,
-    h: 72,
-    svgTemplate: PRESET_META_DOC_NOTE,
-    ports: [],
-  },
-];
-
-const metaEdges: SceneEdge[] = [
-  {
-    id: 'inh1',
-    kind: 'inheritance',
-    src: { nodeId: '/meta/Controller' },
-    dst: { nodeId: '/meta/Component' },
-    style: { color: '#dc2626', endMarker: 'inheritance', lineType: 'orthogonal' },
-  },
-  {
-    id: 'cont1',
-    kind: 'containment',
-    src: { nodeId: '/meta/Component' },
-    dst: { nodeId: '/meta/Port' },
-    style: { color: '#0f172a', startMarker: 'diamond-filled', lineType: 'orthogonal' },
-    labels: { dstText: '0..*' },
-  },
-];
-
-const metaScope: INodeScope = {
-  id: 'playground-meta-scope',
-  resolvePatterns: () => ({ '': { children: 0 } }),
-  project: () => ({ nodes: metaNodes, edges: metaEdges }),
-  applyIntent(intent) {
-    if (intent.type === 'moveNodes') {
-      for (const m of intent.moves) {
-        const n = metaNodes.find((x) => x.id === m.id);
-        if (n) {
-          n.x = m.x;
-          n.y = m.y;
-        }
+    id: 'model:edit-appearance',
+    label: 'Edit Appearance...',
+    group: 'node',
+    surfaces: ['node-context'],
+    async run({ nodeId, requestModal }) {
+      const node = client.modelNodes.find((n) => n.id === nodeId);
+      if (!node) return;
+      const res = await requestModal({
+        kind: 'node-appearance',
+        title: 'Block Appearance',
+        initialData: {
+          color: node.color ?? '#f8fafc',
+          borderColor: node.borderColor ?? '#334155',
+        },
+        form: {
+          fields: [
+            { name: 'color', label: 'Fill Color', type: 'text', placeholder: '#eff6ff' },
+            { name: 'borderColor', label: 'Border Color', type: 'text', placeholder: '#2563eb' },
+          ],
+          submitLabel: 'Apply Style',
+        },
+      });
+      if (!res) return;
+      if (typeof res['color'] === 'string' && res['color'].trim()) node.color = res['color'].trim();
+      if (typeof res['borderColor'] === 'string' && res['borderColor'].trim()) {
+        node.borderColor = res['borderColor'].trim();
       }
       client.notifyAll();
-    } else if (intent.type === 'nodeAction' && intent.action === 'add-attribute') {
-      const n = metaNodes.find((x) => x.id === intent.nodeId);
-      const attrs = (n?.data?.['attributes'] as Array<{ name: string; type: string }>) ?? [];
-      attrs.push({ name: `attr_${attrs.length + 1}`, type: 'string' });
+    },
+  },
+  {
+    id: 'model:delete-node',
+    label: 'Delete Node',
+    group: 'danger',
+    surfaces: ['node-context'],
+    run({ nodeId, dispatchIntent }) {
+      if (nodeId) dispatchIntent?.({ type: 'deleteSelection', nodeIds: [nodeId], edgeIds: [] });
+    },
+  },
+  {
+    id: 'model:rename-edge',
+    label: 'Rename Connection...',
+    group: 'edge',
+    surfaces: ['edge-context', 'svg-trigger'],
+    svgAction: 'edit-edge-label',
+    async run({ edgeId, requestModal }) {
+      const edge = client.modelEdges.find((e) => e.id === edgeId);
+      if (!edge) return;
+      const res = await requestModal({
+        kind: 'rename-edge',
+        title: 'Rename Connection',
+        initialData: { name: edge.labels?.name ?? '' },
+        form: {
+          fields: [{ name: 'name', label: 'Signal Label', type: 'text', required: true }],
+          submitLabel: 'Save Label',
+        },
+      });
+      if (!res || typeof res['name'] !== 'string' || !res['name'].trim()) return;
+      edge.labels = { ...(edge.labels ?? {}), name: res['name'].trim() };
       client.notifyAll();
-    }
+    },
+  },
+  {
+    id: 'model:delete-edge',
+    label: 'Delete Connection',
+    group: 'danger',
+    surfaces: ['edge-context'],
+    run({ edgeId, dispatchIntent }) {
+      if (edgeId) dispatchIntent?.({ type: 'deleteSelection', nodeIds: [], edgeIds: [edgeId] });
+    },
+  },
+];
+
+const modelFlavor: VisualizationFlavor = {
+  id: 'model-editor',
+  scope: modelScope,
+  actions: modelActions,
+  capabilities: {
+    allowRotation: true,
+    connectToConnection: true,
+    allowDragCopy: true,
+    editableTabs: false,
   },
 };
 
+const metaFlavor = createMetaEditorFlavor();
+
 const metricsEl = document.getElementById('metrics')!;
+const toolbarEl = document.getElementById('flavor-toolbar')!;
 const canvas = document.getElementById('canvas') as GmeDiagramCanvasElement;
 
 const visualizer = new WebGMEVisualizer({
   client,
-  flavor: {
-    id: 'model-editor',
-    scope: modelScope,
-    capabilities: {
-      allowRotation: true,
-      connectToConnection: true,
-      allowDragCopy: true,
-      editableTabs: false,
-    },
-  },
+  flavor: modelFlavor,
   initialContext: { activeObjectId: '/m' },
   router: new OrthogonalVisibilityRouter(),
   layoutEngine: new LayeredDagLayoutEngine(),
@@ -533,13 +931,47 @@ const visualizer = new WebGMEVisualizer({
   },
 });
 
+function renderFlavorToolbar(): void {
+  toolbarEl.replaceChildren();
+  const actions = visualizer.getActions('toolbar');
+  if (actions.length === 0) return;
+  const ctx = visualizer.getContext();
+  let prevGroup: string | undefined;
+  actions.forEach((act, idx) => {
+    if (idx > 0 && act.group !== prevGroup && (act.group || prevGroup)) {
+      const sep = document.createElement('span');
+      sep.className = 'tb-sep';
+      toolbarEl.appendChild(sep);
+    }
+    prevGroup = act.group;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = act.label;
+    if (act.isActive?.(ctx)) btn.classList.add('active');
+    btn.disabled = !visualizer.isActionEnabled(act);
+    btn.addEventListener('click', async () => {
+      await visualizer.invokeAction(act.id);
+      renderFlavorToolbar();
+    });
+    toolbarEl.appendChild(btn);
+  });
+}
+
 canvas.attachVisualizer(visualizer);
 visualizer.start();
+renderFlavorToolbar();
 
 // Wire UI controls
 document.getElementById('flavor-select')!.addEventListener('change', (ev) => {
   const value = (ev.target as HTMLSelectElement).value;
-  visualizer.setScope(value === 'meta' ? metaScope : modelScope);
+  if (value === 'meta') {
+    visualizer.setFlavor(metaFlavor);
+    visualizer.setContext({ activeObjectId: '', activeTabId: DEFAULT_META_SHEET_ID });
+  } else {
+    visualizer.setFlavor(modelFlavor);
+    visualizer.setContext({ activeObjectId: '/m', activeTabId: null });
+  }
+  renderFlavorToolbar();
 });
 
 document.getElementById('router-select')!.addEventListener('change', (ev) => {
@@ -552,62 +984,70 @@ document.getElementById('router-select')!.addEventListener('change', (ev) => {
 
 document.getElementById('drag-select')!.addEventListener('change', (ev) => {
   const mode = (ev.target as HTMLSelectElement).value as NodeDragMode;
+  visualizer.setNodeDragMode(mode);
   canvas.nodeDragMode = mode;
 });
 
-const layoutSelect = document.getElementById('layout-select') as HTMLSelectElement;
+const getSelectedLayoutEngine = () => {
+  const value = (document.getElementById('layout-select') as HTMLSelectElement).value;
+  if (value === 'tree') return new TreeLayoutEngine();
+  if (value === 'grid') return new GridLayoutEngine();
+  if (value === 'force') return new ForceDirectedLayoutEngine();
+  return new LayeredDagLayoutEngine();
+};
+
+document.getElementById('layout-select')!.addEventListener('change', () => {
+  visualizer.setLayoutEngine(getSelectedLayoutEngine());
+});
+
 document.getElementById('apply-layout-btn')!.addEventListener('click', () => {
-  const val = layoutSelect.value;
-  const engine =
-    val === 'tree'
-      ? new TreeLayoutEngine()
-      : val === 'grid'
-        ? new GridLayoutEngine()
-        : val === 'force'
-          ? new ForceDirectedLayoutEngine()
-          : new LayeredDagLayoutEngine();
-  visualizer.setLayoutEngine(engine);
+  visualizer.setLayoutEngine(getSelectedLayoutEngine());
   void visualizer.applyLayout({ persist: true });
 });
 
 document.getElementById('load-slider')!.addEventListener('input', (ev) => {
-  client.setControllerLoad(Number((ev.target as HTMLInputElement).value));
+  const val = Number((ev.target as HTMLInputElement).value);
+  client.setControllerLoad(val);
 });
 
 document.getElementById('overflow-select')!.addEventListener('change', (ev) => {
-  client.setOverflowPolicy((ev.target as HTMLSelectElement).value as PortOverflowPolicy);
-});
-
-document.getElementById('search-input')!.addEventListener('input', (ev) => {
-  visualizer.search((ev.target as HTMLInputElement).value);
+  const val = (ev.target as HTMLSelectElement).value as PortOverflowPolicy;
+  client.setOverflowPolicy(val);
 });
 
 document.getElementById('add-port-btn')!.addEventListener('click', () => {
   client.addDynamicOutputPort();
 });
 
+document.getElementById('search-input')!.addEventListener('input', (ev) => {
+  visualizer.search((ev.target as HTMLInputElement).value);
+});
+
 document.getElementById('export-svg-btn')!.addEventListener('click', () => {
-  const blob = new Blob([canvas.exportSvg()], { type: 'image/svg+xml' });
+  const svgStr = canvas.exportSvg({ title: 'webgme-viz-diagram' });
+  const blob = new Blob([svgStr], { type: 'image/svg+xml' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = 'webgme-viz-export.svg';
+  a.download = 'webgme-diagram.svg';
   a.click();
   URL.revokeObjectURL(url);
 });
 
-// Wire external PartBrowser palette items using the standardized WebGME DnD protocol
-for (const item of Array.from(document.querySelectorAll<HTMLElement>('.palette-item'))) {
-  item.addEventListener('dragstart', (ev) => {
-    const metaId = item.dataset['meta'] ?? '/meta/Block';
-    writeDragPayload(ev.dataTransfer, {
-      version: 1,
+// Wire external HTML5 PartBrowser draggable items
+document.querySelectorAll<HTMLElement>('.palette-item').forEach((el) => {
+  el.addEventListener('dragstart', (ev) => {
+    const metaId = el.dataset['meta'] ?? '/meta/Block';
+    const payload = {
+      version: 1 as const,
+      sourceWidgetId: 'playground-partbrowser',
       items: [metaId],
-      effects: ['DRAG_CREATE_INSTANCE'],
-      sourceWidget: 'PlaygroundPartBrowser',
-    });
+      effects: ['DRAG_CREATE_INSTANCE' as const],
+    };
+    dragSession.start(payload);
+    if (ev.dataTransfer) {
+      writeDragPayload(ev.dataTransfer, payload);
+    }
   });
-  item.addEventListener('dragend', () => {
-    dragSession.end();
-  });
-}
+  el.addEventListener('dragend', () => dragSession.end());
+});

@@ -187,7 +187,8 @@ export type DiagramIntent =
   | { type: 'editNodeLabel'; nodeId: string; newValue: string }
   | { type: 'editEdgeLabel'; edgeId: string; field: 'name' | 'srcText' | 'dstText'; newValue: string }
   | { type: 'openNode'; nodeId: string }
-  | { type: 'nodeAction'; nodeId: string; action: string; payload?: unknown }
+  | { type: 'nodeAction'; nodeId: string; action: string; payload?: unknown; trigger?: 'action' | 'click' }
+  | { type: 'edgeAction'; edgeId: string; action: string; payload?: unknown; trigger?: 'action' | 'click' }
   | { type: 'selectTab'; tabId: string }
   | { type: 'addTab' }
   | { type: 'renameTab'; tabId: string; title: string }

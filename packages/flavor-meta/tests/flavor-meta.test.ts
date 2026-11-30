@@ -241,6 +241,12 @@ class MockMetaClient implements GmeClientLike {
     if (d?.ownMeta.attributes) delete d.ownMeta.attributes[name];
   }
 
+  createNode(params: { parentId: string; baseId: string; position?: { x: number; y: number } }): string {
+    const id = `/m/Created_${this.nextId++}`;
+    this.put({ id, name: id, registry: params.position ? { position: params.position } : {} });
+    return id;
+  }
+
   setAspectMetaTarget(nodeId: string, aspectName: string, targetId: string): void {
     const d = this.nodes.get(nodeId);
     if (!d) return;
@@ -249,11 +255,21 @@ class MockMetaClient implements GmeClientLike {
     d.ownMeta.aspects[aspectName]!.push(targetId);
   }
 
+  delAspectMeta(nodeId: string, aspectName: string): void {
+    const d = this.nodes.get(nodeId);
+    if (d?.ownMeta.aspects) delete d.ownMeta.aspects[aspectName];
+  }
+
   setConstraint(nodeId: string, name: string, constraint: Record<string, unknown>): void {
     const d = this.nodes.get(nodeId);
     if (!d) return;
     d.ownMeta.constraints ??= {};
     d.ownMeta.constraints[name] = constraint;
+  }
+
+  delConstraint(nodeId: string, name: string): void {
+    const d = this.nodes.get(nodeId);
+    if (d?.ownMeta.constraints) delete d.ownMeta.constraints[name];
   }
 
   setBase(nodeId: string, baseId: string): void {
@@ -811,6 +827,171 @@ describe('@webgme-viz/flavor-meta: Declarative UI Actions & Decoupled Modal Hook
     client.projectReadOnly = true;
     expect(await viz.invokeAction('add-attribute', { nodeId: '/m/Block' })).toBe(false);
     expect(await viz.invokeAction('nonexistent-action')).toBe(false);
+
+    viz.destroy();
+  });
+
+  it('supports schema-form-driven edge cardinality, relation rename/delete, aspect/constraint edit, create-node, rename, and SVG click abstract toggle', async () => {
+    const client = new MockMetaClient();
+    client.put({
+      id: '',
+      name: 'ROOT',
+      registry: { MetaSheets: [{ SetID: 'Sheet1', title: 'S1', order: 0 }] },
+      sets: { Sheet1: ['/m/Comp', '/m/Port'] },
+      memberRegistries: {
+        Sheet1: {
+          '/m/Comp': { position: { x: 40, y: 40 } },
+          '/m/Port': { position: { x: 260, y: 40 } },
+        },
+      },
+    });
+    client.put({
+      id: '/m/Comp',
+      name: 'Comp',
+      ownMeta: {
+        children: { items: [{ id: '/m/Port', min: 0, max: -1 }] },
+        pointers: { ref: { min: 0, max: 1, items: [{ id: '/m/Port', min: 0, max: 1 }] } },
+        aspects: { Flow: ['/m/Port'] },
+        constraints: { Check: { priority: 1, script: 'return true;' } },
+      },
+    });
+    client.put({ id: '/m/Port', name: 'Port', baseId: '/m/Comp' });
+
+    let nextModal: Record<string, unknown> | null = null;
+    const flavor = createMetaEditorFlavor({
+      onModalRequest: () => nextModal,
+    });
+    const viz = new WebGMEVisualizer({
+      client,
+      flavor,
+      initialContext: { activeObjectId: '', activeTabId: 'Sheet1' },
+    });
+    viz.start();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const contEdgeId = encodeMetaEdgeId('containment', '/m/Comp', '/m/Port');
+    const ptrEdgeId = encodeMetaEdgeId('pointer', '/m/Comp', '/m/Port', 'ref');
+    const inhEdgeId = encodeMetaEdgeId('inheritance', '/m/Port', '/m/Comp');
+
+    // Edge context filtering: inheritance does NOT show cardinality or rename-relation
+    expect(viz.getActions('edge-context', { edgeId: inhEdgeId }).map((a) => a.id)).toEqual([
+      'meta:delete-relation',
+    ]);
+    expect(viz.getActions('edge-context', { edgeId: contEdgeId }).map((a) => a.id)).toEqual([
+      'meta:edit-cardinality',
+      'meta:delete-relation',
+    ]);
+    expect(viz.getActions('edge-context', { edgeId: ptrEdgeId }).map((a) => a.id)).toEqual([
+      'meta:edit-cardinality',
+      'meta:rename-relation',
+      'meta:delete-relation',
+    ]);
+
+    // 1. Containment cardinality via preset + custom + multiplicity string + invalid
+    nextModal = { preset: '1..*' };
+    await viz.invokeAction('edit-cardinality', { edgeId: contEdgeId });
+    expect(client.nodes.get('/m/Comp')?.ownMeta.children?.items?.[0]).toEqual({ id: '/m/Port', min: 1, max: -1 });
+
+    nextModal = { preset: 'custom', min: 2, max: '5' };
+    await viz.invokeAction('meta:edit-cardinality', { edgeId: ptrEdgeId });
+    expect(client.nodes.get('/m/Comp')?.ownMeta.pointers?.['ref']?.items?.[0]).toEqual({ id: '/m/Port', min: 2, max: 5 });
+
+    nextModal = { multiplicity: '0..1' };
+    await viz.invokeAction('meta:edit-cardinality', { edgeId: contEdgeId });
+    expect(client.nodes.get('/m/Comp')?.ownMeta.children?.items?.[0]).toEqual({ id: '/m/Port', min: 0, max: 1 });
+
+    // Invalid cardinality (max < min) & cancel -> no-op
+    nextModal = { preset: 'custom', min: 5, max: '2' };
+    await viz.invokeAction('meta:edit-cardinality', { edgeId: contEdgeId });
+    expect(client.nodes.get('/m/Comp')?.ownMeta.children?.items?.[0]?.min).toBe(0);
+    nextModal = null;
+    await viz.invokeAction('meta:edit-cardinality', { edgeId: contEdgeId });
+
+    // 2. Rename pointer relation & delete relation
+    nextModal = { name: 'targetPort' };
+    await viz.invokeAction('meta:rename-relation', { edgeId: ptrEdgeId });
+    expect(client.nodes.get('/m/Comp')?.ownMeta.pointers?.['targetPort']?.items?.[0]).toEqual({
+      id: '/m/Port',
+      min: 2,
+      max: 5,
+    });
+    nextModal = { name: 'targetPort' }; // same name -> no-op
+    await viz.invokeAction('meta:rename-relation', {
+      edgeId: encodeMetaEdgeId('pointer', '/m/Comp', '/m/Port', 'targetPort'),
+    });
+    await viz.invokeAction('meta:delete-relation', { edgeId: contEdgeId });
+    expect(client.nodes.get('/m/Comp')?.ownMeta.children?.items).toEqual([]);
+
+    // 3. Edit & delete aspect + edit & delete constraint
+    nextModal = { name: 'DataFlow', targetId: '/m/Port' };
+    await viz.invokeAction('edit-aspect:Flow', { nodeId: '/m/Comp' });
+    expect(client.nodes.get('/m/Comp')?.ownMeta.aspects?.['Flow']).toBeUndefined();
+    expect(client.nodes.get('/m/Comp')?.ownMeta.aspects?.['DataFlow']).toEqual(['/m/Port']);
+
+    nextModal = { delete: true };
+    await viz.invokeAction('edit-aspect:DataFlow', { nodeId: '/m/Comp' });
+    expect(client.nodes.get('/m/Comp')?.ownMeta.aspects?.['DataFlow']).toBeUndefined();
+
+    nextModal = { name: 'CheckV2', priority: 3, script: 'return 1;' };
+    await viz.invokeAction('edit-constraint:Check', { nodeId: '/m/Comp' });
+    expect(client.nodes.get('/m/Comp')?.ownMeta.constraints?.['Check']).toBeUndefined();
+    expect(client.nodes.get('/m/Comp')?.ownMeta.constraints?.['CheckV2']).toEqual({
+      priority: 3,
+      script: 'return 1;',
+    });
+
+    nextModal = { delete: true };
+    await viz.invokeAction('edit-constraint:CheckV2', { nodeId: '/m/Comp' });
+    expect(client.nodes.get('/m/Comp')?.ownMeta.constraints?.['CheckV2']).toBeUndefined();
+
+    // 4. Add attribute with enumValues + cancel when modal handler exists
+    nextModal = { name: 'dir', type: 'string', enumValues: 'in, out', default: 'in' };
+    await viz.invokeAction('add-attribute', { nodeId: '/m/Port' });
+    expect(client.nodes.get('/m/Port')?.ownMeta.attributes?.['dir']).toEqual({
+      type: 'string',
+      default: 'in',
+      enum: ['in', 'out'],
+    });
+    nextModal = null;
+    await viz.invokeAction('add-attribute', { nodeId: '/m/Port' }); // cancelled cleanly
+    expect(Object.keys(client.nodes.get('/m/Port')?.ownMeta.attributes ?? {})).toEqual(['dir']);
+
+    // 5. Toggle abstract via SVG data-gme-click, rename node, create meta node, remove from sheet
+    await viz.invokeAction('meta-header-abstract', { nodeId: '/m/Comp', trigger: 'click' });
+    expect(client.nodes.get('/m/Comp')?.registry['isAbstract']).toBe(true);
+
+    nextModal = { name: 'ComponentRenamed' };
+    await viz.invokeAction('meta:rename-node', { nodeId: '/m/Comp' });
+    expect(client.nodes.get('/m/Comp')?.name).toBe('ComponentRenamed');
+
+    nextModal = { name: 'SensorType', isAbstract: true };
+    await viz.invokeAction('meta:create-node');
+    const created = Array.from(client.nodes.values()).find((n) => n.name === 'SensorType');
+    expect(created).toBeDefined();
+    expect(created?.registry['isAbstract']).toBe(true);
+    expect(client.nodes.get('')?.sets['Sheet1']).toContain(created!.id);
+
+    await viz.invokeAction('meta:remove-from-sheet', { nodeId: created!.id });
+    expect(client.nodes.get('')?.sets['Sheet1']).not.toContain(created!.id);
+
+    // Consistency report modal includes readonly-list form
+    await viz.invokeAction('meta:check-consistency');
+
+    // Missing nodeId/edgeId & cancelled modal guards
+    nextModal = null;
+    await viz.invokeAction('meta:create-node');
+    await viz.invokeAction('meta:rename-node');
+    await viz.invokeAction('meta:rename-node', { nodeId: '/m/Comp' });
+    await viz.invokeAction('meta:toggle-abstract');
+    await viz.invokeAction('meta:remove-from-sheet');
+    await viz.invokeAction('meta:edit-cardinality');
+    await viz.invokeAction('meta:edit-cardinality', { edgeId: 'invalid-edge-id' });
+    await viz.invokeAction('meta:rename-relation');
+    await viz.invokeAction('meta:rename-relation', { edgeId: contEdgeId });
+    await viz.invokeAction('meta:delete-relation');
+    await viz.invokeAction('edit-aspect:Flow', { nodeId: '/m/Comp' });
+    await viz.invokeAction('edit-constraint:Check', { nodeId: '/m/Comp' });
 
     viz.destroy();
   });

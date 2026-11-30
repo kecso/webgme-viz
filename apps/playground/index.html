@@ -10,7 +10,7 @@
         margin: 0;
         height: 100vh;
         display: grid;
-        grid-template-rows: 46px 1fr;
+        grid-template-rows: 46px auto 1fr;
         grid-template-columns: 220px 1fr;
         font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
         color: #1e293b;
@@ -39,6 +39,34 @@
       header input[type="text"], header input:not([type]) { width: 130px; cursor: text; }
       header input[type="range"] { width: 80px; padding: 0; vertical-align: middle; }
       header .metrics { margin-left: auto; font-family: monospace; color: #94a3b8; }
+      .flavor-toolbar {
+        grid-column: 1 / -1;
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+        padding: 6px 14px;
+        background: #e2e8f0;
+        border-bottom: 1px solid #cbd5e1;
+        font-size: 11px;
+      }
+      .flavor-toolbar:empty { display: none; }
+      .flavor-toolbar .tb-sep { width: 1px; height: 18px; background: #94a3b8; margin: 0 4px; }
+      .flavor-toolbar button {
+        font-size: 11px;
+        padding: 3px 8px;
+        border-radius: 4px;
+        border: 1px solid #94a3b8;
+        background: #ffffff;
+        color: #1e293b;
+        cursor: pointer;
+      }
+      .flavor-toolbar button.active {
+        background: #2563eb;
+        border-color: #1d4ed8;
+        color: #ffffff;
+        font-weight: 600;
+      }
       aside {
         border-right: 1px solid #cbd5e1;
         padding: 12px;
@@ -68,7 +96,7 @@
       <label>Flavor:
         <select id="flavor-select">
           <option value="model">ModelEditor (Dynamic SVG + Ports)</option>
-          <option value="meta">MetaEditor (Pure SVG UML + Notes)</option>
+          <option value="meta">MetaEditor (Full Actions + Forms)</option>
         </select>
       </label>
       <label>Router:
@@ -110,15 +138,16 @@
       <button id="export-svg-btn" type="button">Export SVG</button>
       <span class="metrics" id="metrics">ready</span>
     </header>
+    <div id="flavor-toolbar" class="flavor-toolbar"></div>
     <aside>
       <h3>External PartBrowser</h3>
       <div class="palette-item" draggable="true" data-meta="/meta/Processor">Processor (SVG + Ports)</div>
       <div class="palette-item" draggable="true" data-meta="/meta/Sensor">Sensor (Output Port)</div>
       <div class="palette-item" draggable="true" data-meta="/meta/Actuator">Actuator (Input Port)</div>
       <p class="hint">
-        • Slide <strong>Load</strong> to watch Tier 1 <code>data-gme-attr</code> update the Controller's SVG gauge in place.<br/>
-        • Click <strong>+ Dynamic Port</strong> under <code>expand</code> / <code>compress</code> / <code>cluster</code> overflow modes.<br/>
-        • Drag items from this palette onto the canvas, or drag between yellow/white ports for meta-aware valid target highlighting.
+        • <strong>Right-click</strong> any node, edge, or canvas background for flavor context actions.<br/>
+        • In <strong>MetaEditor</strong>: click <code>+</code>, any attribute/aspect/constraint row, the <code>[A/C]</code> badge, or an edge cardinality (<code>0..*</code>) to open pop-up forms.<br/>
+        • Slide <strong>Load</strong> or click <strong>+ Dynamic Port</strong> in ModelEditor to watch Tier 1 SVG directives update in place.
       </p>
     </aside>
     <main>

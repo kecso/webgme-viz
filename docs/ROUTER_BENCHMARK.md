@@ -20,6 +20,8 @@ To select the default orthogonal router for `@webgme-viz/routing-core`, we bench
 
 `OrthogonalVisibilityRouter` uses [`blockEqualSpaceRoutes`](../packages/routing-core/src/block-nudger.ts), whose bracket/block equal-spacing and crossing-swap passes (`blockGetF`, `blockGetG`, `scanForward`, `scanBackward`, `switchWrongs`) are adapted from the GME AutoRouter (`ArEdgeList`) originally designed by **Miklós Maróti** at Vanderbilt University ISIS and ported to JavaScript by **Brian Broll** (`brollb`) in [`webgme/autorouter`](https://github.com/webgme/autorouter) (MIT License, Copyright (c) 2015–2018 Vanderbilt University, ISIS). Our TypeScript adaptation replaces the linked pointer-to-pointer interval tree with a flat 1D visibility skyline (avoiding floating-point section-split crashes), enforces strict outward port-exit stub limits, and decomposes convex/concave `obstaclePolygon` shapes into scan slabs.
 
+For the planned high-performance Rust/WASM port of the full `webgme/autorouter` engine (and low-priority overlap follow-ups for OVR), see [`AUTOROUTER_PORT_PLAN.md`](./AUTOROUTER_PORT_PLAN.md).
+
 ## 2. Non-Box Shape Routing (Circles, Diamonds, Hexagons, Concave L-Shapes)
 
 | Router Engine | Behavior on Non-Box Shapes | Total Length (6 shapes / 9 edges) |

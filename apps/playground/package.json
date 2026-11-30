@@ -11,6 +11,8 @@
   "dependencies": {
     "@webgme-viz/diagram-canvas": "workspace:*",
     "@webgme-viz/diagram-core": "workspace:*",
+    "@webgme-viz/flavor-meta": "workspace:*",
+    "@webgme-viz/flavor-model": "workspace:*",
     "@webgme-viz/routing-core": "workspace:*",
     "@webgme-viz/svg-shapes": "workspace:*",
     "@webgme-viz/visualizer": "workspace:*"

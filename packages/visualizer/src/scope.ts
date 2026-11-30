@@ -156,46 +156,84 @@ export type FlavorActionSurface =
 export interface FlavorModalRequest {
   kind: string;
   title: string;
+  description?: string;
   nodeId?: string;
   edgeId?: string;
   initialData?: Record<string, unknown>;
+  /** Optional JSON-serializable form schema rendered automatically by `<gme-diagram-canvas>` or host UI */
+  form?: import('./action-spec.js').ActionFormSchema;
 }
 
 export type FlavorModalHandler = (
   request: FlavorModalRequest,
 ) => Promise<Record<string, unknown> | null> | Record<string, unknown> | null;
 
+export interface FlavorActionTarget {
+  nodeId?: string;
+  edgeId?: string;
+  node?: SceneNode;
+  edge?: SceneEdge;
+}
+
 export interface FlavorActionContext {
   client: GmeClientLike;
   context: ScopeContext;
   nodeId?: string;
   edgeId?: string;
+  /** Resolved scene node when invoked on a node */
+  node?: SceneNode;
+  /** Resolved scene edge when invoked on an edge */
+  edge?: SceneEdge;
   /** Matched SVG action string when triggered via `data-gme-action="..."` */
   svgAction?: string;
+  /** Parameter suffix extracted when matched via `svgActionPrefix` (e.g. `'gain'` from `'edit-attribute:gain'`) */
+  svgParam?: string;
+  /** Matched click id when triggered via `data-gme-click="..."` */
+  svgClickId?: string;
+  /** Discriminates named action reference vs custom SVG element click */
+  trigger?: 'action' | 'click';
   payload?: unknown;
   setContext: (next: Partial<ScopeContext>) => void;
+  dispatchIntent?: (intent: DiagramIntent) => void;
+  /** True when either the flavor or canvas has a UI modal handler registered */
+  hasModalHandler?: boolean;
   requestModal: (request: FlavorModalRequest) => Promise<Record<string, unknown> | null>;
 }
 
 /**
  * Declarative UI-triggered action owned by a `VisualizationFlavor`.
  * Host UIs (toolbar, context menus, keyboard shortcuts, and inline SVG
- * `data-gme-action` triggers) discover and invoke these actions uniformly
- * without hardcoding flavor-specific handlers.
+ * `data-gme-action` / `data-gme-click` triggers) discover and invoke these
+ * actions uniformly without hardcoding flavor-specific handlers.
  */
 export interface FlavorActionDescriptor {
   readonly id: string;
   readonly label: string;
   readonly surfaces: readonly FlavorActionSurface[];
-  /** Optional prefix matching `data-gme-action` strings (e.g. 'edit-attribute:') */
+  /** Optional menu/toolbar section group (used for context menu dividers) */
+  readonly group?: string;
+  /** Optional exact `data-gme-action` value if different from `id` */
+  readonly svgAction?: string;
+  /** Optional prefix matching `data-gme-action` strings (e.g. `'edit-attribute:'`) */
   readonly svgActionPrefix?: string;
+  /** Optional `data-gme-click` target id handled by this action */
+  readonly svgClickId?: string;
+  /** Optional filter restricting this action to specific edge kinds or node metaTypes */
+  readonly targetKinds?: readonly string[];
+  /** Optional static JSON-serializable form schema associated with this action */
+  readonly form?: import('./action-spec.js').ActionFormSchema;
   readonly icon?: string;
   readonly shortcut?: string;
   readonly isActive?: (ctx: ScopeContext) => boolean;
+  readonly isVisible?: (
+    ctx: ScopeContext,
+    client: GmeClientLike,
+    target?: FlavorActionTarget,
+  ) => boolean;
   readonly isEnabled?: (
     ctx: ScopeContext,
     client: GmeClientLike,
-    target?: { nodeId?: string; edgeId?: string },
+    target?: FlavorActionTarget,
   ) => boolean;
   run(actionCtx: FlavorActionContext): Promise<void> | void;
 }

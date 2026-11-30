@@ -15,7 +15,9 @@ import {
   TERRITORY_EVENT_UPDATE,
   TerritoryController,
   WebGMEVisualizer,
+  compileDeclarativeAction,
   mergeTerritoryPatterns,
+  validateActionFormValues,
   type GmeClientLike,
   type GmeNodeLike,
   type INodeScope,
@@ -553,6 +555,198 @@ describe('@webgme-viz/visualizer: TerritoryController & Pluggable INodeScope', (
     viz.setLayoutEngine(null);
     expect(await viz.applyLayout()).toBe(false);
 
+    viz.destroy();
+  });
+
+  it('validates JSON ActionFormSchemas, compiles DeclarativeActionSpecs, and routes SVG click/edgeAction triggers and fallback modals', async () => {
+    // 1. Schema validation across all field types & conditional visibility
+    const schema = {
+      fields: [
+        { name: 'name', label: 'Name', type: 'text' as const, required: true, pattern: '^[a-zA-Z_]+$' },
+        { name: 'agree', label: 'Confirm', type: 'boolean' as const, required: true },
+        { name: 'mode', label: 'Mode', type: 'select' as const, options: [{ value: 'auto', label: 'Auto' }, { value: 'custom', label: 'Custom' }] },
+        { name: 'count', label: 'Count', type: 'number' as const, min: 1, max: 10, visibleWhen: { field: 'mode', equals: 'custom' } },
+        { name: 'summary', label: 'Summary', type: 'readonly-list' as const },
+      ],
+    };
+    expect(validateActionFormValues(schema, { name: '', agree: false, mode: 'custom', count: 'abc' })).toEqual({
+      valid: false,
+      errors: {
+        name: 'Name is required.',
+        agree: 'Confirm is required.',
+        count: 'Count must be a valid number.',
+      },
+    });
+    expect(validateActionFormValues(schema, { name: '123', agree: true, mode: 'custom', count: 0 }).errors).toEqual({
+      name: 'Name has an invalid format.',
+      count: 'Count must be at least 1.',
+    });
+    expect(validateActionFormValues(schema, { name: 'valid_name', agree: true, mode: 'custom', count: 99 }).errors).toEqual({
+      count: 'Count must be at most 10.',
+    });
+    // Conditional field skipped when visibleWhen does not match
+    expect(validateActionFormValues(schema, { name: 'valid_name', agree: true, mode: 'auto', count: 99 })).toEqual({
+      valid: true,
+      errors: {},
+    });
+
+    // 2. DeclarativeActionSpec compilation + WebGMEVisualizer edgeAction, svgClickId, targetKinds & fallback modal
+    const mutations: string[] = [];
+    const attrs: Record<string, Record<string, unknown>> = { '/n1': { name: 'Alpha' } };
+    const regs: Record<string, Record<string, unknown>> = { '/n1': { color: '#fff', isAbstract: false } };
+    const client = new MockGmeClient();
+    client.put({
+      getId: () => '/n1',
+      getParentId: () => '',
+      getChildrenIds: () => [],
+      getAttribute: (k) => attrs['/n1']?.[k],
+      getRegistry: (k) => regs['/n1']?.[k],
+    });
+    client.startTransaction = (m) => mutations.push(`tx:start:${m}`);
+    client.completeTransaction = (m) => mutations.push(`tx:end:${m}`);
+    client.setAttribute = (id, k, v) => {
+      attrs[id] = { ...(attrs[id] ?? {}), [k]: v };
+      mutations.push(`setAttr:${id}:${k}=${String(v)}`);
+    };
+    client.setRegistry = (id, k, v) => {
+      regs[id] = { ...(regs[id] ?? {}), [k]: v };
+      mutations.push(`setReg:${id}:${k}=${String(v)}`);
+    };
+    client.setAttributeMeta = (id, name, s) => {
+      mutations.push(`setAttrMeta:${id}:${name}:${String(s['type'])}:${String(s['default'] ?? '')}`);
+    };
+
+    const dispatched: string[] = [];
+    const scope: INodeScope = {
+      id: 'decl-scope',
+      resolvePatterns: () => ({ '/n1': { children: 0 } }),
+      project: () => ({
+        nodes: [{ id: '/n1', name: 'Alpha', displayName: 'Alpha', metaType: 'Block', x: 0, y: 0, w: 120, h: 60, ports: [] }],
+        edges: [{ id: '/e1', kind: 'containment', src: { nodeId: '/n1' }, dst: { nodeId: '/n1' } }],
+      }),
+      applyIntent: (intent) => {
+        dispatched.push(intent.type);
+      },
+    };
+
+    const editNodeSpec = compileDeclarativeAction({
+      id: 'decl:edit-node',
+      label: 'Edit Node',
+      surfaces: ['node-context', 'svg-trigger'],
+      svgAction: 'edit-node-btn',
+      targetKinds: ['Block'],
+      requiresWritable: true,
+      form: {
+        fields: [
+          { name: 'name', label: 'Name', type: 'text', defaultValue: 'Def' },
+          { name: 'color', label: 'Color', type: 'text', defaultValue: '#000' },
+          { name: 'attrName', label: 'Attr', type: 'text', defaultValue: 'rate' },
+          { name: 'attrType', label: 'Type', type: 'text', defaultValue: 'float' },
+          { name: 'attrDef', label: 'Default', type: 'text', defaultValue: '1' },
+        ],
+      },
+      mutations: [
+        { op: 'setAttribute', attr: 'name', valueFrom: 'name' },
+        { op: 'setRegistry', reg: 'color', valueFrom: 'color' },
+        { op: 'setRegistry', reg: 'tag', value: 'static-tag' },
+        { op: 'toggleRegistryBool', reg: 'isAbstract' },
+        { op: 'setAttributeMeta', nameFrom: 'attrName', typeFrom: 'attrType', defaultFrom: 'attrDef' },
+      ],
+    });
+    const deleteNodeSpec = compileDeclarativeAction({
+      id: 'decl:del-node',
+      label: 'Delete Node',
+      surfaces: ['node-context', 'svg-trigger'],
+      svgClickId: 'trash-badge',
+      mutations: [{ op: 'deleteNode' }],
+    });
+    const deleteEdgeSpec = compileDeclarativeAction({
+      id: 'decl:del-edge',
+      label: 'Delete Edge',
+      surfaces: ['edge-context', 'svg-trigger'],
+      svgAction: 'remove-edge',
+      targetKinds: ['containment'],
+      mutations: [{ op: 'deleteEdge' }],
+    });
+    const filterSpec = compileDeclarativeAction({
+      id: 'decl:filter',
+      label: 'Toggle Filter',
+      surfaces: ['toolbar'],
+      mutations: [{ op: 'setContextFilter', key: 'containment', toggle: true }],
+    });
+    const fixedFilterSpec = compileDeclarativeAction({
+      id: 'decl:filter-off',
+      label: 'Set Filter Off',
+      surfaces: ['toolbar'],
+      mutations: [{ op: 'setContextFilter', key: 'containment', value: false }],
+    });
+    const noopSpec = compileDeclarativeAction({
+      id: 'decl:noop',
+      label: 'Noop',
+      surfaces: ['toolbar'],
+    });
+    const hiddenAction = {
+      id: 'decl:hidden',
+      label: 'Hidden',
+      surfaces: ['node-context' as const],
+      isVisible: () => false,
+      run: () => {},
+    };
+
+    const viz = new WebGMEVisualizer({
+      client,
+      flavor: {
+        id: 'decl-flavor',
+        scope,
+        actions: [editNodeSpec, deleteNodeSpec, deleteEdgeSpec, filterSpec, fixedFilterSpec, noopSpec, hiddenAction],
+        capabilities: { allowRotation: false, connectToConnection: false, allowDragCopy: false, editableTabs: false },
+      },
+      initialContext: { activeObjectId: '/n1' },
+    });
+    viz.start();
+
+    // Target filtering & isVisible & isActionEnabled
+    expect(viz.getActions('node-context', { nodeId: '/n1' }).map((a) => a.id)).toEqual(['decl:edit-node', 'decl:del-node']);
+    expect(viz.getActions('edge-context', { edgeId: '/e1' }).map((a) => a.id)).toEqual(['decl:del-edge']);
+    expect(viz.isActionEnabled(editNodeSpec, { nodeId: '/n1' })).toBe(true);
+    expect(viz.isActionEnabled(deleteEdgeSpec, { nodeId: '/n1' })).toBe(false);
+    expect(await viz.invokeAction('decl:hidden', { nodeId: '/n1' })).toBe(false);
+
+    // Fallback modal handler cancellation vs submission
+    let modalResponse: Record<string, unknown> | null = null;
+    viz.setDefaultModalHandler(() => modalResponse);
+    expect(await viz.invokeAction('edit-node-btn', { nodeId: '/n1' })).toBe(true);
+    expect(mutations).toEqual([]); // cancelled cleanly
+
+    modalResponse = { name: 'Beta', color: '#123', attrName: 'freq', attrType: 'integer', attrDef: '50' };
+    expect(await viz.invokeAction('edit-node-btn', { nodeId: '/n1' })).toBe(true);
+    expect(mutations).toContain('setAttr:/n1:name=Beta');
+    expect(mutations).toContain('setReg:/n1:color=#123');
+    expect(mutations).toContain('setReg:/n1:tag=static-tag');
+    expect(mutations).toContain('setReg:/n1:isAbstract=true');
+    expect(mutations).toContain('setAttrMeta:/n1:freq:integer:50');
+
+    // SVG click trigger & edgeAction intent dispatch
+    viz.engine.dispatchIntent({ type: 'nodeAction', nodeId: '/n1', action: 'trash-badge', trigger: 'click' });
+    viz.engine.dispatchIntent({ type: 'edgeAction', edgeId: '/e1', action: 'remove-edge', trigger: 'action' });
+    viz.engine.dispatchIntent({ type: 'edgeAction', edgeId: '/e1', action: 'unmatched-edge-action' });
+    await Promise.resolve();
+    expect(dispatched).toContain('deleteSelection');
+    expect(dispatched).toContain('edgeAction');
+
+    // Filter toggle, static filter, noop, and read-only guard
+    await viz.invokeAction('decl:filter');
+    expect(viz.getContext().filterState?.['containment']).toBe(false);
+    await viz.invokeAction('decl:filter');
+    expect(viz.getContext().filterState?.['containment']).toBe(true);
+    await viz.invokeAction('decl:filter-off');
+    expect(viz.getContext().filterState?.['containment']).toBe(false);
+    await viz.invokeAction('decl:noop');
+
+    client.readOnly = true;
+    expect(viz.isActionEnabled(editNodeSpec, { nodeId: '/n1' })).toBe(false);
+    expect(await viz.invokeAction('decl:edit-node', { nodeId: '/n1' })).toBe(false);
+    viz.setDefaultModalHandler(null);
     viz.destroy();
   });
 });

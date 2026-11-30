@@ -33,9 +33,34 @@ import {
   type PortOverflowBadge,
   type ShapeResolver,
 } from '@webgme-viz/svg-shapes';
-import type { WebGMEVisualizer } from '@webgme-viz/visualizer';
+import {
+  validateActionFormValues,
+  type FlavorModalRequest,
+  type WebGMEVisualizer,
+} from '@webgme-viz/visualizer';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function parseSvgActionPayload(raw: string | null): unknown {
+  if (raw === null) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (
+    trimmed.startsWith('{') ||
+    trimmed.startsWith('[') ||
+    trimmed.startsWith('"') ||
+    trimmed === 'true' ||
+    trimmed === 'false' ||
+    /^-?\d+(\.\d+)?$/.test(trimmed)
+  ) {
+    try {
+      return JSON.parse(trimmed);
+    } catch {
+      return raw;
+    }
+  }
+  return raw;
+}
 
 function svgEl<K extends keyof SVGElementTagNameMap>(
   tag: K,
@@ -81,6 +106,7 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
   private nodesLayer!: SVGGElement;
   private overlayLayer!: SVGGElement;
   private menuContainer!: HTMLDivElement;
+  private modalBackdrop!: HTMLDivElement;
 
   private engine: DiagramEngine | null = null;
   private visualizer: WebGMEVisualizer | null = null;
@@ -161,6 +187,8 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
         .edge-shadow { fill: none; stroke: var(--gme-edge-shadow, #b9dcf7); stroke-width: 6; opacity: 0; pointer-events: none; }
         .edge-group.selected .edge-shadow, .edge-group:hover .edge-shadow { opacity: 0.9; }
         .edge-path { fill: none; pointer-events: none; }
+        .edge-label { cursor: pointer; user-select: none; }
+        .edge-label:hover { text-decoration: underline; }
         .canvas-drop-accept { outline: 2px dashed var(--gme-valid-target, #16a34a); outline-offset: -4px; }
         .canvas-drop-reject { outline: 2px dashed var(--gme-invalid-target, #dc2626); outline-offset: -4px; }
         .popover-menu {
@@ -171,11 +199,15 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
           border-radius: 6px;
           box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16);
           padding: 4px;
-          min-width: 160px;
+          min-width: 185px;
           display: none;
+          font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
         }
         .popover-menu button {
-          display: block;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 12px;
           width: 100%;
           text-align: left;
           background: transparent;
@@ -186,7 +218,111 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
           cursor: pointer;
           color: #0f172a;
         }
-        .popover-menu button:hover { background: #eff6ff; color: #1d4ed8; }
+        .popover-menu button:hover:not(:disabled) { background: #eff6ff; color: #1d4ed8; }
+        .popover-menu button.danger { color: #b91c1c; }
+        .popover-menu button.danger:hover:not(:disabled) { background: #fef2f2; color: #dc2626; }
+        .popover-menu button:disabled { opacity: 0.45; cursor: not-allowed; }
+        .popover-menu .menu-divider { height: 1px; background: #e2e8f0; margin: 4px 2px; }
+        .popover-menu .menu-shortcut { font-size: 10px; color: #94a3b8; font-family: monospace; }
+        .gme-modal-backdrop {
+          position: absolute;
+          inset: 0;
+          z-index: 40;
+          background: rgba(15, 23, 42, 0.45);
+          display: none;
+          align-items: center;
+          justify-content: center;
+          padding: 16px;
+          font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        }
+        .gme-modal-backdrop.open { display: flex; }
+        .gme-modal {
+          background: #ffffff;
+          color: #0f172a;
+          border: 1px solid #cbd5e1;
+          border-radius: 8px;
+          box-shadow: 0 18px 40px rgba(15, 23, 42, 0.25);
+          width: min(420px, 100%);
+          max-height: 85vh;
+          display: flex;
+          flex-direction: column;
+          overflow: hidden;
+        }
+        .gme-modal-header {
+          padding: 12px 16px;
+          border-bottom: 1px solid #e2e8f0;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          font-size: 14px;
+          font-weight: 600;
+        }
+        .gme-modal-desc { padding: 8px 16px 0; font-size: 12px; color: #475569; margin: 0; }
+        .gme-modal-body {
+          padding: 12px 16px;
+          overflow-y: auto;
+          display: flex;
+          flex-direction: column;
+          gap: 10px;
+        }
+        .gme-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+        .gme-field.checkbox-row { flex-direction: row; align-items: center; gap: 8px; }
+        .gme-field label { font-weight: 600; color: #334155; }
+        .gme-field input[type="text"],
+        .gme-field input[type="number"],
+        .gme-field select,
+        .gme-field textarea {
+          font-family: inherit;
+          font-size: 12px;
+          padding: 6px 8px;
+          border: 1px solid #cbd5e1;
+          border-radius: 4px;
+          color: #0f172a;
+          background: #ffffff;
+        }
+        .gme-field textarea { min-height: 76px; resize: vertical; font-family: monospace; }
+        .gme-field-error { color: #dc2626; font-size: 11px; }
+        .gme-readonly-list {
+          margin: 0;
+          padding: 8px 10px;
+          list-style: none;
+          background: #f8fafc;
+          border: 1px solid #e2e8f0;
+          border-radius: 4px;
+          font-size: 12px;
+          display: flex;
+          flex-direction: column;
+          gap: 4px;
+        }
+        .gme-modal-footer {
+          padding: 10px 16px;
+          border-top: 1px solid #e2e8f0;
+          display: flex;
+          align-items: center;
+          justify-content: flex-end;
+          gap: 8px;
+        }
+        .gme-modal-footer button {
+          font-size: 12px;
+          padding: 6px 12px;
+          border-radius: 5px;
+          border: 1px solid #cbd5e1;
+          background: #ffffff;
+          color: #1e293b;
+          cursor: pointer;
+        }
+        .gme-modal-footer button.primary {
+          background: #2563eb;
+          border-color: #2563eb;
+          color: #ffffff;
+          font-weight: 600;
+        }
+        .gme-modal-footer button.danger {
+          margin-right: auto;
+          background: #fef2f2;
+          border-color: #fecaca;
+          color: #dc2626;
+        }
       </style>
     `;
 
@@ -220,7 +356,10 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
     this.menuContainer = document.createElement('div');
     this.menuContainer.className = 'popover-menu';
 
-    shadow.append(this.svg, this.menuContainer);
+    this.modalBackdrop = document.createElement('div');
+    this.modalBackdrop.className = 'gme-modal-backdrop';
+
+    shadow.append(this.svg, this.menuContainer, this.modalBackdrop);
     this.attachDomListeners();
   }
 
@@ -347,6 +486,7 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
 
   attachVisualizer(visualizer: WebGMEVisualizer): void {
     this.visualizer = visualizer;
+    visualizer.setDefaultModalHandler((req) => this.openModal(req));
     this.attachEngine(visualizer.engine);
   }
 
@@ -378,6 +518,7 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
   }
 
   disconnectedCallback(): void {
+    this.visualizer?.setDefaultModalHandler(null);
     this.detach();
   }
 
@@ -521,7 +662,7 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
       }
       g.appendChild(svgEl('path', pathAttrs));
 
-      // Labels
+      // Labels (wired as declarative SVG action links so clicking e.g. '0..*' opens cardinality form)
       if (edge.labels?.name) {
         const anchor = computeLabelAnchor(
           pts,
@@ -530,6 +671,8 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
           edge.labels.offsetY ?? -8,
         );
         const text = svgEl('text', {
+          class: 'edge-label',
+          'data-gme-action': 'edit-edge-label',
           x: anchor.x,
           y: anchor.y,
           'text-anchor': 'middle',
@@ -542,10 +685,13 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
       if (edge.labels?.dstText) {
         const anchor = computeLabelAnchor(pts, 'dst', 0, -8);
         const text = svgEl('text', {
+          class: 'edge-label edge-cardinality',
+          'data-gme-action': 'edit-cardinality',
           x: anchor.x,
           y: anchor.y,
           'text-anchor': 'middle',
           'font-size': 10,
+          'font-weight': 600,
           fill: '#475569',
         });
         text.textContent = edge.labels.dstText;
@@ -855,26 +1001,272 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
 
   private showActionMenu(
     screenPt: Point,
-    items: Array<{ label: string; onSelect: () => void }>,
+    items: Array<{
+      label: string;
+      onSelect: () => void;
+      disabled?: boolean;
+      danger?: boolean;
+      group?: string;
+      shortcut?: string;
+    }>,
   ): void {
+    if (items.length === 0) {
+      this.hideActionMenu();
+      return;
+    }
     this.menuContainer.innerHTML = '';
-    for (const item of items) {
+    let prevGroup: string | undefined;
+    items.forEach((item, idx) => {
+      if (idx > 0 && item.group !== prevGroup && (item.group || prevGroup)) {
+        const div = document.createElement('div');
+        div.className = 'menu-divider';
+        this.menuContainer.appendChild(div);
+      }
+      prevGroup = item.group;
+
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.innerHTML = escapeXml(item.label);
+      if (item.danger) btn.classList.add('danger');
+      if (item.disabled) btn.disabled = true;
+      const labelSpan = document.createElement('span');
+      labelSpan.textContent = item.label;
+      btn.appendChild(labelSpan);
+      if (item.shortcut) {
+        const sc = document.createElement('span');
+        sc.className = 'menu-shortcut';
+        sc.textContent = item.shortcut;
+        btn.appendChild(sc);
+      }
       btn.addEventListener('click', () => {
         this.hideActionMenu();
-        item.onSelect();
+        if (!item.disabled) item.onSelect();
       });
       this.menuContainer.appendChild(btn);
-    }
-    this.menuContainer.style.left = `${screenPt.x}px`;
-    this.menuContainer.style.top = `${screenPt.y}px`;
+    });
+
     this.menuContainer.style.display = 'block';
+    const hostRect = this.getBoundingClientRect();
+    const menuRect = this.menuContainer.getBoundingClientRect();
+    const clampedX = Math.max(4, Math.min(screenPt.x, Math.max(4, hostRect.width - menuRect.width - 8)));
+    const clampedY = Math.max(4, Math.min(screenPt.y, Math.max(4, hostRect.height - menuRect.height - 8)));
+    this.menuContainer.style.left = `${clampedX}px`;
+    this.menuContainer.style.top = `${clampedY}px`;
   }
 
   private hideActionMenu(): void {
     this.menuContainer.style.display = 'none';
+  }
+
+  /**
+   * Built-in zero-dependency modal dialog rendering any `FlavorModalRequest`
+   * driven by a JSON-serializable `ActionFormSchema`. Used automatically as the
+   * fallback modal handler when attached to a `WebGMEVisualizer`.
+   */
+  openModal(req: FlavorModalRequest): Promise<Record<string, unknown> | null> {
+    return new Promise((resolve) => {
+      this.hideActionMenu();
+      const backdrop = this.modalBackdrop;
+      backdrop.replaceChildren();
+
+      const schema = req.form ?? { fields: [], submitLabel: 'OK' };
+      const values: Record<string, unknown> = { ...(req.initialData ?? {}) };
+      for (const f of schema.fields) {
+        if (values[f.name] === undefined && f.defaultValue !== undefined) {
+          values[f.name] = f.defaultValue;
+        }
+      }
+
+      const dialog = document.createElement('form');
+      dialog.className = 'gme-modal';
+      dialog.setAttribute('role', 'dialog');
+      dialog.setAttribute('aria-modal', 'true');
+      dialog.noValidate = true;
+
+      const header = document.createElement('div');
+      header.className = 'gme-modal-header';
+      header.textContent = req.title;
+      dialog.appendChild(header);
+
+      if (req.description) {
+        const desc = document.createElement('p');
+        desc.className = 'gme-modal-desc';
+        desc.textContent = req.description;
+        dialog.appendChild(desc);
+      }
+
+      const body = document.createElement('div');
+      body.className = 'gme-modal-body';
+      dialog.appendChild(body);
+
+      const fieldWrappers = new Map<string, HTMLDivElement>();
+      const errorEls = new Map<string, HTMLDivElement>();
+      let firstFocusable: HTMLElement | null = null;
+
+      const updateVisibility = () => {
+        for (const f of schema.fields) {
+          if (!f.visibleWhen) continue;
+          const wrap = fieldWrappers.get(f.name);
+          if (!wrap) continue;
+          const shown = values[f.visibleWhen.field] === f.visibleWhen.equals;
+          wrap.style.display = shown ? '' : 'none';
+        }
+      };
+
+      for (const field of schema.fields) {
+        const wrap = document.createElement('div');
+        wrap.className = field.type === 'boolean' ? 'gme-field checkbox-row' : 'gme-field';
+        fieldWrappers.set(field.name, wrap);
+
+        const inputId = `gme_f_${field.name}`;
+        const label = document.createElement('label');
+        label.htmlFor = inputId;
+        label.textContent = field.label + (field.required ? ' *' : '');
+
+        if (field.type === 'readonly-list') {
+          wrap.appendChild(label);
+          const ul = document.createElement('ul');
+          ul.className = 'gme-readonly-list';
+          const items = Array.isArray(values[field.name]) ? (values[field.name] as unknown[]) : [];
+          for (const item of items) {
+            const li = document.createElement('li');
+            li.textContent = String(item);
+            ul.appendChild(li);
+          }
+          wrap.appendChild(ul);
+          body.appendChild(wrap);
+          continue;
+        }
+
+        if (field.type === 'boolean') {
+          const cb = document.createElement('input');
+          cb.id = inputId;
+          cb.type = 'checkbox';
+          cb.checked = Boolean(values[field.name]);
+          cb.addEventListener('change', () => {
+            values[field.name] = cb.checked;
+            updateVisibility();
+          });
+          wrap.append(cb, label);
+          if (!firstFocusable) firstFocusable = cb;
+        } else if (field.type === 'select') {
+          wrap.appendChild(label);
+          const sel = document.createElement('select');
+          sel.id = inputId;
+          for (const opt of field.options ?? []) {
+            const o = document.createElement('option');
+            o.value = opt.value;
+            o.textContent = opt.label;
+            if (String(values[field.name] ?? '') === opt.value) o.selected = true;
+            sel.appendChild(o);
+          }
+          if (values[field.name] === undefined && field.options?.[0]) {
+            values[field.name] = field.options[0].value;
+          }
+          sel.addEventListener('change', () => {
+            values[field.name] = sel.value;
+            updateVisibility();
+          });
+          wrap.appendChild(sel);
+          if (!firstFocusable) firstFocusable = sel;
+        } else if (field.type === 'textarea') {
+          wrap.appendChild(label);
+          const ta = document.createElement('textarea');
+          ta.id = inputId;
+          ta.placeholder = field.placeholder ?? '';
+          ta.value = values[field.name] !== undefined && values[field.name] !== null ? String(values[field.name]) : '';
+          ta.addEventListener('input', () => {
+            values[field.name] = ta.value;
+          });
+          wrap.appendChild(ta);
+          if (!firstFocusable) firstFocusable = ta;
+        } else {
+          wrap.appendChild(label);
+          const inp = document.createElement('input');
+          inp.id = inputId;
+          inp.type = field.type === 'number' ? 'number' : 'text';
+          inp.placeholder = field.placeholder ?? '';
+          if (field.min !== undefined) inp.min = String(field.min);
+          if (field.max !== undefined) inp.max = String(field.max);
+          if (field.step !== undefined) inp.step = String(field.step);
+          inp.value = values[field.name] !== undefined && values[field.name] !== null ? String(values[field.name]) : '';
+          inp.addEventListener('input', () => {
+            values[field.name] = field.type === 'number' && inp.value !== '' ? Number(inp.value) : inp.value;
+            updateVisibility();
+          });
+          wrap.appendChild(inp);
+          if (!firstFocusable) firstFocusable = inp;
+        }
+
+        const errEl = document.createElement('div');
+        errEl.className = 'gme-field-error';
+        errorEls.set(field.name, errEl);
+        wrap.appendChild(errEl);
+        body.appendChild(wrap);
+      }
+
+      updateVisibility();
+
+      const footer = document.createElement('div');
+      footer.className = 'gme-modal-footer';
+
+      const close = (result: Record<string, unknown> | null) => {
+        backdrop.classList.remove('open');
+        backdrop.replaceChildren();
+        window.removeEventListener('keydown', onKeyDown);
+        resolve(result);
+      };
+
+      const onKeyDown = (ev: KeyboardEvent) => {
+        if (ev.key === 'Escape') {
+          ev.preventDefault();
+          close(null);
+        }
+      };
+
+      if (schema.dangerAction) {
+        const dangerBtn = document.createElement('button');
+        dangerBtn.type = 'button';
+        dangerBtn.className = 'danger';
+        dangerBtn.textContent = schema.dangerAction.label;
+        const resultKey = schema.dangerAction.resultKey;
+        dangerBtn.addEventListener('click', () => close({ [resultKey]: true }));
+        footer.appendChild(dangerBtn);
+      }
+
+      const hasEditableFields = schema.fields.some((f) => f.type !== 'readonly-list');
+      if (hasEditableFields) {
+        const cancelBtn = document.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.textContent = schema.cancelLabel ?? 'Cancel';
+        cancelBtn.addEventListener('click', () => close(null));
+        footer.appendChild(cancelBtn);
+      }
+
+      const submitBtn = document.createElement('button');
+      submitBtn.type = 'submit';
+      submitBtn.className = 'primary';
+      submitBtn.textContent = schema.submitLabel ?? 'Save';
+      footer.appendChild(submitBtn);
+      dialog.appendChild(footer);
+
+      dialog.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        const check = validateActionFormValues(schema, values);
+        for (const [name, el] of errorEls.entries()) {
+          el.textContent = check.errors[name] ?? '';
+        }
+        if (!check.valid) return;
+        close({ ...values });
+      });
+
+      backdrop.onclick = (ev) => {
+        if (ev.target === backdrop) close(null);
+      };
+      backdrop.appendChild(dialog);
+      backdrop.classList.add('open');
+      window.addEventListener('keydown', onKeyDown);
+      firstFocusable?.focus();
+    });
   }
 
   private resolveEndpointFromTarget(target: EventTarget | null): EndpointRef | null {
@@ -900,15 +1292,31 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
       this.hideActionMenu();
       const targetEl = ev.target instanceof Element ? ev.target : null;
 
-      // 1. Declarative SVG action trigger (e.g., MetaCard '+ attribute' button)
-      const actionEl = targetEl?.closest('[data-gme-action]');
-      const actionNodeEl = targetEl?.closest('[data-node-id]');
-      if (actionEl && actionNodeEl) {
-        const action = actionEl.getAttribute('data-gme-action')!;
-        const nodeId = actionNodeEl.getAttribute('data-node-id')!;
-        this.engine.dispatchIntent({ type: 'nodeAction', nodeId, action });
-        ev.stopPropagation();
-        return;
+      // 1. Declarative SVG action / click trigger on nodes OR edges (left-click only)
+      if (ev.button === 0) {
+        const triggerEl = targetEl?.closest('[data-gme-action], [data-gme-click]');
+        if (triggerEl) {
+          const actionAttr = triggerEl.getAttribute('data-gme-action');
+          const clickAttr = triggerEl.getAttribute('data-gme-click');
+          const trigger: 'action' | 'click' = actionAttr !== null ? 'action' : 'click';
+          const action = (actionAttr ?? clickAttr)!;
+          const payload = parseSvgActionPayload(triggerEl.getAttribute('data-gme-action-payload'));
+
+          const actionNodeEl = targetEl?.closest('[data-node-id]');
+          if (actionNodeEl) {
+            const nodeId = actionNodeEl.getAttribute('data-node-id')!;
+            this.engine.dispatchIntent({ type: 'nodeAction', nodeId, action, payload, trigger });
+            ev.stopPropagation();
+            return;
+          }
+          const actionEdgeEl = targetEl?.closest('[data-edge-id]');
+          if (actionEdgeEl) {
+            const edgeId = actionEdgeEl.getAttribute('data-edge-id')!;
+            this.engine.dispatchIntent({ type: 'edgeAction', edgeId, action, payload, trigger });
+            ev.stopPropagation();
+            return;
+          }
+        }
       }
 
       const screenPt = this.getScreenPoint(ev);
@@ -1121,11 +1529,90 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
 
     this.svg.addEventListener('dblclick', (ev) => {
       if (!this.engine) return;
-      const nodeEl = ev.target instanceof Element ? ev.target.closest('[data-node-id]') : null;
+      const targetEl = ev.target instanceof Element ? ev.target : null;
+      const nodeEl = targetEl?.closest('[data-node-id]');
       if (nodeEl) {
         const nodeId = nodeEl.getAttribute('data-node-id')!;
         this.engine.dispatchIntent({ type: 'openNode', nodeId });
+        return;
       }
+      const edgeEl = targetEl?.closest('[data-edge-id]');
+      if (edgeEl && this.visualizer) {
+        const edgeId = edgeEl.getAttribute('data-edge-id')!;
+        const edgeActions = this.visualizer
+          .getActions('edge-context', { edgeId })
+          .filter((a) => a.group !== 'danger' && this.visualizer!.isActionEnabled(a, { edgeId }));
+        if (edgeActions[0]) {
+          void this.visualizer.invokeAction(edgeActions[0].id, { edgeId });
+        }
+      }
+    });
+
+    // ---- Right-Click Context Menu on Nodes, Edges, and Canvas Background ----
+    this.svg.addEventListener('contextmenu', (ev) => {
+      if (!this.engine || !this.visualizer) return;
+      ev.preventDefault();
+      const targetEl = ev.target instanceof Element ? ev.target : null;
+      const screenPt = this.getScreenPoint(ev);
+
+      const nodeEl = targetEl?.closest('[data-node-id]');
+      if (nodeEl) {
+        const nodeId = nodeEl.getAttribute('data-node-id')!;
+        if (!this.engine.getSelection().nodeIds.includes(nodeId)) {
+          this.engine.setSelection([nodeId], []);
+        }
+        const actions = this.visualizer.getActions('node-context', { nodeId });
+        this.showActionMenu(
+          screenPt,
+          actions.map((a) => ({
+            label: a.label,
+            group: a.group,
+            danger: a.group === 'danger',
+            shortcut: a.shortcut,
+            disabled: !this.visualizer!.isActionEnabled(a, { nodeId }),
+            onSelect: () => {
+              void this.visualizer?.invokeAction(a.id, { nodeId });
+            },
+          })),
+        );
+        return;
+      }
+
+      const edgeEl = targetEl?.closest('[data-edge-id]');
+      if (edgeEl) {
+        const edgeId = edgeEl.getAttribute('data-edge-id')!;
+        this.engine.setSelection([], [edgeId]);
+        const actions = this.visualizer.getActions('edge-context', { edgeId });
+        this.showActionMenu(
+          screenPt,
+          actions.map((a) => ({
+            label: a.label,
+            group: a.group,
+            danger: a.group === 'danger',
+            shortcut: a.shortcut,
+            disabled: !this.visualizer!.isActionEnabled(a, { edgeId }),
+            onSelect: () => {
+              void this.visualizer?.invokeAction(a.id, { edgeId });
+            },
+          })),
+        );
+        return;
+      }
+
+      const canvasActions = this.visualizer.getActions('canvas-context');
+      this.showActionMenu(
+        screenPt,
+        canvasActions.map((a) => ({
+          label: a.label,
+          group: a.group,
+          danger: a.group === 'danger',
+          shortcut: a.shortcut,
+          disabled: !this.visualizer!.isActionEnabled(a),
+          onSelect: () => {
+            void this.visualizer?.invokeAction(a.id);
+          },
+        })),
+      );
     });
 
     this.svg.addEventListener(
