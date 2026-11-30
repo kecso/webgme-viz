@@ -47,6 +47,8 @@ export interface BlockEqualSpaceOptions {
   minStubPx?: number;
   /** Maximum alternating H/V outer iterations (default `3`) */
   maxIterations?: number;
+  /** Minimum clearance kept between orthogonal crossing points (jump bumps) and obstacle edges / bends (default `13`, `0` disables) */
+  crossingClearance?: number;
   /** Optional per-route port/waypoint constraints */
   routeConstraints?: readonly BlockNudgeRouteConstraint[];
   /** Optional validator rejecting any route update that would clip an obstacle or port */
@@ -873,9 +875,351 @@ function commitAxisSegments(
   return anyCommitted;
 }
 
+function pointToSegmentDistSq(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-6) return (px - ax) * (px - ax) + (py - ay) * (py - ay);
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
+  const cx = ax + t * dx;
+  const cy = ay + t * dy;
+  return (px - cx) * (px - cx) + (py - cy) * (py - cy);
+}
+
+function pointToObstacleDist(px: number, py: number, o: BlockNudgeObstacle): number {
+  if (o.poly && o.poly.length >= 3) {
+    let minSq = Infinity;
+    for (let i = 0; i < o.poly.length; i++) {
+      const a = o.poly[i]!;
+      const b = o.poly[(i + 1) % o.poly.length]!;
+      const dSq = pointToSegmentDistSq(px, py, a.x, a.y, b.x, b.y);
+      if (dSq < minSq) minSq = dSq;
+    }
+    return Math.sqrt(minSq);
+  }
+  const dx = px < o.x ? o.x - px : px > o.x + o.w ? px - (o.x + o.w) : 0;
+  const dy = py < o.y ? o.y - py : py > o.y + o.h ? py - (o.y + o.h) : 0;
+  return Math.hypot(dx, dy);
+}
+
+function minObstacleDistAt(px: number, py: number, obstacles: readonly BlockNudgeObstacle[]): {
+  dist: number;
+  nearest: BlockNudgeObstacle | null;
+} {
+  let best = Infinity;
+  let nearest: BlockNudgeObstacle | null = null;
+  for (const o of obstacles) {
+    const d = pointToObstacleDist(px, py, o);
+    if (d < best) {
+      best = d;
+      nearest = o;
+    }
+  }
+  return { dist: best, nearest };
+}
+
+function isSegmentMovableAndBounded(
+  pts: readonly Point[],
+  segIdx: number,
+  isHoriz: boolean,
+  constraint: BlockNudgeRouteConstraint | undefined,
+  minStubPx: number,
+): { movable: boolean; loLimit: number; hiLimit: number } {
+  if (segIdx <= 0 || segIdx >= pts.length - 2) {
+    return { movable: false, loLimit: 0, hiLimit: 0 };
+  }
+  const pA = pts[segIdx]!;
+  const pB = pts[segIdx + 1]!;
+  if (isPointPinned(pA, constraint?.pinnedPoints) || isPointPinned(pB, constraint?.pinnedPoints)) {
+    return { movable: false, loLimit: 0, hiLimit: 0 };
+  }
+  const curCoord = isHoriz ? (pA.y + pB.y) / 2 : (pA.x + pB.x) / 2;
+  let loLimit = -Infinity;
+  let hiLimit = Infinity;
+  if (segIdx === 1 && constraint?.srcAngleDeg !== undefined) {
+    const sign = angleToAxisSign(constraint.srcAngleDeg, isHoriz);
+    const anchor = isHoriz ? pts[0]!.y : pts[0]!.x;
+    if (sign > 0) loLimit = Math.max(loLimit, anchor + minStubPx);
+    else if (sign < 0) hiLimit = Math.min(hiLimit, anchor - minStubPx);
+  }
+  if (segIdx === pts.length - 3 && constraint?.dstAngleDeg !== undefined) {
+    const sign = angleToAxisSign(constraint.dstAngleDeg, isHoriz);
+    const anchor = isHoriz ? pts[pts.length - 1]!.y : pts[pts.length - 1]!.x;
+    if (sign > 0) loLimit = Math.max(loLimit, anchor + minStubPx);
+    else if (sign < 0) hiLimit = Math.min(hiLimit, anchor - minStubPx);
+  }
+  if (loLimit > hiLimit) return { movable: false, loLimit: 0, hiLimit: 0 };
+  return { movable: true, loLimit: Math.min(loLimit, curCoord), hiLimit: Math.max(hiLimit, curCoord) };
+}
+
+function evaluateSegmentCrossingsAt(
+  routes: readonly Point[][],
+  routeIdx: number,
+  segIdx: number,
+  isHoriz: boolean,
+  coord: number,
+  spanLo: number,
+  spanHi: number,
+  obstacles: readonly BlockNudgeObstacle[],
+  minParallelGap: number,
+): { ok: boolean; count: number; minScore: number } {
+  let count = 0;
+  let minScore = Infinity;
+
+  for (let r = 0; r < routes.length; r++) {
+    const pts = routes[r]!;
+    for (let i = 0; i < pts.length - 1; i++) {
+      if (r === routeIdx && Math.abs(i - segIdx) <= 1) continue;
+      const p1 = pts[i]!;
+      const p2 = pts[i + 1]!;
+      const otherHoriz = Math.abs(p1.y - p2.y) < 0.5;
+      const otherVert = Math.abs(p1.x - p2.x) < 0.5;
+      if (!otherHoriz && !otherVert) continue;
+
+      if (otherHoriz === isHoriz) {
+        // Reject if too close to an overlapping parallel wire
+        const oCoord = isHoriz ? (p1.y + p2.y) / 2 : (p1.x + p2.x) / 2;
+        if (Math.abs(oCoord - coord) < minParallelGap) {
+          const oLo = isHoriz ? Math.min(p1.x, p2.x) : Math.min(p1.y, p2.y);
+          const oHi = isHoriz ? Math.max(p1.x, p2.x) : Math.max(p1.y, p2.y);
+          if (spanLo < oHi + 1 && oLo < spanHi + 1) {
+            return { ok: false, count: 0, minScore: -Infinity };
+          }
+        }
+        continue;
+      }
+
+      // Perpendicular segment: check if it crosses our segment at `coord`
+      if (isHoriz) {
+        const vx = (p1.x + p2.x) / 2;
+        const vy1 = Math.min(p1.y, p2.y);
+        const vy2 = Math.max(p1.y, p2.y);
+        if (vx > spanLo + 1 && vx < spanHi - 1 && coord > vy1 + 1 && coord < vy2 - 1) {
+          count++;
+          const obs = minObstacleDistAt(vx, coord, obstacles).dist;
+          const endDist = Math.min(vx - spanLo, spanHi - vx, coord - vy1, vy2 - coord);
+          const sc = Math.min(obs, endDist);
+          if (sc < minScore) minScore = sc;
+        }
+      } else {
+        const hy = (p1.y + p2.y) / 2;
+        const hx1 = Math.min(p1.x, p2.x);
+        const hx2 = Math.max(p1.x, p2.x);
+        if (hy > spanLo + 1 && hy < spanHi - 1 && coord > hx1 + 1 && coord < hx2 - 1) {
+          count++;
+          const obs = minObstacleDistAt(coord, hy, obstacles).dist;
+          const endDist = Math.min(hy - spanLo, spanHi - hy, coord - hx1, hx2 - coord);
+          const sc = Math.min(obs, endDist);
+          if (sc < minScore) minScore = sc;
+        }
+      }
+    }
+  }
+
+  return { ok: true, count, minScore };
+}
+
+/**
+ * Post-nudging pass that inspects orthogonal crossing points (where line-jump
+ * bumps appear) and shifts movable crossing segments away from nearby box edges
+ * or connection bends whenever safe clearance exists.
+ */
+export function nudgeCrossingClearance(
+  routes: Point[][],
+  obstacles: readonly BlockNudgeObstacle[],
+  options: {
+    crossingClearance?: number;
+    minStubPx?: number;
+    minParallelGap?: number;
+    routeConstraints?: readonly BlockNudgeRouteConstraint[];
+    validateRoute?: (routeIdx: number, candidate: readonly Point[]) => boolean;
+  } = {},
+): boolean {
+  const desired = options.crossingClearance ?? 13;
+  if (desired <= 0 || routes.length < 2) return false;
+  const minStubPx = options.minStubPx ?? 6;
+  const minParallelGap = options.minParallelGap ?? Math.min(8, Math.max(4, desired * 0.6));
+  const constraints = options.routeConstraints;
+  const validateRoute = options.validateRoute;
+
+  const tryShiftSegment = (
+    routeIdx: number,
+    segIdx: number,
+    isHoriz: boolean,
+    candidates: readonly number[],
+  ): boolean => {
+    const pts = routes[routeIdx]!;
+    const bounds = isSegmentMovableAndBounded(pts, segIdx, isHoriz, constraints?.[routeIdx], minStubPx);
+    if (!bounds.movable) return false;
+
+    const pA = pts[segIdx]!;
+    const pB = pts[segIdx + 1]!;
+    const curCoord = isHoriz ? (pA.y + pB.y) / 2 : (pA.x + pB.x) / 2;
+    const spanLo = isHoriz ? Math.min(pA.x, pB.x) : Math.min(pA.y, pB.y);
+    const spanHi = isHoriz ? Math.max(pA.x, pB.x) : Math.max(pA.y, pB.y);
+    const before = evaluateSegmentCrossingsAt(
+      routes,
+      routeIdx,
+      segIdx,
+      isHoriz,
+      curCoord,
+      spanLo,
+      spanHi,
+      obstacles,
+      0,
+    );
+
+    let bestCoord: number | null = null;
+    let bestScore = before.minScore;
+    let bestCandidate: Point[] | null = null;
+
+    for (const rawTarget of candidates) {
+      if (!Number.isFinite(rawTarget)) continue;
+      const coord = Math.round(rawTarget * 2) / 2;
+      if (Math.abs(coord - curCoord) < 1) continue;
+      if (coord < bounds.loLimit || coord > bounds.hiLimit) continue;
+
+      // Keep adjacent perpendicular segments non-degenerate (>= 1px)
+      const prevPt = pts[segIdx - 1]!;
+      const nextPt = pts[segIdx + 2]!;
+      const prevAxis = isHoriz ? prevPt.y : prevPt.x;
+      const nextAxis = isHoriz ? nextPt.y : nextPt.x;
+      if (Math.abs(coord - prevAxis) < 1 || Math.abs(coord - nextAxis) < 1) continue;
+
+      const after = evaluateSegmentCrossingsAt(
+        routes,
+        routeIdx,
+        segIdx,
+        isHoriz,
+        coord,
+        spanLo,
+        spanHi,
+        obstacles,
+        minParallelGap,
+      );
+      if (!after.ok) continue;
+      if (after.count > before.count) continue;
+      // Require meaningful clearance improvement (or eliminating the crossing altogether)
+      const improved = after.count < before.count || after.minScore > bestScore + 1.25;
+      if (!improved) continue;
+
+      const cand = pts.slice();
+      if (isHoriz) {
+        cand[segIdx] = { x: pA.x, y: coord };
+        cand[segIdx + 1] = { x: pB.x, y: coord };
+      } else {
+        cand[segIdx] = { x: coord, y: pA.y };
+        cand[segIdx + 1] = { x: coord, y: pB.y };
+      }
+      if (validateRoute && !validateRoute(routeIdx, cand)) continue;
+
+      bestCoord = coord;
+      bestScore = after.count < before.count ? Infinity : after.minScore;
+      bestCandidate = cand;
+    }
+
+    if (bestCoord !== null && bestCandidate) {
+      routes[routeIdx] = bestCandidate;
+      return true;
+    }
+    return false;
+  };
+
+  let anyMoved = false;
+  for (let pass = 0; pass < 2; pass++) {
+    let passMoved = false;
+    for (let rA = 0; rA < routes.length; rA++) {
+      const ptsA = routes[rA]!;
+      for (let iA = 0; iA < ptsA.length - 1; iA++) {
+        const a1 = ptsA[iA]!;
+        const a2 = ptsA[iA + 1]!;
+        const aHoriz = Math.abs(a1.y - a2.y) < 0.5;
+        const aVert = Math.abs(a1.x - a2.x) < 0.5;
+        if (!aHoriz && !aVert) continue;
+
+        for (let rB = rA + 1; rB < routes.length; rB++) {
+          const ptsB = routes[rB]!;
+          for (let iB = 0; iB < ptsB.length - 1; iB++) {
+            const b1 = ptsB[iB]!;
+            const b2 = ptsB[iB + 1]!;
+            const bHoriz = Math.abs(b1.y - b2.y) < 0.5;
+            const bVert = Math.abs(b1.x - b2.x) < 0.5;
+            if (aHoriz === bHoriz || (!bHoriz && !bVert)) continue;
+
+            const hRoute = aHoriz ? rA : rB;
+            const hIdx = aHoriz ? iA : iB;
+            const vRoute = aHoriz ? rB : rA;
+            const vIdx = aHoriz ? iB : iA;
+            const h1 = routes[hRoute]![hIdx]!;
+            const h2 = routes[hRoute]![hIdx + 1]!;
+            const v1 = routes[vRoute]![vIdx]!;
+            const v2 = routes[vRoute]![vIdx + 1]!;
+
+            const hy = (h1.y + h2.y) / 2;
+            const hx1 = Math.min(h1.x, h2.x);
+            const hx2 = Math.max(h1.x, h2.x);
+            const vx = (v1.x + v2.x) / 2;
+            const vy1 = Math.min(v1.y, v2.y);
+            const vy2 = Math.max(v1.y, v2.y);
+
+            if (!(vx > hx1 + 1 && vx < hx2 - 1 && hy > vy1 + 1 && hy < vy2 - 1)) continue;
+
+            const obsInfo = minObstacleDistAt(vx, hy, obstacles);
+            const hEndDist = Math.min(vx - hx1, hx2 - vx);
+            const vEndDist = Math.min(hy - vy1, vy2 - hy);
+            const score = Math.min(obsInfo.dist, hEndDist, vEndDist);
+            if (score >= desired) continue;
+
+            const hTargets: number[] = [];
+            const vTargets: number[] = [];
+
+            if (obsInfo.nearest && obsInfo.dist < desired) {
+              const o = obsInfo.nearest;
+              if (hy <= o.y + o.h / 2) {
+                hTargets.push(o.y - desired, o.y - desired - 4);
+              } else {
+                hTargets.push(o.y + o.h + desired, o.y + o.h + desired + 4);
+              }
+              if (vx <= o.x + o.w / 2) {
+                vTargets.push(o.x - desired, o.x - desired - 4);
+              } else {
+                vTargets.push(o.x + o.w + desired, o.x + o.w + desired + 4);
+              }
+            }
+            if (vEndDist < desired) {
+              const vMid = (vy1 + vy2) / 2;
+              if (hy - vy1 < desired) hTargets.push(Math.min(vy1 + desired, vMid));
+              if (vy2 - hy < desired) hTargets.push(Math.max(vy2 - desired, vMid));
+              hTargets.push(vMid);
+            }
+            if (hEndDist < desired) {
+              const hMid = (hx1 + hx2) / 2;
+              if (vx - hx1 < desired) vTargets.push(Math.min(hx1 + desired, hMid));
+              if (hx2 - vx < desired) vTargets.push(Math.max(hx2 - desired, hMid));
+              vTargets.push(hMid);
+            }
+
+            if (
+              (hTargets.length > 0 && tryShiftSegment(hRoute, hIdx, true, hTargets)) ||
+              (vTargets.length > 0 && tryShiftSegment(vRoute, vIdx, false, vTargets))
+            ) {
+              passMoved = true;
+              anyMoved = true;
+            }
+          }
+        }
+      }
+    }
+    if (!passMoved) break;
+  }
+
+  return anyMoved;
+}
+
 /**
  * Applies Miklós Maróti / `webgme/autorouter`-style bracket/block equal-spacing
- * and crossing-swap passes across all orthogonal routes in place.
+ * and crossing-swap passes across all orthogonal routes in place, followed by
+ * crossing-clearance nudging away from box edges and connection bends.
  */
 export function blockEqualSpaceRoutes(
   routes: Point[][],
@@ -888,6 +1232,7 @@ export function blockEqualSpaceRoutes(
   const wallMargin = options.wallMargin ?? 2;
   const minStubPx = options.minStubPx ?? 6;
   const maxIterations = options.maxIterations ?? 3;
+  const crossingClearance = options.crossingClearance ?? 13;
   const constraints = options.routeConstraints;
   const validateRoute = options.validateRoute;
 
@@ -922,5 +1267,15 @@ export function blockEqualSpaceRoutes(
     const hChanged = runAxis(true, allowSwitch);
     const vChanged = runAxis(false, allowSwitch);
     if (!hChanged && !vChanged) break;
+  }
+
+  if (crossingClearance > 0 && routes.length >= 2) {
+    nudgeCrossingClearance(routes, obstacles, {
+      crossingClearance,
+      minStubPx,
+      minParallelGap: Math.min(8, Math.max(4, Math.floor(smallGap * 0.65))),
+      routeConstraints: constraints,
+      validateRoute,
+    });
   }
 }

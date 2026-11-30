@@ -102,38 +102,56 @@ export function pointsToSvgPath(points: readonly Point[], options: PathBuildOpti
     const len = Math.hypot(dx, dy);
     if (len < 0.001) continue;
 
-    // Emit jump-crossing arcs along this segment if any
+    // Reserve space at start/end of this segment for corner rounding arcs so jump bumps never overlap corners
+    let startReserve = 0;
+    if (cornerR > 0 && i > 0) {
+      const prevLen = Math.hypot(p0.x - points[i - 1]!.x, p0.y - points[i - 1]!.y);
+      const rPrev = Math.min(cornerR, prevLen / 2, len / 2);
+      if (rPrev > 0.5) startReserve = rPrev;
+    }
+    let endReserve = 0;
+    if (cornerR > 0 && i < points.length - 2) {
+      const p2 = points[i + 2]!;
+      const nextLen = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      const rNext = Math.min(cornerR, len / 2, nextLen / 2);
+      if (rNext > 0.5) endReserve = rNext;
+    }
+
+    // Emit jump-crossing arcs along this segment if any (skipping any arc that would clip a corner or overlap another bump)
     const segCrossings = crossingsBySeg.get(i);
-    if (segCrossings && segCrossings.length > 0 && len > jumpR * 3) {
+    if (segCrossings && segCrossings.length > 0 && len > jumpR * 2 + startReserve + endReserve) {
       const ux = dx / len;
       const uy = dy / len;
-      const sorted = [...segCrossings].sort(
-        (a, b) => Math.hypot(a.x - p0.x, a.y - p0.y) - Math.hypot(b.x - p0.x, b.y - p0.y),
-      );
-      for (const c of sorted) {
+      const sorted = [...segCrossings]
+        .map((c) => ({ c, dist: Math.hypot(c.x - p0.x, c.y - p0.y) }))
+        .sort((a, b) => a.dist - b.dist);
+      let cursorDist = startReserve;
+      const maxEndDist = len - endReserve;
+      for (const { c, dist } of sorted) {
+        if (dist - jumpR < cursorDist - 0.01 || dist + jumpR > maxEndDist + 0.01) {
+          continue;
+        }
         const beforeX = c.x - ux * jumpR;
         const beforeY = c.y - uy * jumpR;
         const afterX = c.x + ux * jumpR;
         const afterY = c.y + uy * jumpR;
         cmds.push(`L ${beforeX} ${beforeY}`);
         cmds.push(`A ${jumpR} ${jumpR} 0 0 1 ${afterX} ${afterY}`);
+        cursorDist = dist + jumpR;
       }
     }
 
     // Apply corner rounding if there is a next segment
-    if (cornerR > 0 && i < points.length - 2) {
+    if (endReserve > 0.5 && i < points.length - 2) {
       const p2 = points[i + 2]!;
       const nextLen = Math.hypot(p2.x - p1.x, p2.y - p1.y);
-      const r = Math.min(cornerR, len / 2, nextLen / 2);
-      if (r > 0.5) {
-        const beforeX = p1.x - (dx / len) * r;
-        const beforeY = p1.y - (dy / len) * r;
-        const afterX = p1.x + ((p2.x - p1.x) / nextLen) * r;
-        const afterY = p1.y + ((p2.y - p1.y) / nextLen) * r;
-        cmds.push(`L ${beforeX} ${beforeY}`);
-        cmds.push(`Q ${p1.x} ${p1.y} ${afterX} ${afterY}`);
-        continue;
-      }
+      const beforeX = p1.x - (dx / len) * endReserve;
+      const beforeY = p1.y - (dy / len) * endReserve;
+      const afterX = p1.x + ((p2.x - p1.x) / nextLen) * endReserve;
+      const afterY = p1.y + ((p2.y - p1.y) / nextLen) * endReserve;
+      cmds.push(`L ${beforeX} ${beforeY}`);
+      cmds.push(`Q ${p1.x} ${p1.y} ${afterX} ${afterY}`);
+      continue;
     }
 
     cmds.push(`L ${p1.x} ${p1.y}`);

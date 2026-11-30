@@ -220,6 +220,25 @@ describe('@webgme-viz/routing-core', () => {
     );
     expect(d).toContain(' A 5 5 ');
 
+    // Crossing too close to a rounded corner or overlapping an adjacent jump arc is skipped cleanly
+    const cornerSafe = pointsToSvgPath(
+      [
+        { x: 0, y: 0 },
+        { x: 100, y: 0 },
+        { x: 100, y: 80 },
+      ],
+      {
+        cornerRadius: 6,
+        jumpRadius: 5,
+        crossings: [
+          { x: 40, y: 0, segmentIndex: 0 },
+          { x: 44, y: 0, segmentIndex: 0 }, // overlaps previous jump arc -> skipped
+          { x: 96, y: 0, segmentIndex: 0 }, // clips corner reserve -> skipped
+        ],
+      },
+    );
+    expect(cornerSafe.match(/ A 5 5 /g)?.length).toBe(1);
+
     // Label anchors: empty, single, src, mid, dst
     expect(computeLabelAnchor([])).toEqual({ x: 0, y: 0 });
     expect(computeLabelAnchor([{ x: 10, y: 20 }], 'mid', 2, -4)).toEqual({ x: 12, y: 16 });

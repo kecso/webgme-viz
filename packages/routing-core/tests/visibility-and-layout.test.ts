@@ -11,6 +11,7 @@ import {
   blockEqualSpaceRoutes,
   blockGetF,
   blockGetG,
+  nudgeCrossingClearance,
   packLayoutSnapshot,
   packRoutingSnapshot,
   straightenOrthogonalRoute,
@@ -607,5 +608,109 @@ describe('Pluggable Layout Engines', () => {
     const p7 = engine.layout(packLayoutSnapshot(7, sampleNodes, sampleEdges));
     engine.dispose();
     await expect(p7).rejects.toThrow(/disposed/i);
+  });
+
+  it('nudgeCrossingClearance shifts crossing segments away from box edges, polygon edges, and nearby bends without overlapping parallel wires', () => {
+    // Case 1: Horizontal segment crosses a vertical stub 5px above a box's top face (y=100)
+    const boxObs = [{ idx: 0, x: 100, y: 100, w: 120, h: 80 }];
+    const routes1 = [
+      // Route 0: movable horizontal segment at y=95 crossing x=160
+      [
+        { x: 40, y: 50 },
+        { x: 40, y: 95 },
+        { x: 280, y: 95 },
+        { x: 280, y: 50 },
+      ],
+      // Route 1: vertical wire entering top of box at (160, 100)
+      [
+        { x: 160, y: 20 },
+        { x: 160, y: 100 },
+      ],
+    ];
+    const moved1 = nudgeCrossingClearance(routes1, boxObs, { crossingClearance: 13 });
+    expect(moved1).toBe(true);
+    // Horizontal segment moved upward at least 13px clear of box top y=100
+    expect(routes1[0]![1]!.y).toBeLessThanOrEqual(87);
+    expect(routes1[0]![2]!.y).toBe(routes1[0]![1]!.y);
+
+    // Case 2: Vertical movable segment crosses a horizontal stub 4px left of a polygonal obstacle
+    const polyObs = [
+      {
+        idx: 0,
+        x: 100,
+        y: 100,
+        w: 80,
+        h: 80,
+        poly: [
+          { x: 100, y: 100 },
+          { x: 180, y: 100 },
+          { x: 180, y: 180 },
+          { x: 100, y: 180 },
+        ],
+      },
+    ];
+    const routes2 = [
+      // Route 0: fixed horizontal stub entering left face of polygon
+      [
+        { x: 20, y: 140 },
+        { x: 100, y: 140 },
+      ],
+      // Route 1: movable vertical segment at x=96 (4px from polygon left face x=100)
+      [
+        { x: 50, y: 60 },
+        { x: 96, y: 60 },
+        { x: 96, y: 220 },
+        { x: 50, y: 220 },
+      ],
+    ];
+    const moved2 = nudgeCrossingClearance(routes2, polyObs, { crossingClearance: 13 });
+    expect(moved2).toBe(true);
+    expect(routes2[1]![1]!.x).toBeLessThanOrEqual(87);
+
+    // Case 3: Crossing 4px from a 90-degree bend (no obstacles nearby) shifts inward away from the corner
+    const routes3 = [
+      [
+        { x: 0, y: 40 },
+        { x: 0, y: 104 },
+        { x: 200, y: 104 },
+        { x: 200, y: 40 },
+      ],
+      [
+        { x: 100, y: 100 },
+        { x: 100, y: 200 },
+      ],
+    ];
+    expect(nudgeCrossingClearance(routes3, [], { crossingClearance: 13 })).toBe(true);
+    expect(routes3[0]![1]!.y).toBeGreaterThanOrEqual(113);
+
+    // Case 4: Respects parallel wire spacing & pinned waypoints (does not move onto another horizontal wire)
+    const routes4 = [
+      [
+        { x: 40, y: 50 },
+        { x: 40, y: 95 },
+        { x: 280, y: 95 },
+        { x: 280, y: 50 },
+      ],
+      [
+        { x: 160, y: 20 },
+        { x: 160, y: 100 },
+      ],
+      // Blocking parallel wire occupying y=86 right where route 0 would want to shift
+      [
+        { x: 40, y: 86 },
+        { x: 280, y: 86 },
+      ],
+    ];
+    nudgeCrossingClearance(routes4, boxObs, {
+      crossingClearance: 13,
+      minParallelGap: 8,
+      routeConstraints: [{ pinnedPoints: [{ x: 40, y: 95 }] }, {}, {}],
+    });
+    // Pinned route 0 must stay untouched
+    expect(routes4[0]![1]!.y).toBe(95);
+
+    // Disabled / trivial input returns false cleanly
+    expect(nudgeCrossingClearance([], boxObs)).toBe(false);
+    expect(nudgeCrossingClearance(routes1, boxObs, { crossingClearance: 0 })).toBe(false);
   });
 });
