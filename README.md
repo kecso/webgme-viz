@@ -32,6 +32,7 @@ A compact, framework-agnostic, **pure-SVG visualization engine** refreshing WebG
 
 ## Documentation
 
+- [`docs/BUILDING_A_WEBGME_APP.md`](docs/BUILDING_A_WEBGME_APP.md): **Start here.** Architecture overview and step-by-step guide for composing `<gme-app>`, editors, flavors, and UI components into a fully functioning WebGME client UI (layers, context protocol, events, multi-editor/multi-app patterns, classic embedding, and integrator-owned gaps).
 - [`docs/HOW_TO_BUILD_A_FLAVOR.md`](docs/HOW_TO_BUILD_A_FLAVOR.md): Step-by-step tutorial for authoring a custom WebGME flavor (scope, shapes, structured schema-form actions, SVG action/click links, context menus, and testing).
 - [`docs/UI_COMPONENTS_GUIDE.md`](docs/UI_COMPONENTS_GUIDE.md): Configurable standalone Web Components (`<gme-property-editor>`, `<gme-create-widget>`, `<gme-object-browser>`, `<gme-toolbar>` + `ToolbarRegistry` & global function houses) and canvas multi-selection roadmap note.
 - [`docs/SVG_PORTS_AND_SHAPES_GUIDE.md`](docs/SVG_PORTS_AND_SHAPES_GUIDE.md): Reference for Tier 1/2/3 dynamic SVG shapes, fixed/dynamic ports, `PortLayoutRules`, and overflow policies.

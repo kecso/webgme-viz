@@ -1,5 +1,7 @@
 # Standalone Configurable UI Component Packages
 
+> For how these components fit together into a complete WebGME client UI, see **[Building a WebGME Client UI from Components](BUILDING_A_WEBGME_APP.md)**. This page is the per-component reference.
+
 Each WebGME UI component is organized as its own **publishable npm workspace package** with:
 1. Its pure headless TypeScript core (`core.ts`),
 2. Its framework-agnostic Web Component (`element.ts`), and
