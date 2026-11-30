@@ -1,7 +1,10 @@
 import '@webgme-viz/diagram-canvas/themes/webgme-classic.css';
 import {
+  defineAppElement,
+  type GmeAppElement,
+} from '@webgme-viz/app';
+import {
   defineCreateWidgetElement,
-  wireCreateWidget,
   type GmeCreateWidgetElement,
 } from '@webgme-viz/create-widget';
 import {
@@ -16,14 +19,9 @@ import {
   type SceneNode,
 } from '@webgme-viz/diagram-core';
 import { DEFAULT_META_SHEET_ID, createMetaEditorFlavor } from '@webgme-viz/flavor-meta';
-import {
-  defineObjectBrowserElement,
-  wireObjectBrowser,
-  type GmeObjectBrowserElement,
-} from '@webgme-viz/object-browser';
+import { defineObjectBrowserElement } from '@webgme-viz/object-browser';
 import {
   definePropertyEditorElement,
-  wirePropertyEditor,
   type GmePropertyEditorElement,
 } from '@webgme-viz/property-editor';
 import {
@@ -43,10 +41,7 @@ import {
 } from '@webgme-viz/svg-shapes';
 import {
   createGlobalFunctionHouse,
-  createMultiEditorToolbarCoordinator,
   defineToolbarElement,
-  getGlobalToolbarRegistry,
-  wireToolbar,
   type GmeToolbarElement,
 } from '@webgme-viz/toolbar';
 import {
@@ -66,6 +61,7 @@ import {
   type VisualizationFlavor,
 } from '@webgme-viz/visualizer';
 
+defineAppElement();
 defineDiagramCanvasElement();
 definePropertyEditorElement();
 defineCreateWidgetElement();
@@ -1403,17 +1399,23 @@ const metaFlavorWithCreate: VisualizationFlavor = {
   },
 };
 
+const app = document.getElementById('gme-app') as GmeAppElement;
 const canvas = document.getElementById('canvas') as GmeDiagramCanvasElement;
+const canvasMeta = document.getElementById('canvas-meta') as GmeDiagramCanvasElement;
+const editorsMainEl = document.getElementById('editors-main')!;
+const paneSecondaryEl = document.getElementById('pane-secondary')!;
+const splitViewBtn = document.getElementById('split-view-btn') as HTMLButtonElement;
 const mainToolbarEl = document.getElementById('main-toolbar') as GmeToolbarElement;
 const openToolbarBtn = document.getElementById('open-toolbar-btn') as HTMLButtonElement;
 const createDockEl = document.getElementById('create-dock')!;
 const createWidgetEl = document.getElementById('create-widget') as GmeCreateWidgetElement;
-const projectMapEl = document.getElementById('project-map') as GmeObjectBrowserElement;
 const propDockEl = document.getElementById('prop-dock')!;
 const propEditorEl = document.getElementById('prop-editor') as GmePropertyEditorElement;
 
-const toolbarRegistry = getGlobalToolbarRegistry();
-toolbarRegistry.clear();
+// Give <gme-app> the client — all nested components (<gme-toolbar>, <gme-create-widget>,
+// <gme-diagram-canvas>, <gme-property-editor>, <gme-object-browser>) auto-wire via Context Protocol!
+app.client = client;
+const toolbarRegistry = app.toolbarRegistry;
 
 let selectedRouter = 'visibility';
 let selectedDrag: NodeDragMode = 'live';
@@ -1445,77 +1447,48 @@ const visualizer = new WebGMEVisualizer({
   },
 });
 
+const getActiveVisualizer = () => app.workspace.getActiveEditor()?.visualizer ?? visualizer;
+const getActiveCanvas = () =>
+  ((app.workspace.getActiveEditor()?.canvas as GmeDiagramCanvasElement | undefined) ?? canvas);
+
+// Just attach the visualizer to the canvas — <gme-app> automatically registers it,
+// wires the central toolbar, Create Widget, Property Editor, and Project Map!
 canvas.attachVisualizer(visualizer);
 
 const flavorSelectEl = document.getElementById('flavor-select') as HTMLSelectElement;
 let createWidgetModeState: 'panel' | 'popup' = 'panel';
 
-// 1. Wire central Toolbar + Multi-Editor coordinator (supports multiple editors per app)
-const wiredToolbar = wireToolbar({
-  element: mainToolbarEl,
-  registry: toolbarRegistry,
-  mode: 'inplace',
-});
-const editorToolbarCoordinator = createMultiEditorToolbarCoordinator(toolbarRegistry);
-editorToolbarCoordinator.registerEditor('main', visualizer, { priority: 10, activate: true });
-
-// 2. Wire standalone Create Widget (panel or popup, handles canvas 'create-widget' modals)
-const wiredCreateWidget = wireCreateWidget({
-  element: createWidgetEl,
-  mode: 'panel',
-  visualizer,
-  canvases: [canvas],
-  onFocusPanel: () => {
-    createDockEl.classList.remove('popup-host');
-  },
-});
-
-// 3. Wire standalone Property Editor (popup or panel, handles canvas 'property-editor' modals)
-const wiredPropertyEditor = wirePropertyEditor({
-  element: propEditorEl,
-  mode: 'popup',
-  visualizer,
-  canvases: [canvas],
-  onFocusPanel: () => {
-    propDockEl.classList.remove('popup-host');
-  },
-});
-
 const switchFlavor = (value: 'model' | 'meta') => {
   flavorSelectEl.value = value;
+  const activeViz = getActiveVisualizer();
   if (value === 'meta') {
-    visualizer.setFlavor(metaFlavorWithCreate);
-    visualizer.setContext({ activeObjectId: '', activeTabId: DEFAULT_META_SHEET_ID });
+    activeViz.setFlavor(metaFlavorWithCreate);
+    activeViz.setContext({ activeObjectId: '', activeTabId: DEFAULT_META_SHEET_ID });
   } else {
-    visualizer.setFlavor(modelFlavor);
-    visualizer.setContext({ activeObjectId: '/m', activeTabId: null });
+    activeViz.setFlavor(modelFlavor);
+    activeViz.setContext({ activeObjectId: '/m', activeTabId: null });
   }
-  editorToolbarCoordinator.refreshActive();
-  wiredCreateWidget.refresh();
-  wiredPropertyEditor.refresh();
+  const activeEditorId = app.workspace.getState().activeEditorId;
+  if (activeEditorId) app.workspace.setActiveEditor(activeEditorId);
 };
 
-// 4. Wire standalone Object Browser / Project Map (self-registers its toolbar button!)
-const wiredObjectBrowser = wireObjectBrowser({
-  element: projectMapEl,
-  mode: 'popup',
-  visualizer,
-  toolbarRegistry,
-  toolbarButton: {
-    id: 'global:project-map',
-    label: 'Project Map',
-    priority: 18,
-  },
-  onOpenNode: (nodeId) => {
-    if (nodeId === '' || nodeId.startsWith('/meta/')) {
-      switchFlavor('meta');
-    } else if (nodeId === '/m' || nodeId.startsWith('/m/')) {
-      switchFlavor('model');
-    }
-  },
+// Handle Object Browser double-click navigation bubbling up to <gme-app>
+app.onNavigate = (nodeId) => {
+  if (nodeId === '' || nodeId.startsWith('/meta/')) {
+    switchFlavor('meta');
+  } else if (nodeId === '/m' || nodeId.startsWith('/m/')) {
+    switchFlavor('model');
+  }
+};
+
+// Reveal docked sidebars if a panel-mode component requests focus from <gme-app>
+app.addEventListener('gme-panel-focus', (ev) => {
+  const comp = (ev as CustomEvent<{ component?: string }>).detail?.component;
+  if (comp === 'create-widget') createDockEl.classList.remove('popup-host');
+  if (comp === 'property-editor') propDockEl.classList.remove('popup-host');
 });
 
-// 5. Hidden global function houses contributing to the central ToolbarRegistry
+// Hidden global function houses contributing to <gme-app>'s isolated ToolbarRegistry
 const navHouse = createGlobalFunctionHouse(
   toolbarRegistry,
   'global:navigation',
@@ -1528,7 +1501,7 @@ const navHouse = createGlobalFunctionHouse(
       title: 'Create element',
       onClick: () => {
         if (createWidgetModeState === 'popup') {
-          void wiredCreateWidget.openPopup();
+          void createWidgetEl.openPopup();
         } else {
           createDockEl.classList.toggle('popup-host');
         }
@@ -1553,10 +1526,11 @@ const buildRoutingItems = () => [
     ],
     onChange: (val: string) => {
       selectedRouter = val;
-      if (val === 'straight') visualizer.setRouter(new StraightRouter());
-      else if (val === 'bezier') visualizer.setRouter(new BezierRouter());
-      else if (val === 'ortho') visualizer.setRouter(new OrthogonalManhattanRouter());
-      else visualizer.setRouter(new OrthogonalVisibilityRouter());
+      const v = getActiveVisualizer();
+      if (val === 'straight') v.setRouter(new StraightRouter());
+      else if (val === 'bezier') v.setRouter(new BezierRouter());
+      else if (val === 'ortho') v.setRouter(new OrthogonalManhattanRouter());
+      else v.setRouter(new OrthogonalVisibilityRouter());
       routingHouse.update(buildRoutingItems());
     },
   },
@@ -1573,8 +1547,9 @@ const buildRoutingItems = () => [
     ],
     onChange: (val: string) => {
       selectedDrag = val as NodeDragMode;
-      visualizer.setNodeDragMode(selectedDrag);
-      canvas.nodeDragMode = selectedDrag;
+      const v = getActiveVisualizer();
+      v.setNodeDragMode(selectedDrag);
+      getActiveCanvas().nodeDragMode = selectedDrag;
       routingHouse.update(buildRoutingItems());
     },
   },
@@ -1592,7 +1567,7 @@ const buildRoutingItems = () => [
     ],
     onChange: (val: string) => {
       selectedLayout = val;
-      visualizer.setLayoutEngine(getSelectedLayoutEngine());
+      getActiveVisualizer().setLayoutEngine(getSelectedLayoutEngine());
       routingHouse.update(buildRoutingItems());
     },
   },
@@ -1602,8 +1577,9 @@ const buildRoutingItems = () => [
     label: 'Apply Layout',
     group: 'routing',
     onClick: () => {
-      visualizer.setLayoutEngine(getSelectedLayoutEngine());
-      void visualizer.applyLayout({ persist: true });
+      const v = getActiveVisualizer();
+      v.setLayoutEngine(getSelectedLayoutEngine());
+      void v.applyLayout({ persist: true });
     },
   },
 ];
@@ -1623,7 +1599,7 @@ const searchHouse = createGlobalFunctionHouse(
       value: searchQuery,
       onInput: (val: string) => {
         searchQuery = val;
-        visualizer.search(val);
+        getActiveVisualizer().search(val);
       },
     },
   ],
@@ -1641,14 +1617,16 @@ const pluginHouse = createGlobalFunctionHouse(
       group: 'plugins',
       title: 'Example hidden global plugin executor contribution',
       onClick: async () => {
-        const nodes = visualizer.engine.getNodes();
-        const edges = visualizer.engine.getEdges();
-        await canvas.openModal({
+        const v = getActiveVisualizer();
+        const nodes = v.engine.getNodes();
+        const edges = v.engine.getEdges();
+        await getActiveCanvas().openModal({
           kind: 'plugin-report',
           title: 'Plugin Execution Report (Demo)',
           initialData: {
             report: [
-              `Active flavor: ${visualizer.getFlavor().id}`,
+              `Active editor: ${app.workspace.getState().activeEditorId ?? 'canvas'}`,
+              `Active flavor: ${v.getFlavor().id}`,
               `Nodes in view: ${nodes.length}`,
               `Edges in view: ${edges.length}`,
               'Status: OK (contributed by hidden global:plugins house)',
@@ -1677,14 +1655,15 @@ const selectionHouse = createGlobalFunctionHouse(
       group: 'actions',
       title: 'Delete selected nodes/edges (Del)',
       onClick: () => {
-        const sel = visualizer.engine.getSelection();
+        const v = getActiveVisualizer();
+        const sel = v.engine.getSelection();
         if (sel.nodeIds.length === 0 && sel.edgeIds.length === 0) return;
-        visualizer.engine.dispatchIntent({
+        v.engine.dispatchIntent({
           type: 'deleteSelection',
           nodeIds: [...sel.nodeIds],
           edgeIds: [...sel.edgeIds],
         });
-        visualizer.engine.setSelection([], []);
+        v.engine.setSelection([], []);
       },
     },
     {
@@ -1693,7 +1672,7 @@ const selectionHouse = createGlobalFunctionHouse(
       label: 'Export SVG',
       group: 'actions',
       onClick: () => {
-        const svgStr = canvas.exportSvg({ title: 'webgme-viz-diagram' });
+        const svgStr = getActiveCanvas().exportSvg({ title: 'webgme-viz-diagram' });
         const blob = new Blob([svgStr], { type: 'image/svg+xml' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
@@ -1716,9 +1695,9 @@ const buildStatusItems = () => [
     checked: showMetricsBadge,
     onChange: (checked: boolean) => {
       showMetricsBadge = checked;
-      toolbarRegistry.configure({
+      app.toolbarConfig = {
         hiddenIds: showMetricsBadge ? [] : ['global:metrics-badge'],
-      });
+      };
       updateStatusHouse();
     },
   },
@@ -1738,13 +1717,47 @@ function updateStatusHouse(): void {
 }
 
 // Keep references live
-void wiredObjectBrowser;
 void navHouse;
 void searchHouse;
 void pluginHouse;
 void selectionHouse;
 
 visualizer.start();
+
+// ---- Split View (2 concurrent editors inside one <gme-app>) ----
+let metaVisualizer: WebGMEVisualizer | null = null;
+let splitEnabled = false;
+splitViewBtn.addEventListener('click', () => {
+  splitEnabled = !splitEnabled;
+  editorsMainEl.classList.toggle('split', splitEnabled);
+  paneSecondaryEl.classList.toggle('hidden', !splitEnabled);
+  splitViewBtn.textContent = splitEnabled ? 'Single View (1 Editor)' : 'Split View (2 Editors)';
+
+  if (splitEnabled) {
+    // Ensure primary shows ModelEditor and secondary shows MetaEditor side-by-side
+    visualizer.setFlavor(modelFlavor);
+    visualizer.setContext({ activeObjectId: '/m', activeTabId: null });
+    flavorSelectEl.value = 'model';
+    if (!metaVisualizer) {
+      metaVisualizer = new WebGMEVisualizer({
+        client,
+        flavor: metaFlavorWithCreate,
+        initialContext: { activeObjectId: '', activeTabId: DEFAULT_META_SHEET_ID },
+        router: new OrthogonalVisibilityRouter(),
+        layoutEngine: new LayeredDagLayoutEngine(),
+        onRouteMetrics(m) {
+          statusBadgeText = `meta · ${m.routerId} · ${m.edgeCount}e · ${m.durationMs.toFixed(1)}ms`;
+          updateStatusHouse();
+        },
+      });
+      canvasMeta.attachVisualizer(metaVisualizer);
+      metaVisualizer.start();
+    }
+    app.workspace.setActiveEditor('canvas');
+  } else {
+    app.workspace.setActiveEditor('canvas');
+  }
+});
 
 // ---- Wire Component Placement Mode Selectors ----
 
@@ -1755,15 +1768,15 @@ flavorSelectEl.addEventListener('change', () => {
 // Toolbar Inplace vs Popup
 document.getElementById('toolbar-mode-select')!.addEventListener('change', (ev) => {
   const mode = (ev.target as HTMLSelectElement).value === 'popup' ? 'popup' : 'inplace';
-  wiredToolbar.setMode(mode);
+  mainToolbarEl.mode = mode;
   openToolbarBtn.classList.toggle('hidden', mode !== 'popup');
 });
-openToolbarBtn.addEventListener('click', () => wiredToolbar.toggle());
+openToolbarBtn.addEventListener('click', () => mainToolbarEl.toggle());
 
 // Create Widget Docked Panel vs Popup
 const applyCreateMode = (mode: 'panel' | 'popup') => {
   createWidgetModeState = mode;
-  wiredCreateWidget.setMode(mode);
+  createWidgetEl.mode = mode;
   createDockEl.classList.toggle('popup-host', mode === 'popup');
 };
 applyCreateMode('panel');
@@ -1773,7 +1786,7 @@ document.getElementById('create-mode-select')!.addEventListener('change', (ev) =
 
 // Property Editor Popup vs Docked Panel
 const applyPropertyEditorMode = (mode: 'popup' | 'panel') => {
-  wiredPropertyEditor.setMode(mode);
+  propEditorEl.mode = mode;
   propDockEl.classList.toggle('popup-host', mode === 'popup');
 };
 applyPropertyEditorMode('popup');

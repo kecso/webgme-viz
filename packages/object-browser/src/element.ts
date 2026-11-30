@@ -1,5 +1,11 @@
 import { dragSession, writeDragPayload } from '@webgme-viz/diagram-core';
-import type { GmeClientLike, WebGMEVisualizer } from '@webgme-viz/visualizer';
+import {
+  GME_WORKSPACE_CONTEXT,
+  requestContext,
+  type GmeClientLike,
+  type GmeWorkspaceStore,
+  type WebGMEVisualizer,
+} from '@webgme-viz/visualizer';
 import {
   buildObjectTree,
   filterObjectTree,
@@ -168,19 +174,99 @@ export class GmeObjectBrowserElement extends BaseHTMLElement {
     });
   }
 
+  private workspace: GmeWorkspaceStore | null = null;
+  private unsubWorkspaceContext: (() => void) | null = null;
+  private unsubWorkspaceState: (() => void) | null = null;
+  private unsubWorkspaceToolbar: (() => void) | null = null;
+
   connectedCallback(): void {
     const attr = this.getAttribute('mode');
     if (attr === 'popup' || attr === 'panel') this._mode = attr;
     else this.setAttribute('mode', this._mode);
+    if (this.getAttribute('auto-wire') !== 'false') {
+      this.unsubWorkspaceContext?.();
+      this.unsubWorkspaceContext = requestContext(
+        this,
+        GME_WORKSPACE_CONTEXT,
+        (ws) => this.bindWorkspace(ws),
+        true,
+      );
+    }
     this.render();
   }
 
   disconnectedCallback(): void {
+    this.unsubWorkspaceContext?.();
+    this.unsubWorkspaceContext = null;
+    this.unbindWorkspace();
     this.detachVisualizer();
     if (this.keydownHandler) {
       window.removeEventListener('keydown', this.keydownHandler);
       this.keydownHandler = null;
     }
+  }
+
+  private bindWorkspace(ws: GmeWorkspaceStore): void {
+    if (this.workspace === ws) return;
+    this.unbindWorkspace();
+    this.workspace = ws;
+
+    const syncFromWorkspace = () => {
+      const active = ws.getActiveEditor();
+      if (active) {
+        if (this.visualizer !== active.visualizer) {
+          this.attachVisualizer(active.visualizer);
+        } else {
+          this.render();
+        }
+      } else {
+        const c = ws.getClient();
+        if (c !== this.client) this.setClient(c);
+      }
+    };
+
+    this.unsubWorkspaceState = ws.subscribe(() => syncFromWorkspace());
+
+    const tbReg = ws.getToolbarRegistry();
+    if (tbReg && this.getAttribute('toolbar-button') !== 'false') {
+      const label = this.getAttribute('toolbar-label') ?? 'Project Map';
+      this.unsubWorkspaceToolbar = tbReg.registerSource(
+        'component:object-browser',
+        [
+          {
+            id: 'global:project-map',
+            kind: 'button',
+            label,
+            title: 'Open Object Browser / Project Map',
+            group: 'navigation',
+            onClick: () => {
+              if (this._mode === 'popup') {
+                this.openPopup();
+              } else {
+                this.dispatchEvent(
+                  new CustomEvent('gme-panel-focus', {
+                    detail: { component: 'object-browser' },
+                    bubbles: true,
+                    composed: true,
+                  }),
+                );
+              }
+            },
+          },
+        ],
+        { priority: 18 },
+      );
+    }
+
+    syncFromWorkspace();
+  }
+
+  private unbindWorkspace(): void {
+    this.unsubWorkspaceToolbar?.();
+    this.unsubWorkspaceToolbar = null;
+    this.unsubWorkspaceState?.();
+    this.unsubWorkspaceState = null;
+    this.workspace = null;
   }
 
   attributeChangedCallback(name: string, _old: string | null, val: string | null): void {

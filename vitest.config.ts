@@ -13,6 +13,7 @@ export default defineConfig({
       '@webgme-viz/create-widget': resolve(__dirname, 'packages/create-widget/src/index.ts'),
       '@webgme-viz/object-browser': resolve(__dirname, 'packages/object-browser/src/index.ts'),
       '@webgme-viz/toolbar': resolve(__dirname, 'packages/toolbar/src/index.ts'),
+      '@webgme-viz/app': resolve(__dirname, 'packages/app/src/index.ts'),
       '@webgme-viz/flavor-model': resolve(__dirname, 'packages/flavor-model/src/index.ts'),
       '@webgme-viz/flavor-meta': resolve(__dirname, 'packages/flavor-meta/src/index.ts'),
       '@webgme-viz/shape-engine-ejs': resolve(__dirname, 'packages/shape-engine-ejs/src/index.ts'),

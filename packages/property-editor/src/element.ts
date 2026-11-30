@@ -1,9 +1,12 @@
-import type {
-  GmeClientLike,
-  PropertyEditorConfig,
-  PropertyEditorMode,
-  PropertyGroup,
-  WebGMEVisualizer,
+import {
+  GME_WORKSPACE_CONTEXT,
+  requestContext,
+  type GmeClientLike,
+  type GmeWorkspaceStore,
+  type PropertyEditorConfig,
+  type PropertyEditorMode,
+  type PropertyGroup,
+  type WebGMEVisualizer,
 } from '@webgme-viz/visualizer';
 import {
   ALL_PROPERTY_GROUPS,
@@ -379,6 +382,11 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
     });
   }
 
+  private workspace: GmeWorkspaceStore | null = null;
+  private unsubWorkspaceContext: (() => void) | null = null;
+  private unsubWorkspaceState: (() => void) | null = null;
+  private unsubWorkspaceModal: (() => void) | null = null;
+
   connectedCallback(): void {
     const modeAttr = this.getAttribute('mode');
     if (modeAttr === 'popup' || modeAttr === 'panel') {
@@ -386,15 +394,93 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
     } else {
       this.setAttribute('mode', this._mode);
     }
+    if (this.getAttribute('auto-wire') !== 'false') {
+      this.unsubWorkspaceContext?.();
+      this.unsubWorkspaceContext = requestContext(
+        this,
+        GME_WORKSPACE_CONTEXT,
+        (ws) => this.bindWorkspace(ws),
+        true,
+      );
+    }
     this.render();
   }
 
   disconnectedCallback(): void {
+    this.unsubWorkspaceContext?.();
+    this.unsubWorkspaceContext = null;
+    this.unbindWorkspace();
     this.detachVisualizer();
     if (this.keydownHandler) {
       window.removeEventListener('keydown', this.keydownHandler);
       this.keydownHandler = null;
     }
+  }
+
+  private bindWorkspace(ws: GmeWorkspaceStore): void {
+    if (this.workspace === ws) return;
+    this.unbindWorkspace();
+    this.workspace = ws;
+
+    const syncFromWorkspace = () => {
+      const active = ws.getActiveEditor();
+      if (active) {
+        if (this.visualizer !== active.visualizer) {
+          this.attachVisualizer(active.visualizer, {
+            followSelection: this._mode === 'panel',
+            fallbackToActiveObject: this._mode === 'panel',
+          });
+        } else if (this._mode === 'panel') {
+          this.render();
+        }
+      } else {
+        const c = ws.getClient();
+        if (c !== this.client) this.setClient(c);
+      }
+    };
+
+    this.unsubWorkspaceState = ws.subscribe(() => syncFromWorkspace());
+    this.unsubWorkspaceModal = ws.registerModalHandler('property-editor', async (req, meta) => {
+      const rawIds = req.initialData?.['nodeIds'];
+      const nodeIds = Array.isArray(rawIds)
+        ? rawIds.map(String)
+        : [req.nodeId ?? req.edgeId].filter((x): x is string => Boolean(x));
+      const groups = Array.isArray(req.initialData?.['groups'])
+        ? (req.initialData['groups'] as PropertyGroup[])
+        : undefined;
+      const hostViz = meta.host?.getVisualizer?.() ?? ws.getActiveEditor()?.visualizer ?? null;
+
+      if (this._mode === 'panel') {
+        if (hostViz && hostViz !== this.visualizer) {
+          this.attachVisualizer(hostViz, { followSelection: true, fallbackToActiveObject: true });
+        }
+        this.setNodeIds(nodeIds);
+        this.dispatchEvent(
+          new CustomEvent('gme-panel-focus', {
+            detail: { component: 'property-editor', nodeIds },
+            bubbles: true,
+            composed: true,
+          }),
+        );
+        return null;
+      }
+
+      if (hostViz) {
+        this.attachVisualizer(hostViz, { followSelection: false, fallbackToActiveObject: false });
+      }
+      await this.openForNodes(nodeIds, { groups });
+      return null;
+    });
+
+    syncFromWorkspace();
+  }
+
+  private unbindWorkspace(): void {
+    this.unsubWorkspaceModal?.();
+    this.unsubWorkspaceModal = null;
+    this.unsubWorkspaceState?.();
+    this.unsubWorkspaceState = null;
+    this.workspace = null;
   }
 
   attributeChangedCallback(name: string, _oldVal: string | null, newVal: string | null): void {
@@ -403,6 +489,12 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
       if (newVal === 'panel') {
         this.isOpen = false;
         this.containerEl.classList.remove('open');
+      }
+      if (this.workspace && this.visualizer) {
+        this.attachVisualizer(this.visualizer, {
+          followSelection: newVal === 'panel',
+          fallbackToActiveObject: newVal === 'panel',
+        });
       }
       this.render();
     } else if (name === 'groups' && newVal) {
@@ -423,6 +515,12 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
   set mode(value: PropertyEditorMode) {
     this._mode = value;
     this.setAttribute('mode', value);
+    if (this.workspace && this.visualizer) {
+      this.attachVisualizer(this.visualizer, {
+        followSelection: value === 'panel',
+        fallbackToActiveObject: value === 'panel',
+      });
+    }
     this.render();
   }
 

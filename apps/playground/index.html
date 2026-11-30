@@ -78,7 +78,44 @@
       }
       aside.prop-dock.popup-host { width: 0; border: none; overflow: visible; }
       aside.prop-dock gme-property-editor { height: 100%; }
-      main { position: relative; overflow: hidden; }
+      main {
+        position: relative;
+        overflow: hidden;
+        display: grid;
+        grid-template-columns: 1fr;
+      }
+      main.split {
+        grid-template-columns: 1fr 1fr;
+        gap: 2px;
+        background: #cbd5e1;
+      }
+      .editor-pane {
+        position: relative;
+        min-width: 0;
+        min-height: 0;
+        background: #ffffff;
+        display: flex;
+        flex-direction: column;
+      }
+      .editor-pane.hidden { display: none; }
+      .editor-pane-bar {
+        display: none;
+        padding: 4px 10px;
+        font-size: 11px;
+        font-weight: 600;
+        color: #475569;
+        background: #f8fafc;
+        border-bottom: 1px solid #e2e8f0;
+      }
+      main.split .editor-pane-bar { display: flex; align-items: center; justify-content: space-between; }
+      .editor-pane gme-diagram-canvas {
+        flex: 1;
+        min-height: 0;
+        border: 2px solid transparent;
+      }
+      main.split .editor-pane gme-diagram-canvas[data-gme-active] {
+        border-color: #2563eb;
+      }
     </style>
   </head>
   <body>
@@ -90,6 +127,7 @@
           <option value="meta">MetaEditor</option>
         </select>
       </label>
+      <button id="split-view-btn" type="button" title="Run ModelEditor & MetaEditor side-by-side inside one <gme-app>">Split View (2 Editors)</button>
       <label>Toolbar
         <select id="toolbar-mode-select">
           <option value="inplace">Inplace</option>
@@ -122,27 +160,36 @@
       <button id="add-port-btn" type="button">+ Port</button>
     </header>
 
-    <div class="toolbar-host">
-      <gme-toolbar id="main-toolbar" mode="inplace"></gme-toolbar>
-    </div>
+    <gme-app id="gme-app" project="demo+ControlSystem" branch="master">
+      <div class="toolbar-host">
+        <gme-toolbar id="main-toolbar" mode="inplace"></gme-toolbar>
+      </div>
 
-    <aside id="create-dock" class="create-dock">
-      <gme-create-widget id="create-widget" mode="panel"></gme-create-widget>
-      <p class="hint">
-        • Drag or click items above to create (or switch <strong>Create Widget</strong> to <em>Popup</em> and right-click canvas).<br/>
-        • Click <strong>Project Map</strong> on the toolbar to browse the object hierarchy.<br/>
-        • Right-click any node/edge → <em>Properties...</em> (ModelEditor hides the <em>Meta</em> tab by default).
-      </p>
-    </aside>
+      <aside id="create-dock" class="create-dock">
+        <gme-create-widget id="create-widget" mode="panel"></gme-create-widget>
+        <p class="hint">
+          • All components below auto-wire via <strong>&lt;gme-app&gt;</strong> W3C Context Protocol.<br/>
+          • Try <strong>Split View (2 Editors)</strong> and click between panes to watch Toolbar, Create Widget &amp; Properties follow focus.<br/>
+          • Click <strong>Project Map</strong> on the toolbar to browse the hierarchy.
+        </p>
+      </aside>
 
-    <main>
-      <gme-diagram-canvas id="canvas"></gme-diagram-canvas>
-      <gme-object-browser id="project-map" mode="popup"></gme-object-browser>
-    </main>
+      <main id="editors-main">
+        <div class="editor-pane" id="pane-primary">
+          <div class="editor-pane-bar"><span>Pane 1 · ModelEditor</span><span>Click to focus</span></div>
+          <gme-diagram-canvas id="canvas"></gme-diagram-canvas>
+        </div>
+        <div class="editor-pane hidden" id="pane-secondary">
+          <div class="editor-pane-bar"><span>Pane 2 · MetaEditor</span><span>Click to focus</span></div>
+          <gme-diagram-canvas id="canvas-meta"></gme-diagram-canvas>
+        </div>
+        <gme-object-browser id="project-map" mode="popup"></gme-object-browser>
+      </main>
 
-    <aside id="prop-dock" class="prop-dock popup-host">
-      <gme-property-editor id="prop-editor" mode="popup"></gme-property-editor>
-    </aside>
+      <aside id="prop-dock" class="prop-dock popup-host">
+        <gme-property-editor id="prop-editor" mode="popup"></gme-property-editor>
+      </aside>
+    </gme-app>
 
     <script type="module" src="/src/main.ts"></script>
   </body>

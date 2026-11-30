@@ -26,6 +26,9 @@ importers:
 
   apps/playground:
     dependencies:
+      '@webgme-viz/app':
+        specifier: workspace:*
+        version: link:../../packages/app
       '@webgme-viz/create-widget':
         specifier: workspace:*
         version: link:../../packages/create-widget
@@ -80,6 +83,15 @@ importers:
       '@webgme-viz/svg-shapes':
         specifier: workspace:*
         version: link:../svg-shapes
+      '@webgme-viz/visualizer':
+        specifier: workspace:*
+        version: link:../visualizer
+
+  packages/app:
+    dependencies:
+      '@webgme-viz/toolbar':
+        specifier: workspace:*
+        version: link:../toolbar
       '@webgme-viz/visualizer':
         specifier: workspace:*
         version: link:../visualizer

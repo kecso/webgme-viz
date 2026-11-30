@@ -1,0 +1,25 @@
+{
+  "name": "@webgme-viz/app",
+  "version": "0.1.0",
+  "description": "Declarative <gme-app> WebGME session & workspace context provider (W3C Context Protocol, multi-editor & multi-app safe)",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    }
+  },
+  "dependencies": {
+    "@webgme-viz/toolbar": "workspace:*",
+    "@webgme-viz/visualizer": "workspace:*"
+  },
+  "scripts": {
+    "build": "tsup src/index.ts --format esm,cjs --dts --sourcemap --clean",
+    "typecheck": "tsc --noEmit"
+  }
+}

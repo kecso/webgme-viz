@@ -1,4 +1,8 @@
 import {
+  GME_TOOLBAR_REGISTRY_CONTEXT,
+  requestContext,
+} from '@webgme-viz/visualizer';
+import {
   getGlobalToolbarRegistry,
   type ToolbarConfig,
   type ToolbarItemDescriptor,
@@ -211,15 +215,35 @@ export class GmeToolbarElement extends BaseHTMLElement {
     });
   }
 
+  private explicitRegistry = false;
+  private unsubContext: (() => void) | null = null;
+
   connectedCallback(): void {
     const attr = this.getAttribute('mode');
     if (attr === 'inplace' || attr === 'popup') this._mode = attr;
     else this.setAttribute('mode', this._mode);
+    if (!this.explicitRegistry && this.getAttribute('auto-wire') !== 'false') {
+      this.unsubContext?.();
+      this.unsubContext = requestContext(
+        this,
+        GME_TOOLBAR_REGISTRY_CONTEXT,
+        (reg) => {
+          if (reg && !this.explicitRegistry) {
+            this._registry = reg as ToolbarRegistry;
+            this.subscribeRegistry();
+            this.render();
+          }
+        },
+        true,
+      );
+    }
     this.subscribeRegistry();
     this.render();
   }
 
   disconnectedCallback(): void {
+    this.unsubContext?.();
+    this.unsubContext = null;
     this.unsubRegistry?.();
     this.unsubRegistry = null;
     if (this.keydownHandler) {
@@ -254,6 +278,7 @@ export class GmeToolbarElement extends BaseHTMLElement {
   }
 
   set registry(reg: ToolbarRegistry) {
+    this.explicitRegistry = true;
     this._registry = reg;
     this.subscribeRegistry();
     this.render();

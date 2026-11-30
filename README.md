@@ -27,7 +27,8 @@ A compact, framework-agnostic, **pure-SVG visualization engine** refreshing WebG
 - [`packages/create-widget`](packages/create-widget) (`@webgme-viz/create-widget`): Standalone context-driven `<gme-create-widget>` replacing PartBrowser (`panel`/`popup` + DnD + `wireCreateWidget()`).
 - [`packages/object-browser`](packages/object-browser) (`@webgme-viz/object-browser`): Standalone `<gme-object-browser>` Project Map tree (`panel`/`popup` + live filter + DnD + `wireObjectBrowser()` with optional toolbar button wiring).
 - [`packages/toolbar`](packages/toolbar) (`@webgme-viz/toolbar`): Standalone `<gme-toolbar>` + `ToolbarRegistry`, hidden global function houses, integrator filtering, `wireToolbar()`, and `createMultiEditorToolbarCoordinator()`.
-- [`apps/playground`](apps/playground): Interactive browser sandbox demonstrating pick-and-choose composition of the editor, flavors, and standalone UI components.
+- [`packages/app`](packages/app) (`@webgme-viz/app`): Declarative `<gme-app>` session & workspace context provider (W3C Context Protocol, `GmeWorkspaceStore`, static & live WebGME client connectors, multi-editor & multi-app isolation).
+- [`apps/playground`](apps/playground): Interactive browser sandbox demonstrating declarative `<gme-app>` composition, Split View (2 concurrent editors), and pick-and-choose standalone UI components.
 
 ## Documentation
 

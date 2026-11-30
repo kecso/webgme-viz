@@ -1,11 +1,14 @@
 import { dragSession, writeDragPayload, type Point } from '@webgme-viz/diagram-core';
-import type {
-  CreateWidgetConfig,
-  CreateWidgetItem,
-  CreateWidgetMode,
-  GmeClientLike,
-  ScopeContext,
-  WebGMEVisualizer,
+import {
+  GME_WORKSPACE_CONTEXT,
+  requestContext,
+  type CreateWidgetConfig,
+  type CreateWidgetItem,
+  type CreateWidgetMode,
+  type GmeClientLike,
+  type GmeWorkspaceStore,
+  type ScopeContext,
+  type WebGMEVisualizer,
 } from '@webgme-viz/visualizer';
 import { resolveCreatableItems } from './core.js';
 
@@ -192,19 +195,86 @@ export class GmeCreateWidgetElement extends BaseHTMLElement {
     });
   }
 
+  private workspace: GmeWorkspaceStore | null = null;
+  private unsubWorkspaceContext: (() => void) | null = null;
+  private unsubWorkspaceState: (() => void) | null = null;
+  private unsubWorkspaceModal: (() => void) | null = null;
+
   connectedCallback(): void {
     const attr = this.getAttribute('mode');
     if (attr === 'popup' || attr === 'panel') this._mode = attr;
     else this.setAttribute('mode', this._mode);
+    if (this.getAttribute('auto-wire') !== 'false') {
+      this.unsubWorkspaceContext?.();
+      this.unsubWorkspaceContext = requestContext(
+        this,
+        GME_WORKSPACE_CONTEXT,
+        (ws) => this.bindWorkspace(ws),
+        true,
+      );
+    }
     this.render();
   }
 
   disconnectedCallback(): void {
+    this.unsubWorkspaceContext?.();
+    this.unsubWorkspaceContext = null;
+    this.unbindWorkspace();
     this.detachVisualizer();
     if (this.keydownHandler) {
       window.removeEventListener('keydown', this.keydownHandler);
       this.keydownHandler = null;
     }
+  }
+
+  private bindWorkspace(ws: GmeWorkspaceStore): void {
+    if (this.workspace === ws) return;
+    this.unbindWorkspace();
+    this.workspace = ws;
+
+    const syncFromWorkspace = () => {
+      const active = ws.getActiveEditor();
+      if (active) {
+        if (this.visualizer !== active.visualizer) {
+          this.attachVisualizer(active.visualizer);
+        } else {
+          this.render();
+        }
+      } else {
+        const c = ws.getClient();
+        if (c !== this.client) this.setClient(c);
+      }
+    };
+
+    this.unsubWorkspaceState = ws.subscribe(() => syncFromWorkspace());
+    this.unsubWorkspaceModal = ws.registerModalHandler('create-widget', async (_req, meta) => {
+      const hostViz = meta.host?.getVisualizer?.() ?? ws.getActiveEditor()?.visualizer ?? null;
+      if (hostViz && hostViz !== this.visualizer) {
+        this.attachVisualizer(hostViz);
+      }
+      if (this._mode === 'panel') {
+        this.dispatchEvent(
+          new CustomEvent('gme-panel-focus', {
+            detail: { component: 'create-widget', worldPos: meta.worldPos },
+            bubbles: true,
+            composed: true,
+          }),
+        );
+        return null;
+      }
+      const selected = await this.openPopup({ worldPos: meta.worldPos });
+      return selected ? { itemId: selected.id, item: selected } : null;
+    });
+
+    syncFromWorkspace();
+  }
+
+  private unbindWorkspace(): void {
+    this.unsubWorkspaceModal?.();
+    this.unsubWorkspaceModal = null;
+    this.unsubWorkspaceState?.();
+    this.unsubWorkspaceState = null;
+    this.workspace = null;
   }
 
   attributeChangedCallback(name: string, _old: string | null, val: string | null): void {

@@ -7,13 +7,44 @@ Each WebGME UI component is organized as its own **publishable npm workspace pac
 
 Site builders can pick and choose only the packages they need—with **zero hard dependencies** between `@webgme-viz/diagram-canvas` and the other UI components. The editor (`<gme-diagram-canvas>`) remains a single package to which flavors (`@webgme-viz/flavor-model`, `@webgme-viz/flavor-meta`, or custom DSML flavors) are attached, and **multiple `<gme-diagram-canvas>` instances** can run side-by-side inside one WebGME application.
 
-| Package | Custom Element | Wiring Helper | Modes |
+| Package | Custom Element | Wiring / Context | Modes |
 | --- | --- | --- | --- |
-| `@webgme-viz/diagram-canvas` | `<gme-diagram-canvas>` | `attachVisualizer()`, `registerModalHandler()` | Inplace SVG editor (multi-instance safe) |
-| `@webgme-viz/property-editor` | `<gme-property-editor>` | `wirePropertyEditor()` | `panel` \| `popup` |
-| `@webgme-viz/create-widget` | `<gme-create-widget>` | `wireCreateWidget()` | `panel` \| `popup` |
-| `@webgme-viz/object-browser` | `<gme-object-browser>` | `wireObjectBrowser()` | `panel` \| `popup` |
-| `@webgme-viz/toolbar` | `<gme-toolbar>` | `wireToolbar()`, `createMultiEditorToolbarCoordinator()` | `inplace` \| `popup` |
+| `@webgme-viz/app` | `<gme-app>` | W3C `context-request` provider (`GmeWorkspaceStore`), `createStaticClientConnector()`, `createWebGmeBrowserConnector()` | Transparent `display: contents` host (multi-app safe) |
+| `@webgme-viz/diagram-canvas` | `<gme-diagram-canvas>` | Auto-wires to `<gme-app>`, or imperative `attachVisualizer()` / `registerModalHandler()` | Inplace SVG editor (multi-instance safe) |
+| `@webgme-viz/property-editor` | `<gme-property-editor>` | Auto-wires to `<gme-app>`, or imperative `wirePropertyEditor()` | `panel` \| `popup` |
+| `@webgme-viz/create-widget` | `<gme-create-widget>` | Auto-wires to `<gme-app>`, or imperative `wireCreateWidget()` | `panel` \| `popup` |
+| `@webgme-viz/object-browser` | `<gme-object-browser>` | Auto-wires to `<gme-app>` (incl. toolbar button), or imperative `wireObjectBrowser()` | `panel` \| `popup` |
+| `@webgme-viz/toolbar` | `<gme-toolbar>` | Auto-wires to `<gme-app>` isolated registry, or imperative `wireToolbar()` / `createMultiEditorToolbarCoordinator()` | `inplace` \| `popup` |
+
+---
+
+## 0. Declarative App Host (`@webgme-viz/app`)
+
+Wrap any layout in `<gme-app>` (`display: contents`, so existing CSS Grid/Flex tracks stay intact) to provide an isolated `GmeWorkspaceStore`, `GmeClientLike` reference, and per-app `ToolbarRegistry` to all descendant components via the W3C Web Components **Context Protocol** (`context-request` event):
+
+```html
+<gme-app id="app" project="guest+ControlSystem" branch="master">
+  <gme-toolbar mode="inplace"></gme-toolbar>
+  <gme-create-widget mode="panel"></gme-create-widget>
+  <gme-diagram-canvas id="model-pane"></gme-diagram-canvas>
+  <gme-diagram-canvas id="meta-pane"></gme-diagram-canvas>
+  <gme-property-editor mode="popup"></gme-property-editor>
+  <gme-object-browser mode="popup"></gme-object-browser>
+</gme-app>
+```
+
+```ts
+import { createWebGmeBrowserConnector } from '@webgme-viz/app';
+
+// Either bring an existing client (classic WebGME or mock):
+app.client = gmeClient;
+// Or connect declaratively to a live WebGME server:
+app.connector = createWebGmeBrowserConnector();
+```
+
+- **Zero boilerplate**: Descendants auto-discover the nearest ancestor `<gme-app>` (even if ES modules upgrade in arbitrary order), subscribe to active-editor switches, propagate modal handlers across all canvases, and auto-register the Object Browser toolbar button.
+- **Multi-editor & multi-app safe**: Clicking between multiple `<gme-diagram-canvas>` editors inside `<gme-app>` automatically switches the active editor for Toolbar, Create Widget, and Property Editor; placing two `<gme-app>` trees on the same page keeps each subtree's client, editors, and toolbar completely isolated.
+- **Opt-out**: Set `auto-wire="false"` on any child element (or use outside `<gme-app>`) to control wiring manually with `wire*()`.
 
 ---
 

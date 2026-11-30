@@ -34,9 +34,12 @@ import {
   type ShapeResolver,
 } from '@webgme-viz/svg-shapes';
 import {
+  GME_WORKSPACE_CONTEXT,
   isActionFormFieldVisible,
+  requestContext,
   validateActionFormValues,
   type FlavorModalRequest,
+  type GmeWorkspaceStore,
   type ModalHostLike,
   type RegisteredModalHandler,
   type WebGMEVisualizer,
@@ -522,10 +525,74 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
     return this.shapeResolver;
   }
 
+  private workspace: GmeWorkspaceStore | null = null;
+  private editorId: string = `editor-${Math.random().toString(36).slice(2, 8)}`;
+  private unsubWorkspaceContext: (() => void) | null = null;
+  private unsubWorkspaceState: (() => void) | null = null;
+  private unsubWorkspaceEditor: (() => void) | null = null;
+  private focusActivateHandler: (() => void) | null = null;
+
+  connectedCallback(): void {
+    if (this.id) this.editorId = this.id;
+    if (this.getAttribute('auto-wire') === 'false') return;
+    this.unsubWorkspaceContext?.();
+    this.unsubWorkspaceContext = requestContext(
+      this,
+      GME_WORKSPACE_CONTEXT,
+      (ws) => {
+        this.bindWorkspace(ws);
+      },
+      true,
+    );
+    if (!this.focusActivateHandler) {
+      this.focusActivateHandler = () => {
+        if (this.workspace && this.visualizer) {
+          this.workspace.setActiveEditor(this.editorId);
+        }
+      };
+      this.addEventListener('pointerdown', this.focusActivateHandler);
+      this.addEventListener('focusin', this.focusActivateHandler);
+    }
+  }
+
+  private bindWorkspace(ws: GmeWorkspaceStore): void {
+    if (this.workspace === ws) return;
+    this.unbindWorkspace();
+    this.workspace = ws;
+    this.unsubWorkspaceState = ws.subscribe((st) => {
+      this.toggleAttribute('data-gme-active', st.activeEditorId === this.editorId);
+    });
+    if (this.visualizer) {
+      this.registerWithWorkspace();
+    }
+  }
+
+  private registerWithWorkspace(): void {
+    if (!this.workspace || !this.visualizer) return;
+    if (this.id) this.editorId = this.id;
+    this.unsubWorkspaceEditor?.();
+    this.unsubWorkspaceEditor = this.workspace.registerEditor(this.editorId, this.visualizer, {
+      canvas: this,
+    });
+    this.toggleAttribute(
+      'data-gme-active',
+      this.workspace.getState().activeEditorId === this.editorId,
+    );
+  }
+
+  private unbindWorkspace(): void {
+    this.unsubWorkspaceEditor?.();
+    this.unsubWorkspaceEditor = null;
+    this.unsubWorkspaceState?.();
+    this.unsubWorkspaceState = null;
+    this.workspace = null;
+  }
+
   attachVisualizer(visualizer: WebGMEVisualizer): void {
     this.visualizer = visualizer;
     visualizer.setDefaultModalHandler((req) => this.openModal(req));
     this.attachEngine(visualizer.engine);
+    this.registerWithWorkspace();
   }
 
   attachEngine(engine: DiagramEngine): void {
@@ -556,6 +623,14 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
   }
 
   disconnectedCallback(): void {
+    this.unsubWorkspaceContext?.();
+    this.unsubWorkspaceContext = null;
+    this.unbindWorkspace();
+    if (this.focusActivateHandler) {
+      this.removeEventListener('pointerdown', this.focusActivateHandler);
+      this.removeEventListener('focusin', this.focusActivateHandler);
+      this.focusActivateHandler = null;
+    }
     this.visualizer?.setDefaultModalHandler(null);
     this.detach();
   }
