@@ -37,8 +37,12 @@ import {
   isActionFormFieldVisible,
   validateActionFormValues,
   type FlavorModalRequest,
+  type PropertyGroup,
   type WebGMEVisualizer,
 } from '@webgme-viz/visualizer';
+import { GmePropertyEditorElement } from './property-editor-element.js';
+
+export type CanvasPropertyEditorMode = 'popup' | 'external' | 'none';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -112,6 +116,8 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
   private engine: DiagramEngine | null = null;
   private visualizer: WebGMEVisualizer | null = null;
   private _nodeDragMode: NodeDragMode | null = null;
+  private _propertyEditorMode: CanvasPropertyEditorMode = 'popup';
+  private propertyEditorPopup: GmePropertyEditorElement | null = null;
   private shapeResolver: ShapeResolver = createDefaultShapeResolver();
   private unsubShapeLoaded: (() => void) | null = null;
   private unsubs: Array<() => void> = [];
@@ -139,6 +145,23 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
     this._nodeDragMode = mode;
     this.visualizer?.setNodeDragMode(mode);
     this.render();
+  }
+
+  /**
+   * Controls how `property-editor` modal requests (e.g. `Properties...`) are handled:
+   * - `'popup'` (default): opens an embedded `<gme-property-editor mode="popup">` over the canvas
+   * - `'external'`: dispatches a `gme-open-properties` event for a docked `<gme-property-editor mode="panel">` widget
+   * - `'none'`: ignores built-in property editor popup requests
+   */
+  get propertyEditorMode(): CanvasPropertyEditorMode {
+    return this._propertyEditorMode;
+  }
+
+  set propertyEditorMode(mode: CanvasPropertyEditorMode) {
+    this._propertyEditorMode = mode;
+    if (mode !== 'popup') {
+      this.propertyEditorPopup?.close();
+    }
   }
 
   private getEffectiveDragMode(): NodeDragMode {
@@ -1130,6 +1153,41 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
    * fallback modal handler when attached to a `WebGMEVisualizer`.
    */
   openModal(req: FlavorModalRequest): Promise<Record<string, unknown> | null> {
+    if (req.kind === 'property-editor') {
+      this.hideActionMenu();
+      const rawIds = req.initialData?.['nodeIds'];
+      const nodeIds = Array.isArray(rawIds)
+        ? rawIds.map(String)
+        : [req.nodeId ?? req.edgeId].filter((x): x is string => Boolean(x));
+      const groups = Array.isArray(req.initialData?.['groups'])
+        ? (req.initialData['groups'] as PropertyGroup[])
+        : undefined;
+
+      if (this._propertyEditorMode === 'external') {
+        this.dispatchEvent(
+          new CustomEvent('gme-open-properties', {
+            detail: { nodeIds, groups },
+            bubbles: true,
+            composed: true,
+          }),
+        );
+        return Promise.resolve(null);
+      }
+      if (this._propertyEditorMode === 'popup' && this.visualizer) {
+        if (!this.propertyEditorPopup) {
+          this.propertyEditorPopup = document.createElement('gme-property-editor') as GmePropertyEditorElement;
+          this.propertyEditorPopup.mode = 'popup';
+          this.shadowRoot?.appendChild(this.propertyEditorPopup);
+        }
+        this.propertyEditorPopup.attachVisualizer(this.visualizer, {
+          followSelection: false,
+          fallbackToActiveObject: false,
+        });
+        return this.propertyEditorPopup.openForNodes(nodeIds, { groups }).then(() => null);
+      }
+      return Promise.resolve(null);
+    }
+
     return new Promise((resolve) => {
       this.hideActionMenu();
       const backdrop = this.modalBackdrop;

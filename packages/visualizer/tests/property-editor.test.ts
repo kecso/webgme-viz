@@ -1,0 +1,354 @@
+import { describe, expect, it } from 'vitest';
+import {
+  applyPropertyChange,
+  createPropertiesAction,
+  inspectNodeProperties,
+  resetPropertyValue,
+  type FlavorModalRequest,
+  type GmeClientLike,
+  type GmeNodeLike,
+} from '../src/index.js';
+
+interface MockPropNode {
+  id: string;
+  guid?: string;
+  libraryGuid?: string;
+  metaTypeId?: string | null;
+  baseId?: string | null;
+  isMeta?: boolean;
+  isAbstract?: boolean;
+  isLibraryElement?: boolean;
+  attrs: Record<string, unknown>;
+  ownAttrs?: Record<string, unknown>;
+  attrMeta?: Record<string, Record<string, unknown>>;
+  registry: Record<string, unknown>;
+  ownRegistry?: Record<string, unknown>;
+  pointers: Record<string, string | null>;
+}
+
+class MockPropClient implements GmeClientLike {
+  public nodes = new Map<string, MockPropNode>();
+  public projectReadOnly = false;
+  public txLog: string[] = [];
+
+  put(n: MockPropNode): void {
+    this.nodes.set(n.id, n);
+  }
+
+  addUI(): string {
+    return 't1';
+  }
+  removeUI(): void {}
+  updateTerritory(): void {}
+
+  isProjectReadOnly(): boolean {
+    return this.projectReadOnly;
+  }
+
+  startTransaction(msg?: string): void {
+    this.txLog.push(`start:${msg ?? ''}`);
+  }
+
+  completeTransaction(msg?: string): void {
+    this.txLog.push(`end:${msg ?? ''}`);
+  }
+
+  getNode(id: string): GmeNodeLike | null {
+    const d = this.nodes.get(id);
+    if (!d) return null;
+    return {
+      getId: () => d.id,
+      getGuid: () => d.guid ?? `guid-${d.id}`,
+      getLibraryGuid: () => d.libraryGuid ?? null,
+      getMetaTypeId: () => d.metaTypeId ?? null,
+      getParentId: () => '',
+      getBaseId: () => d.baseId ?? null,
+      getChildrenIds: () => [],
+      getAttribute: (k) => d.attrs[k],
+      getOwnAttribute: d.ownAttrs ? (k) => d.ownAttrs![k] : undefined,
+      getAttributeNames: () => Object.keys(d.attrs),
+      getOwnAttributeNames: d.ownAttrs ? () => Object.keys(d.ownAttrs!) : undefined,
+      getValidAttributeNames: () => Object.keys(d.attrMeta ?? d.attrs),
+      getAttributeMeta: (k) => d.attrMeta?.[k],
+      getRegistry: (k) => d.registry[k],
+      getOwnRegistry: d.ownRegistry ? (k) => d.ownRegistry![k] : undefined,
+      getOwnRegistryNames: d.ownRegistry ? () => Object.keys(d.ownRegistry!) : undefined,
+      getPointerNames: () => Object.keys(d.pointers),
+      getPointerId: (k) => d.pointers[k] ?? null,
+      isMetaNode: () => Boolean(d.isMeta),
+      isAbstract: () => Boolean(d.isAbstract),
+      isLibraryElement: () => Boolean(d.isLibraryElement),
+    };
+  }
+
+  setAttribute(id: string, name: string, value: unknown): void {
+    const d = this.nodes.get(id);
+    if (!d) return;
+    d.attrs[name] = value;
+    if (d.ownAttrs) d.ownAttrs[name] = value;
+  }
+
+  delAttribute(id: string, name: string): void {
+    const d = this.nodes.get(id);
+    if (!d) return;
+    if (d.ownAttrs) delete d.ownAttrs[name];
+    else delete d.attrs[name];
+  }
+
+  setRegistry(id: string, name: string, value: unknown): void {
+    const d = this.nodes.get(id);
+    if (!d) return;
+    d.registry[name] = value;
+    if (d.ownRegistry) d.ownRegistry[name] = value;
+  }
+
+  delRegistry(id: string, name: string): void {
+    const d = this.nodes.get(id);
+    if (!d) return;
+    if (d.ownRegistry) delete d.ownRegistry[name];
+    else delete d.registry[name];
+  }
+
+  setPointer(id: string, name: string, targetId: string): void {
+    const d = this.nodes.get(id);
+    if (d) d.pointers[name] = targetId;
+  }
+
+  delPointer(id: string, name: string): void {
+    const d = this.nodes.get(id);
+    if (d) d.pointers[name] = null;
+  }
+}
+
+describe('@webgme-viz/visualizer: Property Editor Core (Attributes, Pointers, Meta, Preferences)', () => {
+  it('inspects single & multi-selected nodes across all 4 groups with inherited/own, hidden, readonly, and mixed states', () => {
+    const client = new MockPropClient();
+    client.put({
+      id: '/meta/Block',
+      attrs: { name: 'Block' },
+      registry: {},
+      pointers: {},
+      isMeta: true,
+    });
+    client.put({
+      id: '/target',
+      attrs: { name: 'TargetNode' },
+      registry: {},
+      pointers: {},
+    });
+    client.put({
+      id: '/a',
+      metaTypeId: '/meta/Block',
+      attrs: {
+        name: 'Alpha',
+        gain: 2.5,
+        count: 3,
+        active: true,
+        mode: 'auto',
+        code: 'return 1',
+        secret: 'pw',
+        internal: 'hidden-val',
+        locked: 'meta-only',
+        blob: 'hash123',
+      },
+      ownAttrs: { name: 'Alpha', gain: 2.5 },
+      attrMeta: {
+        name: { type: 'string', desc: 'Node name' },
+        gain: { type: 'float', min: 0, max: 10 },
+        count: { type: 'integer', min: 1, max: 5 },
+        active: { type: 'boolean' },
+        mode: { type: 'string', enum: ['auto', 'manual'] },
+        code: { type: 'string', multiline: true, multilineType: 'python', regexp: '^[a-z0-9 ]+$' },
+        secret: { type: 'string', isPassword: true },
+        internal: { type: 'string', hidden: true },
+        locked: { type: 'string', readonly: true },
+        blob: { type: 'asset' },
+      },
+      registry: { color: '#ff0000', isAbstract: true, lineWidth: 2 },
+      ownRegistry: { color: '#ff0000' },
+      pointers: { base: '/meta/Block', ref: '/target' },
+    });
+    client.put({
+      id: '/b',
+      metaTypeId: '/meta/Block',
+      attrs: { name: 'Beta', gain: 2.5, count: 4, extraOnlyOnB: 'x' },
+      ownAttrs: { name: 'Beta' },
+      attrMeta: {
+        name: { type: 'string' },
+        gain: { type: 'float', min: 0, max: 10 },
+        count: { type: 'integer', min: 1, max: 5 },
+      },
+      registry: { color: '#00ff00', isAbstract: true },
+      ownRegistry: { color: '#00ff00' },
+      pointers: { base: '/meta/Block', ref: null },
+    });
+    client.put({
+      id: '/lib',
+      isLibraryElement: true,
+      libraryGuid: 'lib-guid-1',
+      attrs: { name: 'LibFCO' },
+      registry: {},
+      pointers: {},
+    });
+
+    // Empty selection
+    const empty = inspectNodeProperties(client, []);
+    expect(empty.nodeIds).toEqual([]);
+    expect(empty.groups.attributes).toEqual([]);
+
+    // Single selection
+    const single = inspectNodeProperties(client, ['/a']);
+    expect(single.summary).toEqual({
+      id: '/a',
+      name: 'Alpha',
+      guid: 'guid-/a',
+      libraryGuid: undefined,
+      metaTypeId: '/meta/Block',
+      metaTypeName: 'Block',
+    });
+    expect(single.readOnly).toBe(false);
+    // `internal` hidden by default
+    expect(single.groups.attributes.some((a) => a.name === 'internal')).toBe(false);
+    expect(inspectNodeProperties(client, ['/a'], { showHidden: true }).groups.attributes.some((a) => a.name === 'internal')).toBe(true);
+
+    const nameProp = single.groups.attributes.find((a) => a.name === 'name')!;
+    const countProp = single.groups.attributes.find((a) => a.name === 'count')!;
+    const lockedProp = single.groups.attributes.find((a) => a.name === 'locked')!;
+    const codeProp = single.groups.attributes.find((a) => a.name === 'code')!;
+    expect(nameProp.isInherited).toBe(false);
+    expect(countProp.isInherited).toBe(true);
+    expect(lockedProp.readOnly).toBe(true); // readonly attribute on non-meta instance
+    expect(codeProp.multiline).toBe(true);
+    expect(codeProp.multilineType).toBe('python');
+
+    // Pointers
+    const basePtr = single.groups.pointers.find((p) => p.name === 'base')!;
+    const refPtr = single.groups.pointers.find((p) => p.name === 'ref')!;
+    expect(basePtr.readOnly).toBe(true);
+    expect(refPtr.readOnly).toBe(false);
+    expect(refPtr.targetName).toBe('TargetNode');
+
+    // Meta & Preferences
+    const absMeta = single.groups.meta.find((m) => m.name === 'isAbstract')!;
+    expect(absMeta.value).toBe(true);
+    expect(absMeta.isInherited).toBe(true);
+    const colorPref = single.groups.preferences.find((p) => p.name === 'color')!;
+    expect(colorPref.value).toBe('#ff0000');
+    expect(colorPref.subGroup).toBe('Color');
+    expect(colorPref.isInherited).toBe(false);
+
+    // Library element is read-only & exposes libraryGuid
+    const libInsp = inspectNodeProperties(client, ['/lib']);
+    expect(libInsp.readOnly).toBe(true);
+    expect(libInsp.summary?.libraryGuid).toBe('lib-guid-1');
+
+    // Multi-selection computes common intersection + mixed value flag
+    const multi = inspectNodeProperties(client, ['/a', '/b']);
+    expect(multi.summary).toBeUndefined();
+    expect(multi.groups.attributes.map((a) => a.name)).toEqual(['name', 'count', 'gain']);
+    expect(multi.groups.attributes.find((a) => a.name === 'gain')?.isCommon).toBe(true);
+    expect(multi.groups.attributes.find((a) => a.name === 'name')?.isCommon).toBe(false);
+    expect(multi.groups.preferences.find((p) => p.name === 'color')?.isCommon).toBe(false);
+    expect(multi.groups.meta.find((m) => m.name === 'isAbstract')?.isCommon).toBe(true);
+    expect(multi.groups.pointers.find((p) => p.name === 'ref')?.isCommon).toBe(false);
+  });
+
+  it('validates, applies, and resets property values across all groups and exposes createPropertiesAction', async () => {
+    const client = new MockPropClient();
+    client.put({
+      id: '/n1',
+      attrs: { name: 'Node1', count: 2, gain: 1.5, active: false, mode: 'auto', code: 'abc' },
+      ownAttrs: { name: 'Node1', count: 2 },
+      attrMeta: {
+        name: { type: 'string' },
+        count: { type: 'integer', min: 1, max: 5 },
+        gain: { type: 'float', min: 0, max: 10 },
+        active: { type: 'boolean' },
+        mode: { type: 'string', enum: ['auto', 'manual'] },
+        code: { type: 'string', regexp: '^[a-z]+$' },
+      },
+      registry: { color: '#112233', isAbstract: false },
+      ownRegistry: { color: '#112233' },
+      pointers: { ref: '/other', base: '/meta/FCO' },
+    });
+
+    const insp = inspectNodeProperties(client, ['/n1']);
+    const countItem = insp.groups.attributes.find((a) => a.name === 'count')!;
+    const gainItem = insp.groups.attributes.find((a) => a.name === 'gain')!;
+    const activeItem = insp.groups.attributes.find((a) => a.name === 'active')!;
+    const modeItem = insp.groups.attributes.find((a) => a.name === 'mode')!;
+    const codeItem = insp.groups.attributes.find((a) => a.name === 'code')!;
+    const colorItem = insp.groups.preferences.find((p) => p.name === 'color')!;
+    const absItem = insp.groups.meta.find((m) => m.name === 'isAbstract')!;
+    const refItem = insp.groups.pointers.find((p) => p.name === 'ref')!;
+    const baseItem = insp.groups.pointers.find((p) => p.name === 'base')!;
+
+    // Validation errors
+    expect(applyPropertyChange(client, ['/n1'], countItem, 'abc').ok).toBe(false);
+    expect(applyPropertyChange(client, ['/n1'], countItem, 0).ok).toBe(false);
+    expect(applyPropertyChange(client, ['/n1'], countItem, 99).ok).toBe(false);
+    expect(applyPropertyChange(client, ['/n1'], modeItem, 'invalid').ok).toBe(false);
+    expect(applyPropertyChange(client, ['/n1'], codeItem, '123!').ok).toBe(false);
+    expect(applyPropertyChange(client, ['/n1'], baseItem, '/x').ok).toBe(false);
+    expect(resetPropertyValue(client, ['/n1'], baseItem).ok).toBe(false);
+
+    // Valid edits across all 4 groups
+    expect(applyPropertyChange(client, ['/n1'], countItem, '4').ok).toBe(true);
+    expect(client.nodes.get('/n1')?.attrs['count']).toBe(4);
+    expect(applyPropertyChange(client, ['/n1'], gainItem, '3.25').ok).toBe(true);
+    expect(client.nodes.get('/n1')?.attrs['gain']).toBe(3.25);
+    expect(applyPropertyChange(client, ['/n1'], activeItem, 'true').ok).toBe(true);
+    expect(client.nodes.get('/n1')?.attrs['active']).toBe(true);
+    expect(applyPropertyChange(client, ['/n1'], modeItem, 'manual').ok).toBe(true);
+    expect(client.nodes.get('/n1')?.attrs['mode']).toBe('manual');
+    expect(applyPropertyChange(client, ['/n1'], codeItem, 'xyz').ok).toBe(true);
+    expect(client.nodes.get('/n1')?.attrs['code']).toBe('xyz');
+    expect(applyPropertyChange(client, ['/n1'], colorItem, '#abcdef').ok).toBe(true);
+    expect(client.nodes.get('/n1')?.registry['color']).toBe('#abcdef');
+    expect(applyPropertyChange(client, ['/n1'], absItem, true).ok).toBe(true);
+    expect(client.nodes.get('/n1')?.registry['isAbstract']).toBe(true);
+    expect(applyPropertyChange(client, ['/n1'], refItem, '/newTarget').ok).toBe(true);
+    expect(client.nodes.get('/n1')?.pointers['ref']).toBe('/newTarget');
+    expect(applyPropertyChange(client, ['/n1'], refItem, null).ok).toBe(true);
+    expect(client.nodes.get('/n1')?.pointers['ref']).toBeNull();
+
+    // Resets back to inherited
+    expect(resetPropertyValue(client, ['/n1'], countItem).ok).toBe(true);
+    expect(client.nodes.get('/n1')?.ownAttrs?.['count']).toBeUndefined();
+    expect(resetPropertyValue(client, ['/n1'], colorItem).ok).toBe(true);
+    expect(client.nodes.get('/n1')?.ownRegistry?.['color']).toBeUndefined();
+    expect(resetPropertyValue(client, ['/n1'], refItem).ok).toBe(true);
+
+    // createPropertiesAction dispatches property-editor modal request
+    const propAction = createPropertiesAction();
+    const seen: FlavorModalRequest[] = [];
+    await propAction.run({
+      client,
+      context: { activeObjectId: '' },
+      nodeId: '/n1',
+      setContext: () => {},
+      hasModalHandler: true,
+      requestModal: (req) => {
+        seen.push(req);
+        return Promise.resolve(null);
+      },
+    });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.kind).toBe('property-editor');
+    expect(seen[0]?.title).toBe('Properties: Node1');
+    expect(seen[0]?.initialData?.['nodeIds']).toEqual(['/n1']);
+
+    // No-op when neither nodeId nor edgeId is supplied
+    await propAction.run({
+      client,
+      context: { activeObjectId: '' },
+      setContext: () => {},
+      hasModalHandler: true,
+      requestModal: (req) => {
+        seen.push(req);
+        return Promise.resolve(null);
+      },
+    });
+    expect(seen).toHaveLength(1);
+  });
+});

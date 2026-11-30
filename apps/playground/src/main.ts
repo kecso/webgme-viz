@@ -2,6 +2,7 @@ import '@webgme-viz/diagram-canvas/themes/webgme-classic.css';
 import {
   defineDiagramCanvasElement,
   type GmeDiagramCanvasElement,
+  type GmePropertyEditorElement,
 } from '@webgme-viz/diagram-canvas';
 import {
   SideMask,
@@ -32,6 +33,7 @@ import {
   TERRITORY_EVENT_COMPLETE,
   TERRITORY_EVENT_LOAD,
   WebGMEVisualizer,
+  createPropertiesAction,
   type CreateNodeParams,
   type FlavorActionDescriptor,
   type GmeClientLike,
@@ -492,27 +494,176 @@ class PlaygroundGmeClient implements GmeClientLike {
     queueMicrotask(() => this.emitForTerritory(territoryId));
   }
 
+  private modelNodeMetaAttrs(metaType?: string): Record<string, Record<string, unknown>> {
+    if (metaType === 'Controller') {
+      return {
+        name: { type: 'string', desc: 'Node name attribute' },
+        load: { type: 'integer', min: 0, max: 100, default: 62, desc: 'Controller CPU load (%)' },
+        controlLaw: {
+          type: 'string',
+          multiline: true,
+          multilineType: 'python',
+          desc: 'Control law Python snippet',
+        },
+      };
+    }
+    if (metaType === 'Sensor') {
+      return {
+        name: { type: 'string', desc: 'Node name attribute' },
+        offset: { type: 'float', min: -50, max: 50, desc: 'Sensor calibration offset' },
+        unit: { type: 'string', enum: ['C', 'F', 'K'], desc: 'Measurement unit' },
+      };
+    }
+    if (metaType === 'Actuator') {
+      return {
+        name: { type: 'string', desc: 'Node name attribute' },
+        estop: { type: 'boolean', desc: 'Emergency stop engaged' },
+      };
+    }
+    return { name: { type: 'string', desc: 'Node name attribute' } };
+  }
+
   getNode(nodeId: string): GmeNodeLike | null {
     const d = this.metaStore.get(nodeId);
-    if (!d) return null;
-    return {
-      getId: () => d.id,
-      getParentId: () => (d.id === '' ? null : ''),
-      getBaseId: () => d.baseId,
-      getChildrenIds: () => [],
-      getAttribute: (k) => (k === 'name' ? d.name : d.attrs[k]),
-      getRegistry: (k) => d.registry[k],
-      getSetNames: () => Object.keys(d.sets),
-      getMemberIds: (setName) => d.sets[setName] ?? [],
-      getMemberRegistry: (setName, memberId, regName) =>
-        d.memberRegistries[setName]?.[memberId]?.[regName],
-      getOwnJsonMeta: () => d.ownMeta,
-      getOwnMixinPaths: () => d.mixins,
-      isAbstract: () => Boolean(d.registry['isAbstract']),
-      isConnection: () => Boolean(d.ownMeta.pointers?.['src'] && d.ownMeta.pointers?.['dst']),
-      isLibraryRoot: () => false,
-      isLibraryElement: () => Boolean(d.isLibraryElement),
-    };
+    if (d) {
+      return {
+        getId: () => d.id,
+        getMetaTypeId: () => d.baseId,
+        getParentId: () => (d.id === '' ? null : ''),
+        getBaseId: () => d.baseId,
+        getChildrenIds: () => [],
+        getAttribute: (k) => (k === 'name' ? d.name : d.attrs[k]),
+        getOwnAttributeNames: () => ['name', ...Object.keys(d.attrs)],
+        getAttributeNames: () => ['name', ...Object.keys(d.attrs)],
+        getValidAttributeNames: () => ['name', ...Object.keys(d.ownMeta.attributes ?? {})],
+        getAttributeMeta: (k) =>
+          k === 'name'
+            ? { type: 'string', desc: 'Node name attribute' }
+            : (d.ownMeta.attributes?.[k] as Record<string, unknown> | undefined),
+        getRegistry: (k) => d.registry[k],
+        getOwnRegistryNames: () => Object.keys(d.registry),
+        getPointerNames: () => (d.baseId ? ['base'] : []),
+        getPointerId: (k) => (k === 'base' ? d.baseId : null),
+        getSetNames: () => Object.keys(d.sets),
+        getMemberIds: (setName) => d.sets[setName] ?? [],
+        getMemberRegistry: (setName, memberId, regName) =>
+          d.memberRegistries[setName]?.[memberId]?.[regName],
+        getOwnJsonMeta: () => d.ownMeta,
+        getOwnMixinPaths: () => d.mixins,
+        isMetaNode: () => true,
+        isAbstract: () => Boolean(d.registry['isAbstract']),
+        isConnection: () => Boolean(d.ownMeta.pointers?.['src'] && d.ownMeta.pointers?.['dst']),
+        isLibraryRoot: () => false,
+        isLibraryElement: () => Boolean(d.isLibraryElement),
+      };
+    }
+
+    if (nodeId === '/m') {
+      return {
+        getId: () => '/m',
+        getParentId: () => '',
+        getBaseId: () => '/meta/Component',
+        getMetaTypeId: () => '/meta/Component',
+        getChildrenIds: () => this.modelNodes.map((n) => n.id),
+        getAttribute: (k) => (k === 'name' ? 'ControlSystem' : undefined),
+        getAttributeNames: () => ['name'],
+        getOwnAttributeNames: () => ['name'],
+        getRegistry: () => undefined,
+        getOwnRegistryNames: () => [],
+      };
+    }
+
+    const mNode = this.modelNodes.find((n) => n.id === nodeId);
+    if (mNode) {
+      const attrMeta = this.modelNodeMetaAttrs(mNode.metaType);
+      const attrsObj = ((mNode.data?.['attributes'] as Record<string, unknown> | undefined) ?? {});
+      const regObj = ((mNode.data?.['registry'] as Record<string, unknown> | undefined) ?? {});
+      const getAttr = (k: string): unknown => {
+        if (k === 'name') return mNode.name;
+        if (mNode.metaType === 'Controller' && k === 'load') return this.controllerLoad;
+        if (mNode.metaType === 'Sensor' && k === 'offset') return this.sensorOffset;
+        if (mNode.metaType === 'Sensor' && k === 'unit') return this.sensorUnit;
+        if (mNode.metaType === 'Actuator' && k === 'estop') return this.motorEstop;
+        return attrsObj[k];
+      };
+      const getReg = (k: string): unknown => {
+        if (k === 'color') return mNode.color;
+        if (k === 'borderColor') return mNode.borderColor;
+        if (k === 'textColor') return mNode.textColor;
+        if (k === 'isAbstract') return Boolean(mNode.isAbstract);
+        return regObj[k];
+      };
+      return {
+        getId: () => mNode.id,
+        getParentId: () => '/m',
+        getBaseId: () => (mNode.metaType ? `/meta/${mNode.metaType}` : '/meta/Component'),
+        getMetaTypeId: () => (mNode.metaType ? `/meta/${mNode.metaType}` : '/meta/Component'),
+        getChildrenIds: () => mNode.ports.map((p) => p.id),
+        getAttribute: getAttr,
+        getValidAttributeNames: () => Object.keys(attrMeta),
+        getAttributeNames: () => Array.from(new Set(['name', ...Object.keys(attrMeta), ...Object.keys(attrsObj)])),
+        getOwnAttributeNames: () => Array.from(new Set(['name', ...Object.keys(attrMeta), ...Object.keys(attrsObj)])),
+        getAttributeMeta: (k) => attrMeta[k],
+        getRegistry: getReg,
+        getOwnRegistryNames: () => {
+          const keys = new Set(Object.keys(regObj));
+          if (mNode.color) keys.add('color');
+          if (mNode.borderColor) keys.add('borderColor');
+          if (mNode.textColor) keys.add('textColor');
+          if (mNode.isAbstract) keys.add('isAbstract');
+          return Array.from(keys);
+        },
+        getPointerNames: () => ['base'],
+        getPointerId: (k) => (k === 'base' ? (mNode.metaType ? `/meta/${mNode.metaType}` : '/meta/Component') : null),
+        isAbstract: () => Boolean(mNode.isAbstract),
+        isLibraryElement: () => mNode.metaType === 'ReadOnlyRef',
+      };
+    }
+
+    const mEdge = this.modelEdges.find((e) => e.id === nodeId);
+    if (mEdge) {
+      const regObj = ((mEdge.data?.['registry'] as Record<string, unknown> | undefined) ?? {});
+      const getReg = (k: string): unknown => {
+        if (k === 'color') return mEdge.style?.color;
+        if (k === 'lineWidth') return mEdge.style?.width ?? 1.5;
+        if (k === 'lineStartArrow') return mEdge.style?.startMarker ?? 'none';
+        if (k === 'lineEndArrow') return mEdge.style?.endMarker ?? 'arrow-classic';
+        if (k === 'lineStyle') return mEdge.style?.dashArray ? 'dash' : 'solid';
+        return regObj[k];
+      };
+      return {
+        getId: () => mEdge.id,
+        getParentId: () => '/m',
+        getBaseId: () => '/meta/Signal',
+        getMetaTypeId: () => '/meta/Signal',
+        getChildrenIds: () => [],
+        getAttribute: (k) => (k === 'name' ? (mEdge.labels?.name ?? '') : undefined),
+        getValidAttributeNames: () => ['name'],
+        getAttributeNames: () => ['name'],
+        getOwnAttributeNames: () => ['name'],
+        getAttributeMeta: (k) => (k === 'name' ? { type: 'string', desc: 'Connection name attribute' } : undefined),
+        getRegistry: getReg,
+        getOwnRegistryNames: () => {
+          const keys = new Set(Object.keys(regObj));
+          if (mEdge.style?.color) keys.add('color');
+          if (mEdge.style?.width) keys.add('lineWidth');
+          if (mEdge.style?.endMarker) keys.add('lineEndArrow');
+          if (mEdge.style?.startMarker) keys.add('lineStartArrow');
+          if (mEdge.style?.dashArray) keys.add('lineStyle');
+          return Array.from(keys);
+        },
+        getPointerNames: () => ['base', 'src', 'dst'],
+        getPointerId: (k) => {
+          if (k === 'base') return '/meta/Signal';
+          if (k === 'src') return mEdge.src.nodeId;
+          if (k === 'dst') return mEdge.dst.nodeId;
+          return null;
+        },
+        isConnection: () => true,
+      };
+    }
+
+    return null;
   }
 
   startTransaction(): void {
@@ -569,6 +720,61 @@ class PlaygroundGmeClient implements GmeClientLike {
       if (name === 'name') d.name = String(value);
       d.attrs[name] = value;
       this.notifyAll();
+      return;
+    }
+
+    const mNode = this.modelNodes.find((n) => n.id === nodeId);
+    if (mNode) {
+      if (name === 'name') {
+        mNode.name = String(value);
+        mNode.displayName =
+          mNode.metaType === 'Sensor'
+            ? `${mNode.name} (${this.sensorOffset >= 0 ? '+' : ''}${this.sensorOffset}°${this.sensorUnit})`
+            : mNode.metaType === 'Actuator' && this.motorEstop
+              ? `${mNode.name} [E-STOP]`
+              : mNode.name;
+      } else if (mNode.metaType === 'Controller' && name === 'load') {
+        const val = Number(value);
+        (document.getElementById('load-slider') as HTMLInputElement).value = String(val);
+        this.setControllerLoad(val);
+        return;
+      } else if (mNode.metaType === 'Sensor' && (name === 'offset' || name === 'unit')) {
+        if (name === 'offset') this.sensorOffset = Number(value);
+        if (name === 'unit') this.sensorUnit = String(value);
+        mNode.displayName = `${mNode.name} (${this.sensorOffset >= 0 ? '+' : ''}${this.sensorOffset}°${this.sensorUnit})`;
+      } else if (mNode.metaType === 'Actuator' && name === 'estop') {
+        this.motorEstop = Boolean(value);
+        mNode.displayName = this.motorEstop ? `${mNode.name} [E-STOP]` : mNode.name;
+        mNode.color = this.motorEstop ? '#fef2f2' : '#f0fdf4';
+        mNode.borderColor = this.motorEstop ? '#dc2626' : '#16a34a';
+      } else {
+        mNode.data ??= {};
+        const attrs = ((mNode.data['attributes'] as Record<string, unknown> | undefined) ?? {});
+        attrs[name] = value;
+        mNode.data['attributes'] = attrs;
+      }
+      this.notifyAll();
+      return;
+    }
+
+    const mEdge = this.modelEdges.find((e) => e.id === nodeId);
+    if (mEdge && name === 'name') {
+      mEdge.labels = { ...(mEdge.labels ?? {}), name: String(value) };
+      this.notifyAll();
+    }
+  }
+
+  delAttribute(nodeId: string, name: string): void {
+    const d = this.metaStore.get(nodeId);
+    if (d) {
+      delete d.attrs[name];
+      this.notifyAll();
+      return;
+    }
+    const mNode = this.modelNodes.find((n) => n.id === nodeId);
+    if (mNode?.data?.['attributes']) {
+      delete (mNode.data['attributes'] as Record<string, unknown>)[name];
+      this.notifyAll();
     }
   }
 
@@ -576,6 +782,72 @@ class PlaygroundGmeClient implements GmeClientLike {
     const d = this.metaStore.get(nodeId);
     if (d) {
       d.registry[name] = value;
+      this.notifyAll();
+      return;
+    }
+
+    const mNode = this.modelNodes.find((n) => n.id === nodeId);
+    if (mNode) {
+      if (name === 'color') mNode.color = String(value);
+      else if (name === 'borderColor') mNode.borderColor = String(value);
+      else if (name === 'textColor') mNode.textColor = String(value);
+      else if (name === 'isAbstract') mNode.isAbstract = Boolean(value);
+      else {
+        mNode.data ??= {};
+        const reg = ((mNode.data['registry'] as Record<string, unknown> | undefined) ?? {});
+        reg[name] = value;
+        mNode.data['registry'] = reg;
+      }
+      if (mNode.id === '/m/proc') this.refreshController();
+      this.notifyAll();
+      return;
+    }
+
+    const mEdge = this.modelEdges.find((e) => e.id === nodeId);
+    if (mEdge) {
+      mEdge.style ??= { lineType: 'orthogonal', endMarker: 'arrow-classic', jumpCrossings: true };
+      if (name === 'color') mEdge.style.color = String(value);
+      else if (name === 'lineWidth') mEdge.style.width = Number(value);
+      else if (name === 'lineStartArrow') mEdge.style.startMarker = String(value) as NonNullable<SceneEdge['style']>['startMarker'];
+      else if (name === 'lineEndArrow') mEdge.style.endMarker = String(value) as NonNullable<SceneEdge['style']>['endMarker'];
+      else if (name === 'lineStyle') {
+        const s = String(value);
+        mEdge.style.dashArray = s === 'dash' ? '6,4' : s === 'dot' ? '2,3' : s === 'dash-dot' ? '6,3,2,3' : undefined;
+      } else {
+        mEdge.data ??= {};
+        const reg = ((mEdge.data['registry'] as Record<string, unknown> | undefined) ?? {});
+        reg[name] = value;
+        mEdge.data['registry'] = reg;
+      }
+      this.notifyAll();
+    }
+  }
+
+  delRegistry(nodeId: string, name: string): void {
+    const d = this.metaStore.get(nodeId);
+    if (d) {
+      delete d.registry[name];
+      this.notifyAll();
+      return;
+    }
+    const mNode = this.modelNodes.find((n) => n.id === nodeId);
+    if (mNode) {
+      if (name === 'color') mNode.color = undefined;
+      else if (name === 'borderColor') mNode.borderColor = undefined;
+      else if (name === 'textColor') mNode.textColor = undefined;
+      else if (name === 'isAbstract') mNode.isAbstract = false;
+      else if (mNode.data?.['registry']) delete (mNode.data['registry'] as Record<string, unknown>)[name];
+      if (mNode.id === '/m/proc') this.refreshController();
+      this.notifyAll();
+      return;
+    }
+    const mEdge = this.modelEdges.find((e) => e.id === nodeId);
+    if (mEdge?.style) {
+      if (name === 'color') mEdge.style.color = undefined;
+      else if (name === 'lineWidth') mEdge.style.width = undefined;
+      else if (name === 'lineStyle') mEdge.style.dashArray = undefined;
+      else if (name === 'lineStartArrow') mEdge.style.startMarker = undefined;
+      else if (name === 'lineEndArrow') mEdge.style.endMarker = 'arrow-classic';
       this.notifyAll();
     }
   }
@@ -971,6 +1243,7 @@ const modelActions: FlavorActionDescriptor[] = [
       });
     },
   },
+  createPropertiesAction(),
   {
     id: 'model:rename-node',
     label: 'Rename Node...',
@@ -982,49 +1255,15 @@ const modelActions: FlavorActionDescriptor[] = [
       if (!node) return;
       const res = await requestModal({
         kind: 'rename-node',
-        title: 'Rename Block',
-        initialData: { name: node.displayName },
+        title: 'Rename Node',
+        initialData: { name: node.name },
         form: {
-          fields: [{ name: 'name', label: 'Display Name', type: 'text', required: true }],
+          fields: [{ name: 'name', label: 'Name', type: 'text', required: true }],
           submitLabel: 'Rename',
         },
       });
       if (!res || typeof res['name'] !== 'string' || !res['name'].trim()) return;
-      node.name = res['name'].trim();
-      node.displayName = res['name'].trim();
-      client.notifyAll();
-    },
-  },
-  {
-    id: 'model:edit-appearance',
-    label: 'Edit Appearance...',
-    group: 'node',
-    surfaces: ['node-context'],
-    isVisible: (_ctx, _c, target) => isModelNodeUnlocked(target),
-    async run({ nodeId, requestModal }) {
-      const node = client.modelNodes.find((n) => n.id === nodeId);
-      if (!node) return;
-      const res = await requestModal({
-        kind: 'node-appearance',
-        title: 'Block Appearance',
-        initialData: {
-          color: node.color ?? '#f8fafc',
-          borderColor: node.borderColor ?? '#334155',
-        },
-        form: {
-          fields: [
-            { name: 'color', label: 'Fill Color', type: 'text', placeholder: '#eff6ff' },
-            { name: 'borderColor', label: 'Border Color', type: 'text', placeholder: '#2563eb' },
-          ],
-          submitLabel: 'Apply Style',
-        },
-      });
-      if (!res) return;
-      if (typeof res['color'] === 'string' && res['color'].trim()) node.color = res['color'].trim();
-      if (typeof res['borderColor'] === 'string' && res['borderColor'].trim()) {
-        node.borderColor = res['borderColor'].trim();
-      }
-      client.notifyAll();
+      client.setAttribute(node.id, 'name', res['name'].trim());
     },
   },
   {
@@ -1052,13 +1291,12 @@ const modelActions: FlavorActionDescriptor[] = [
         title: 'Rename Connection',
         initialData: { name: edge.labels?.name ?? '' },
         form: {
-          fields: [{ name: 'name', label: 'Signal Label', type: 'text', required: true }],
-          submitLabel: 'Save Label',
+          fields: [{ name: 'name', label: 'Name', type: 'text', required: true }],
+          submitLabel: 'Rename',
         },
       });
       if (!res || typeof res['name'] !== 'string' || !res['name'].trim()) return;
-      edge.labels = { ...(edge.labels ?? {}), name: res['name'].trim() };
-      client.notifyAll();
+      client.setAttribute(edge.id, 'name', res['name'].trim());
     },
   },
   {
@@ -1090,6 +1328,8 @@ const metaFlavor = createMetaEditorFlavor();
 const metricsEl = document.getElementById('metrics')!;
 const toolbarEl = document.getElementById('flavor-toolbar')!;
 const canvas = document.getElementById('canvas') as GmeDiagramCanvasElement;
+const propDockEl = document.getElementById('prop-dock')!;
+const propEditorEl = document.getElementById('prop-editor') as GmePropertyEditorElement;
 
 const visualizer = new WebGMEVisualizer({
   client,
@@ -1132,8 +1372,35 @@ function renderFlavorToolbar(): void {
 }
 
 canvas.attachVisualizer(visualizer);
+propEditorEl.attachVisualizer(visualizer, { followSelection: true, fallbackToActiveObject: true });
 visualizer.start();
 renderFlavorToolbar();
+
+// Wire configurable Property Editor placement: Popup Context Form vs Docked Layout Widget
+const applyPropertyEditorMode = (mode: 'popup' | 'panel') => {
+  if (mode === 'panel') {
+    canvas.propertyEditorMode = 'external';
+    propDockEl.classList.remove('hidden');
+    propEditorEl.render();
+  } else {
+    canvas.propertyEditorMode = 'popup';
+    propDockEl.classList.add('hidden');
+  }
+};
+applyPropertyEditorMode('popup');
+
+document.getElementById('prop-mode-select')!.addEventListener('change', (ev) => {
+  const mode = (ev.target as HTMLSelectElement).value === 'panel' ? 'panel' : 'popup';
+  applyPropertyEditorMode(mode);
+});
+
+canvas.addEventListener('gme-open-properties', (ev) => {
+  const detail = (ev as CustomEvent<{ nodeIds?: string[] }>).detail;
+  if (detail?.nodeIds && detail.nodeIds.length > 0) {
+    propDockEl.classList.remove('hidden');
+    propEditorEl.setNodeIds(detail.nodeIds);
+  }
+});
 
 // Wire UI controls
 document.getElementById('flavor-select')!.addEventListener('change', (ev) => {

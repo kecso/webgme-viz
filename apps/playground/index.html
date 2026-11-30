@@ -11,7 +11,7 @@
         height: 100vh;
         display: grid;
         grid-template-rows: 46px auto 1fr;
-        grid-template-columns: 220px 1fr;
+        grid-template-columns: 220px 1fr auto;
         font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
         color: #1e293b;
         background: #f8fafc;
@@ -25,6 +25,7 @@
         background: #0f172a;
         color: #f8fafc;
         font-size: 13px;
+        overflow-x: auto;
       }
       header strong { font-size: 14px; margin-right: 6px; }
       header select, header button, header input {
@@ -38,7 +39,7 @@
       }
       header input[type="text"], header input:not([type]) { width: 130px; cursor: text; }
       header input[type="range"] { width: 80px; padding: 0; vertical-align: middle; }
-      header .metrics { margin-left: auto; font-family: monospace; color: #94a3b8; }
+      header .metrics { margin-left: auto; font-family: monospace; color: #94a3b8; white-space: nowrap; }
       .flavor-toolbar {
         grid-column: 1 / -1;
         display: flex;
@@ -67,7 +68,7 @@
         color: #ffffff;
         font-weight: 600;
       }
-      aside {
+      aside.palette {
         border-right: 1px solid #cbd5e1;
         padding: 12px;
         background: #f1f5f9;
@@ -75,8 +76,19 @@
         flex-direction: column;
         gap: 10px;
         font-size: 12px;
+        overflow-y: auto;
       }
-      aside h3 { margin: 0 0 4px; font-size: 11px; text-transform: uppercase; color: #475569; letter-spacing: 0.05em; }
+      aside.palette h3 { margin: 0 0 4px; font-size: 11px; text-transform: uppercase; color: #475569; letter-spacing: 0.05em; }
+      aside.prop-dock {
+        width: 310px;
+        border-left: 1px solid #cbd5e1;
+        background: #ffffff;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+      aside.prop-dock.hidden { display: none; }
+      aside.prop-dock gme-property-editor { height: 100%; }
       .palette-item {
         padding: 8px 10px;
         background: #ffffff;
@@ -97,6 +109,12 @@
         <select id="flavor-select">
           <option value="model">ModelEditor (Dynamic SVG + Ports)</option>
           <option value="meta">MetaEditor (Full Actions + Forms)</option>
+        </select>
+      </label>
+      <label>Properties:
+        <select id="prop-mode-select">
+          <option value="popup">Popup Context Form</option>
+          <option value="panel">Docked Panel</option>
         </select>
       </label>
       <label>Router:
@@ -140,20 +158,23 @@
       <span class="metrics" id="metrics">ready</span>
     </header>
     <div id="flavor-toolbar" class="flavor-toolbar"></div>
-    <aside>
+    <aside class="palette">
       <h3>External PartBrowser</h3>
       <div class="palette-item" draggable="true" data-meta="/meta/Processor">Processor (SVG + Ports)</div>
       <div class="palette-item" draggable="true" data-meta="/meta/Sensor">Sensor (Output Port)</div>
       <div class="palette-item" draggable="true" data-meta="/meta/Actuator">Actuator (Input Port)</div>
       <p class="hint">
-        • <strong>Right-click different nodes &amp; edges</strong> to see context-driven menus (e.g. <code>FCO</code> vs <code>Component</code> vs <code>Signal</code> vs <code>inheritance</code>/<code>pointer</code> edges in MetaEditor; <code>TempSensor</code> vs <code>Controller</code> vs <code>Motor</code> vs <code>PowerBus (Locked)</code> in ModelEditor).<br/>
-        • In <strong>MetaEditor</strong>: click <code>+</code> or any attribute (try <code>controlLaw</code> or <code>gain</code>) for the full WebGME Attribute Details form (multiline language, regexp, min/max, enum, readonly/hidden/password).<br/>
-        • Select any node/edge and press <strong>Del</strong> or click <strong>Delete Selected</strong> (or right-click → Delete) to remove elements.
+        • <strong>Right-click any node or edge</strong> → <em>Properties...</em> opens the Property Editor popup (or switch <strong>Properties</strong> above to <em>Docked Panel</em> for a live side widget).<br/>
+        • Context menus adapt per item (<code>FCO</code> vs <code>Component</code> vs <code>Signal</code> in MetaEditor; <code>TempSensor</code> vs <code>Controller</code> vs <code>Motor</code> vs <code>PowerBus (Locked)</code> in ModelEditor).<br/>
+        • Select any item and press <strong>Del</strong> or click <strong>Delete Selected</strong> to remove it.
       </p>
     </aside>
     <main>
       <gme-diagram-canvas id="canvas"></gme-diagram-canvas>
     </main>
+    <aside id="prop-dock" class="prop-dock hidden">
+      <gme-property-editor id="prop-editor" mode="panel"></gme-property-editor>
+    </aside>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

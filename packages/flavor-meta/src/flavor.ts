@@ -1,9 +1,10 @@
-import type {
-  ActionFormSchema,
-  FlavorActionDescriptor,
-  FlavorModalHandler,
-  GmeClientLike,
-  VisualizationFlavor,
+import {
+  createPropertiesAction,
+  type ActionFormSchema,
+  type FlavorActionDescriptor,
+  type FlavorModalHandler,
+  type GmeClientLike,
+  type VisualizationFlavor,
 } from '@webgme-viz/visualizer';
 import { checkMetaConsistency } from './consistency.js';
 import {
@@ -849,6 +850,7 @@ function buildMetaActions(scope: MetaSheetScope): FlavorActionDescriptor[] {
     ...filterActions,
     createMetaNodeAction,
     consistencyAction,
+    createPropertiesAction({ surfaces: ['node-context'] }),
     inspectBuiltinAction,
     inspectConnectionMetaAction,
     addAttributeAction,

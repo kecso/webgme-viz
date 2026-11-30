@@ -117,6 +117,10 @@ export class WebGMEVisualizer {
     this.territory.start();
   }
 
+  getClient(): GmeClientLike {
+    return this.options.client;
+  }
+
   getFlavor(): VisualizationFlavor {
     return this.flavor;
   }

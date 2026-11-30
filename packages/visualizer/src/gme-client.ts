@@ -29,14 +29,20 @@ export type TerritoryPatterns = Record<string, TerritoryRule>;
  */
 export interface GmeNodeLike {
   getId(): string;
+  getGuid?(): string;
+  getLibraryGuid?(): string | null;
+  getMetaTypeId?(): string | null;
   getParentId(): string | null;
   getBaseId?(): string | null;
   getChildrenIds(): string[];
   getAttribute(name: string): unknown;
+  getOwnAttribute?(name: string): unknown;
   getAttributeNames?(): string[];
+  getOwnAttributeNames?(): string[];
   getRegistry(name: string): unknown;
   getRegistryNames?(): string[];
   getOwnRegistry?(name: string): unknown;
+  getOwnRegistryNames?(): string[];
   getPointerId?(name: string): string | null;
   getPointerNames?(): string[];
   getSetNames?(): string[];

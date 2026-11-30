@@ -826,11 +826,15 @@ describe('@webgme-viz/flavor-model: ContainmentScope & ModelEditorFlavor', () =>
 
     // End-to-end integration with WebGMEVisualizer & built-in ModelEditor actions
     let modalResp: Record<string, unknown> | null = null;
+    const modalReqs: Array<{ kind: string; initialData?: Record<string, unknown>; form?: { fields: ReadonlyArray<{ label: string }> } }> = [];
     const customLog: string[] = [];
     const viz = new WebGMEVisualizer({
       client,
       flavor: createModelEditorFlavor({
-        onModalRequest: () => modalResp,
+        onModalRequest: (req) => {
+          modalReqs.push(req);
+          return modalResp;
+        },
         actions: [
           {
             id: 'model:custom',
@@ -850,37 +854,36 @@ describe('@webgme-viz/flavor-model: ContainmentScope & ModelEditorFlavor', () =>
     expect(viz.engine.getNodes().length).toBeGreaterThanOrEqual(2);
     expect(routeSpy).toHaveBeenCalled();
 
-    // Built-in node & edge actions (rename, appearance, delete) + custom override
+    // Built-in node & edge actions (Properties..., rename, delete) + custom override
     expect(viz.getActions('node-context', { nodeId: '/sys/a' }).map((a) => a.id)).toEqual([
+      'gme:properties',
       'model:rename-node',
-      'model:edit-appearance',
       'model:delete-node',
     ]);
     expect(viz.getActions('edge-context', { edgeId: '/sys/c1' }).map((a) => a.id)).toEqual([
+      'gme:properties',
       'model:rename-edge',
       'model:delete-edge',
     ]);
+
+    await viz.invokeAction('gme:properties', { nodeId: '/sys/a' });
+    expect(modalReqs.at(-1)?.kind).toBe('property-editor');
+    expect(modalReqs.at(-1)?.initialData?.['nodeIds']).toEqual(['/sys/a']);
 
     modalResp = { name: 'AlphaRenamed' };
     await viz.invokeAction('model:rename-node', { nodeId: '/sys/a' });
     expect(client.nodes.get('/sys/a')?.attrs['name']).toBe('AlphaRenamed');
 
-    modalResp = { color: '#fee2e2', borderColor: '#dc2626', textColor: '#7f1d1d' };
-    await viz.invokeAction('model:edit-appearance', { nodeId: '/sys/a' });
-    expect(client.nodes.get('/sys/a')?.registry['color']).toBe('#fee2e2');
-    expect(client.nodes.get('/sys/a')?.registry['borderColor']).toBe('#dc2626');
-    expect(client.nodes.get('/sys/a')?.registry['textColor']).toBe('#7f1d1d');
-
     modalResp = { name: 'wire_renamed' };
     await viz.invokeAction('edit-edge-label', { edgeId: '/sys/c1' });
+    expect(modalReqs.at(-1)?.form?.fields[0]?.label).toBe('Name');
     expect(client.nodes.get('/sys/c1')?.attrs['name']).toBe('wire_renamed');
 
     // Cancel, missing id & read-only guards
     modalResp = null;
+    await viz.invokeAction('gme:properties');
     await viz.invokeAction('model:rename-node');
     await viz.invokeAction('model:rename-node', { nodeId: '/sys/a' });
-    await viz.invokeAction('model:edit-appearance');
-    await viz.invokeAction('model:edit-appearance', { nodeId: '/sys/a' });
     await viz.invokeAction('model:rename-edge');
     await viz.invokeAction('model:rename-edge', { edgeId: '/sys/c1' });
     await viz.invokeAction('model:delete-edge');
@@ -891,7 +894,8 @@ describe('@webgme-viz/flavor-model: ContainmentScope & ModelEditorFlavor', () =>
     expect(customLog).toEqual(['ran']);
 
     client.projectReadOnly = true;
-    expect(viz.isActionEnabled(viz.getActions('node-context', { nodeId: '/sys/a' })[0]!)).toBe(false);
+    const renameAct = viz.getActions('node-context', { nodeId: '/sys/a' }).find((a) => a.id === 'model:rename-node')!;
+    expect(viz.isActionEnabled(renameAct)).toBe(false);
     client.projectReadOnly = false;
 
     viz.destroy();

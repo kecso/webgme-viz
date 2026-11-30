@@ -982,7 +982,7 @@ describe('@webgme-viz/flavor-meta: Declarative UI Actions & Decoupled Modal Hook
 
     // Context-driven node menus differ across FCO (library), Signal (connection), and Comp (regular)!
     const fcoMenu = viz.getActions('node-context', { nodeId: '/m/FCO' }).map((a) => a.id);
-    expect(fcoMenu).toEqual(['meta:inspect-builtin', 'add-attribute']);
+    expect(fcoMenu).toEqual(['gme:properties', 'meta:inspect-builtin', 'add-attribute']);
     const signalMenu = viz.getActions('node-context', { nodeId: '/m/Signal' }).map((a) => a.id);
     expect(signalMenu).toContain('meta:inspect-connection-rules');
     expect(signalMenu).toContain('meta:delete-node');

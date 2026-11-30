@@ -1,0 +1,859 @@
+import {
+  ALL_PROPERTY_GROUPS,
+  applyPropertyChange,
+  inspectNodeProperties,
+  resetPropertyValue,
+  type GmeClientLike,
+  type PropertyEditorMode,
+  type PropertyGroup,
+  type PropertyItem,
+  type WebGMEVisualizer,
+} from '@webgme-viz/visualizer';
+
+const GROUP_LABELS: Record<PropertyGroup, string> = {
+  attributes: 'Attributes',
+  pointers: 'Pointers',
+  meta: 'Meta',
+  preferences: 'Preferences',
+};
+
+export interface AttachPropertyEditorOptions {
+  /** Automatically mirror visualizer selection changes (default `true` for panel mode, `false` for popup mode) */
+  followSelection?: boolean;
+  /** Fall back to `visualizer.getContext().activeObjectId` when selection is empty (default `true`) */
+  fallbackToActiveObject?: boolean;
+}
+
+/**
+ * Reusable Shadow DOM WebGME Property Editor component (`<gme-property-editor>`).
+ *
+ * Configurable as EITHER:
+ * - `mode="panel"` — a docked layout widget synced to canvas selection or explicit `nodeIds`
+ * - `mode="popup"` — a popup context form opened on demand over the canvas via `openForNodes(ids)`
+ *
+ * Supports all four classic WebGME Property Editor groups (`Attributes`, `Pointers`, `Meta`,
+ * `Preferences`), multi-selection common-value intersection, inherited vs. own override reset,
+ * and type-aware inline editors (multiline + syntax language, password, regexp, min/max, enum,
+ * color swatches, pointers, booleans).
+ */
+const BaseHTMLElement = (
+  typeof HTMLElement !== 'undefined' ? HTMLElement : class {}
+) as typeof HTMLElement;
+
+export class GmePropertyEditorElement extends BaseHTMLElement {
+  static observedAttributes = ['mode', 'groups'];
+
+  private client: GmeClientLike | null = null;
+  private visualizer: WebGMEVisualizer | null = null;
+  private unsubs: Array<() => void> = [];
+  private _mode: PropertyEditorMode = 'panel';
+  private _groups: PropertyGroup[] = [...ALL_PROPERTY_GROUPS];
+  private activeGroup: PropertyGroup = 'attributes';
+  private nodeIds: string[] = [];
+  private followSelection = true;
+  private fallbackToActiveObject = true;
+  private showHidden = false;
+  private isOpen = false;
+  private popupResolve: (() => void) | null = null;
+  private inlineErrors = new Map<string, string>();
+  private keydownHandler: ((ev: KeyboardEvent) => void) | null = null;
+
+  private readonly containerEl: HTMLDivElement;
+  private readonly panelEl: HTMLDivElement;
+
+  constructor() {
+    super();
+    const shadow = this.attachShadow({ mode: 'open' });
+    shadow.innerHTML = `
+      <style>
+        :host {
+          display: block;
+          font-family: var(--gme-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
+          color: #0f172a;
+          font-size: 12px;
+          box-sizing: border-box;
+        }
+        :host([mode="popup"]) {
+          position: absolute;
+          inset: 0;
+          z-index: 45;
+          pointer-events: none;
+        }
+        .pe-backdrop {
+          width: 100%;
+          height: 100%;
+          display: flex;
+          flex-direction: column;
+        }
+        :host([mode="popup"]) .pe-backdrop {
+          display: none;
+          align-items: center;
+          justify-content: center;
+          background: rgba(15, 23, 42, 0.42);
+          padding: 16px;
+          box-sizing: border-box;
+          pointer-events: auto;
+        }
+        :host([mode="popup"]) .pe-backdrop.open {
+          display: flex;
+        }
+        .pe-panel {
+          display: flex;
+          flex-direction: column;
+          background: #ffffff;
+          border: 1px solid #cbd5e1;
+          border-radius: 6px;
+          overflow: hidden;
+          height: 100%;
+          min-height: 0;
+        }
+        :host([mode="panel"]) .pe-panel {
+          border: 0;
+          border-radius: 0;
+        }
+        :host([mode="popup"]) .pe-panel {
+          width: min(520px, 100%);
+          max-height: 86vh;
+          height: auto;
+          box-shadow: 0 20px 44px rgba(15, 23, 42, 0.28);
+        }
+        .pe-header {
+          padding: 10px 12px;
+          background: #f8fafc;
+          border-bottom: 1px solid #e2e8f0;
+          display: flex;
+          align-items: flex-start;
+          justify-content: space-between;
+          gap: 8px;
+        }
+        .pe-title-wrap { min-width: 0; flex: 1; }
+        .pe-title {
+          font-size: 13px;
+          font-weight: 700;
+          color: #0f172a;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        .pe-meta-row {
+          margin-top: 3px;
+          display: flex;
+          flex-wrap: wrap;
+          gap: 6px;
+          font-size: 10px;
+          color: #64748b;
+        }
+        .pe-pill {
+          background: #e2e8f0;
+          color: #334155;
+          padding: 1px 6px;
+          border-radius: 999px;
+          font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        }
+        .pe-pill.ro { background: #fef3c7; color: #92400e; font-family: inherit; font-weight: 600; }
+        .pe-close-btn {
+          border: 1px solid #cbd5e1;
+          background: #ffffff;
+          color: #475569;
+          border-radius: 4px;
+          width: 24px;
+          height: 24px;
+          line-height: 1;
+          font-size: 14px;
+          cursor: pointer;
+          flex-shrink: 0;
+        }
+        .pe-close-btn:hover { background: #f1f5f9; color: #0f172a; }
+        .pe-tabs {
+          display: flex;
+          border-bottom: 1px solid #e2e8f0;
+          background: #f8fafc;
+          padding: 0 6px;
+          gap: 2px;
+        }
+        .pe-tab {
+          flex: 1;
+          border: 0;
+          border-bottom: 2px solid transparent;
+          background: transparent;
+          padding: 7px 6px;
+          font-size: 11px;
+          font-weight: 600;
+          color: #64748b;
+          cursor: pointer;
+          white-space: nowrap;
+        }
+        .pe-tab:hover { color: #0f172a; }
+        .pe-tab.active {
+          color: #1d4ed8;
+          border-bottom-color: #2563eb;
+          background: #ffffff;
+        }
+        .pe-body {
+          flex: 1;
+          overflow-y: auto;
+          padding: 8px 12px 12px;
+          min-height: 140px;
+        }
+        .pe-empty {
+          padding: 24px 12px;
+          text-align: center;
+          color: #94a3b8;
+          font-size: 12px;
+        }
+        .pe-subgroup {
+          font-size: 10px;
+          font-weight: 700;
+          letter-spacing: 0.04em;
+          text-transform: uppercase;
+          color: #64748b;
+          margin: 10px 0 4px;
+          padding-bottom: 2px;
+          border-bottom: 1px solid #f1f5f9;
+        }
+        .pe-subgroup:first-child { margin-top: 2px; }
+        .pe-row {
+          display: grid;
+          grid-template-columns: minmax(96px, 38%) 1fr auto;
+          align-items: start;
+          gap: 6px;
+          padding: 4px 0;
+          border-bottom: 1px solid #f8fafc;
+        }
+        .pe-key {
+          font-size: 11px;
+          padding-top: 4px;
+          word-break: break-word;
+          color: #0f172a;
+          font-weight: 600;
+        }
+        .pe-key.inherited {
+          font-weight: 400;
+          font-style: italic;
+          color: #64748b;
+        }
+        .pe-lang-badge {
+          display: inline-block;
+          margin-left: 4px;
+          font-size: 9px;
+          font-style: normal;
+          font-weight: 600;
+          padding: 0 4px;
+          border-radius: 3px;
+          background: #dbeafe;
+          color: #1d4ed8;
+          vertical-align: middle;
+        }
+        .pe-control-wrap {
+          display: flex;
+          flex-direction: column;
+          gap: 2px;
+          min-width: 0;
+        }
+        .pe-control-wrap input[type="text"],
+        .pe-control-wrap input[type="password"],
+        .pe-control-wrap input[type="number"],
+        .pe-control-wrap select,
+        .pe-control-wrap textarea {
+          width: 100%;
+          box-sizing: border-box;
+          font-family: inherit;
+          font-size: 11px;
+          padding: 4px 6px;
+          border: 1px solid #cbd5e1;
+          border-radius: 4px;
+          background: #ffffff;
+          color: #0f172a;
+        }
+        .pe-control-wrap textarea {
+          min-height: 58px;
+          resize: vertical;
+          font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        }
+        .pe-control-wrap input:disabled,
+        .pe-control-wrap select:disabled,
+        .pe-control-wrap textarea:disabled {
+          background: #f8fafc;
+          color: #64748b;
+        }
+        .pe-control-wrap .mixed {
+          border-color: #f89406;
+          color: #b45309;
+        }
+        .pe-control-wrap input.mixed::placeholder,
+        .pe-control-wrap textarea.mixed::placeholder {
+          color: #f89406;
+          font-style: italic;
+        }
+        .pe-color-row {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+        }
+        .pe-color-row input[type="color"] {
+          width: 26px;
+          height: 24px;
+          padding: 1px;
+          border: 1px solid #cbd5e1;
+          border-radius: 4px;
+          background: #ffffff;
+          cursor: pointer;
+          flex-shrink: 0;
+        }
+        .pe-ptr-row {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 6px;
+          padding: 4px 6px;
+          border: 1px solid #e2e8f0;
+          border-radius: 4px;
+          background: #f8fafc;
+          font-size: 11px;
+        }
+        .pe-ptr-target {
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+          color: #334155;
+        }
+        .pe-ptr-clear,
+        .pe-reset-btn {
+          border: 1px solid #e2e8f0;
+          background: #ffffff;
+          color: #64748b;
+          border-radius: 4px;
+          width: 22px;
+          height: 22px;
+          line-height: 1;
+          font-size: 12px;
+          cursor: pointer;
+          padding: 0;
+          flex-shrink: 0;
+        }
+        .pe-reset-btn:hover,
+        .pe-ptr-clear:hover {
+          background: #fef2f2;
+          border-color: #fca5a5;
+          color: #b91c1c;
+        }
+        .pe-reset-placeholder { width: 22px; height: 22px; }
+        .pe-error { font-size: 10px; color: #dc2626; }
+        .pe-footer {
+          padding: 8px 12px;
+          border-top: 1px solid #e2e8f0;
+          background: #f8fafc;
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          gap: 8px;
+          font-size: 11px;
+          color: #64748b;
+        }
+        .pe-footer button {
+          font-size: 12px;
+          padding: 5px 12px;
+          border-radius: 5px;
+          border: 1px solid #2563eb;
+          background: #2563eb;
+          color: #ffffff;
+          cursor: pointer;
+        }
+      </style>
+      <div class="pe-backdrop">
+        <div class="pe-panel" role="region" aria-label="Property Editor"></div>
+      </div>
+    `;
+
+    this.containerEl = shadow.querySelector('.pe-backdrop')!;
+    this.panelEl = shadow.querySelector('.pe-panel')!;
+
+    this.containerEl.addEventListener('click', (ev) => {
+      if (this._mode === 'popup' && ev.target === this.containerEl) {
+        this.close();
+      }
+    });
+  }
+
+  connectedCallback(): void {
+    const modeAttr = this.getAttribute('mode');
+    if (modeAttr === 'popup' || modeAttr === 'panel') {
+      this._mode = modeAttr;
+    } else {
+      this.setAttribute('mode', this._mode);
+    }
+    this.render();
+  }
+
+  disconnectedCallback(): void {
+    this.detachVisualizer();
+    if (this.keydownHandler) {
+      window.removeEventListener('keydown', this.keydownHandler);
+      this.keydownHandler = null;
+    }
+  }
+
+  attributeChangedCallback(name: string, _oldVal: string | null, newVal: string | null): void {
+    if (name === 'mode' && (newVal === 'panel' || newVal === 'popup')) {
+      this._mode = newVal;
+      if (newVal === 'panel') {
+        this.isOpen = false;
+        this.containerEl.classList.remove('open');
+      }
+      this.render();
+    } else if (name === 'groups' && newVal) {
+      const parsed = newVal
+        .split(',')
+        .map((s) => s.trim())
+        .filter((s): s is PropertyGroup => (ALL_PROPERTY_GROUPS as readonly string[]).includes(s));
+      if (parsed.length > 0) {
+        this.groups = parsed;
+      }
+    }
+  }
+
+  get mode(): PropertyEditorMode {
+    return this._mode;
+  }
+
+  set mode(value: PropertyEditorMode) {
+    this._mode = value;
+    this.setAttribute('mode', value);
+    this.render();
+  }
+
+  get groups(): readonly PropertyGroup[] {
+    return this._groups;
+  }
+
+  set groups(value: readonly PropertyGroup[]) {
+    this._groups = value.length > 0 ? [...value] : [...ALL_PROPERTY_GROUPS];
+    if (!this._groups.includes(this.activeGroup)) {
+      this.activeGroup = this._groups[0]!;
+    }
+    this.render();
+  }
+
+  setClient(client: GmeClientLike | null): void {
+    this.client = client;
+    this.render();
+  }
+
+  setNodeIds(nodeIds: readonly string[]): void {
+    this.nodeIds = [...nodeIds];
+    this.inlineErrors.clear();
+    this.render();
+  }
+
+  attachVisualizer(
+    visualizer: WebGMEVisualizer,
+    options: AttachPropertyEditorOptions = {},
+  ): void {
+    this.detachVisualizer();
+    this.visualizer = visualizer;
+    this.client = visualizer.getClient();
+    this.followSelection = options.followSelection ?? this._mode === 'panel';
+    this.fallbackToActiveObject = options.fallbackToActiveObject ?? true;
+
+    const syncFromSelection = () => {
+      if (!this.visualizer || !this.followSelection) return;
+      const sel = this.visualizer.engine.getSelection();
+      const ids = [...sel.nodeIds, ...sel.edgeIds];
+      if (ids.length > 0) {
+        this.setNodeIds(ids);
+      } else if (this.fallbackToActiveObject) {
+        const activeId = this.visualizer.getContext().activeObjectId;
+        this.setNodeIds(activeId !== null && activeId !== undefined ? [activeId] : []);
+      } else {
+        this.setNodeIds([]);
+      }
+    };
+
+    this.unsubs.push(
+      visualizer.engine.on('selectionChange', () => syncFromSelection()),
+      visualizer.engine.on('sceneChange', () => {
+        if (this._mode === 'panel' || this.isOpen) {
+          if (this.followSelection && this.nodeIds.length === 0) {
+            syncFromSelection();
+          } else {
+            this.render();
+          }
+        }
+      }),
+    );
+
+    if (this.followSelection) {
+      syncFromSelection();
+    }
+  }
+
+  detachVisualizer(): void {
+    for (const u of this.unsubs) u();
+    this.unsubs = [];
+    this.visualizer = null;
+  }
+
+  /**
+   * Opens the Property Editor in `popup` mode for the given node IDs and resolves
+   * when the user closes the popup.
+   */
+  openForNodes(
+    nodeIds: readonly string[],
+    opts?: { groups?: readonly PropertyGroup[]; initialGroup?: PropertyGroup },
+  ): Promise<void> {
+    if (opts?.groups && opts.groups.length > 0) {
+      this._groups = [...opts.groups];
+    }
+    if (opts?.initialGroup && this._groups.includes(opts.initialGroup)) {
+      this.activeGroup = opts.initialGroup;
+    } else if (!this._groups.includes(this.activeGroup)) {
+      this.activeGroup = this._groups[0]!;
+    }
+    this.nodeIds = [...nodeIds];
+    this.inlineErrors.clear();
+    this.isOpen = true;
+    this.containerEl.classList.add('open');
+    this.render();
+
+    if (this.keydownHandler) window.removeEventListener('keydown', this.keydownHandler);
+    this.keydownHandler = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape' && this.isOpen) {
+        ev.preventDefault();
+        this.close();
+      }
+    };
+    window.addEventListener('keydown', this.keydownHandler);
+
+    return new Promise((resolve) => {
+      this.popupResolve = resolve;
+    });
+  }
+
+  close(): void {
+    if (!this.isOpen) return;
+    this.isOpen = false;
+    this.containerEl.classList.remove('open');
+    if (this.keydownHandler) {
+      window.removeEventListener('keydown', this.keydownHandler);
+      this.keydownHandler = null;
+    }
+    const resolve = this.popupResolve;
+    this.popupResolve = null;
+    resolve?.();
+  }
+
+  render(): void {
+    this.panelEl.replaceChildren();
+    if (!this.client) {
+      const empty = document.createElement('div');
+      empty.className = 'pe-empty';
+      empty.textContent = 'No WebGME client attached.';
+      this.panelEl.appendChild(empty);
+      return;
+    }
+
+    const inspection = inspectNodeProperties(this.client, this.nodeIds, {
+      showHidden: this.showHidden,
+      groups: this._groups,
+    });
+
+    // Header
+    const header = document.createElement('div');
+    header.className = 'pe-header';
+    const titleWrap = document.createElement('div');
+    titleWrap.className = 'pe-title-wrap';
+    const title = document.createElement('div');
+    title.className = 'pe-title';
+
+    if (inspection.nodeIds.length === 0) {
+      title.textContent = 'Property Editor';
+    } else if (inspection.summary) {
+      title.textContent = inspection.summary.name;
+    } else {
+      title.textContent = `${inspection.nodeIds.length} items selected`;
+    }
+    titleWrap.appendChild(title);
+
+    if (inspection.summary) {
+      const metaRow = document.createElement('div');
+      metaRow.className = 'pe-meta-row';
+      const idPill = document.createElement('span');
+      idPill.className = 'pe-pill';
+      idPill.title = 'Node ID / Path';
+      idPill.textContent = inspection.summary.id || 'ROOT';
+      metaRow.appendChild(idPill);
+
+      if (inspection.summary.metaTypeName || inspection.summary.metaTypeId) {
+        const typePill = document.createElement('span');
+        typePill.className = 'pe-pill';
+        typePill.title = `Meta type: ${inspection.summary.metaTypeId ?? ''}`;
+        typePill.textContent = `«${inspection.summary.metaTypeName ?? inspection.summary.metaTypeId}»`;
+        metaRow.appendChild(typePill);
+      }
+      if (inspection.readOnly) {
+        const roPill = document.createElement('span');
+        roPill.className = 'pe-pill ro';
+        roPill.textContent = 'Read-only';
+        metaRow.appendChild(roPill);
+      }
+      titleWrap.appendChild(metaRow);
+    }
+    header.appendChild(titleWrap);
+
+    if (this._mode === 'popup') {
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'pe-close-btn';
+      closeBtn.title = 'Close (Esc)';
+      closeBtn.textContent = '×';
+      closeBtn.addEventListener('click', () => this.close());
+      header.appendChild(closeBtn);
+    }
+    this.panelEl.appendChild(header);
+
+    // Group Tabs
+    if (this._groups.length > 1) {
+      const tabs = document.createElement('div');
+      tabs.className = 'pe-tabs';
+      for (const grp of this._groups) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = grp === this.activeGroup ? 'pe-tab active' : 'pe-tab';
+        const count = inspection.groups[grp].length;
+        btn.textContent = count > 0 ? `${GROUP_LABELS[grp]} (${count})` : GROUP_LABELS[grp];
+        btn.addEventListener('click', () => {
+          this.activeGroup = grp;
+          this.render();
+        });
+        tabs.appendChild(btn);
+      }
+      this.panelEl.appendChild(tabs);
+    }
+
+    // Body
+    const body = document.createElement('div');
+    body.className = 'pe-body';
+
+    if (inspection.nodeIds.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'pe-empty';
+      empty.textContent = 'Select a node or connection to inspect its properties.';
+      body.appendChild(empty);
+    } else {
+      const items = inspection.groups[this.activeGroup] ?? [];
+      if (items.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'pe-empty';
+        empty.textContent = `No ${GROUP_LABELS[this.activeGroup].toLowerCase()} for this selection.`;
+        body.appendChild(empty);
+      } else {
+        let lastSubGroup: string | undefined;
+        for (const item of items) {
+          if (item.subGroup && item.subGroup !== lastSubGroup) {
+            const sg = document.createElement('div');
+            sg.className = 'pe-subgroup';
+            sg.textContent = item.subGroup;
+            body.appendChild(sg);
+            lastSubGroup = item.subGroup;
+          }
+          body.appendChild(this.renderRow(item, inspection.nodeIds));
+        }
+      }
+    }
+    this.panelEl.appendChild(body);
+
+    if (this._mode === 'popup') {
+      const footer = document.createElement('div');
+      footer.className = 'pe-footer';
+      const hint = document.createElement('span');
+      hint.textContent = 'Changes apply immediately to the model.';
+      const doneBtn = document.createElement('button');
+      doneBtn.type = 'button';
+      doneBtn.textContent = 'Done';
+      doneBtn.addEventListener('click', () => this.close());
+      footer.append(hint, doneBtn);
+      this.panelEl.appendChild(footer);
+    }
+  }
+
+  private commitChange(item: PropertyItem, nodeIds: readonly string[], rawValue: unknown): void {
+    if (!this.client) return;
+    const res = applyPropertyChange(this.client, nodeIds, item, rawValue);
+    if (!res.ok) {
+      this.inlineErrors.set(item.key, res.error ?? 'Invalid value');
+      this.render();
+      return;
+    }
+    this.inlineErrors.delete(item.key);
+    this.dispatchEvent(
+      new CustomEvent('gme-property-change', {
+        detail: { nodeIds, item, value: rawValue },
+        bubbles: true,
+        composed: true,
+      }),
+    );
+    this.render();
+  }
+
+  private renderRow(item: PropertyItem, nodeIds: readonly string[]): HTMLDivElement {
+    const row = document.createElement('div');
+    row.className = 'pe-row';
+
+    const keyEl = document.createElement('div');
+    keyEl.className = item.isInherited ? 'pe-key inherited' : 'pe-key';
+    if (item.desc) keyEl.title = item.desc;
+    keyEl.textContent = item.name;
+    if (item.multiline && item.multilineType) {
+      const badge = document.createElement('span');
+      badge.className = 'pe-lang-badge';
+      badge.textContent = item.multilineType;
+      keyEl.appendChild(badge);
+    }
+
+    const ctrlWrap = document.createElement('div');
+    ctrlWrap.className = 'pe-control-wrap';
+
+    const mixed = !item.isCommon;
+
+    if (item.valueType === 'boolean') {
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = Boolean(item.value);
+      cb.indeterminate = mixed;
+      cb.disabled = item.readOnly;
+      cb.addEventListener('change', () => this.commitChange(item, nodeIds, cb.checked));
+      ctrlWrap.appendChild(cb);
+    } else if (item.valueType === 'enum' && item.enumValues && item.enumValues.length > 0) {
+      const sel = document.createElement('select');
+      sel.disabled = item.readOnly;
+      if (mixed) sel.className = 'mixed';
+      const blankOpt = document.createElement('option');
+      blankOpt.value = '';
+      blankOpt.textContent = mixed ? '<multiple values>' : '(unset)';
+      sel.appendChild(blankOpt);
+      for (const ev of item.enumValues) {
+        const opt = document.createElement('option');
+        opt.value = String(ev);
+        opt.textContent = String(ev);
+        if (!mixed && String(item.value ?? '') === String(ev)) opt.selected = true;
+        sel.appendChild(opt);
+      }
+      sel.addEventListener('change', () => this.commitChange(item, nodeIds, sel.value));
+      ctrlWrap.appendChild(sel);
+    } else if (item.valueType === 'color') {
+      const colorRow = document.createElement('div');
+      colorRow.className = 'pe-color-row';
+      const swatch = document.createElement('input');
+      swatch.type = 'color';
+      swatch.disabled = item.readOnly;
+      const curStr = !mixed && typeof item.value === 'string' && /^#[0-9a-fA-F]{6}$/.test(item.value)
+        ? item.value
+        : '#ffffff';
+      swatch.value = curStr;
+
+      const textInp = document.createElement('input');
+      textInp.type = 'text';
+      textInp.disabled = item.readOnly;
+      textInp.placeholder = mixed ? '<multiple values>' : '#rrggbb';
+      if (mixed) textInp.className = 'mixed';
+      textInp.value = !mixed && item.value !== undefined && item.value !== null ? String(item.value) : '';
+
+      swatch.addEventListener('change', () => {
+        textInp.value = swatch.value;
+        this.commitChange(item, nodeIds, swatch.value);
+      });
+      textInp.addEventListener('change', () => this.commitChange(item, nodeIds, textInp.value.trim()));
+      colorRow.append(swatch, textInp);
+      ctrlWrap.appendChild(colorRow);
+    } else if (item.valueType === 'pointer') {
+      const ptrRow = document.createElement('div');
+      ptrRow.className = 'pe-ptr-row';
+      const label = document.createElement('span');
+      label.className = 'pe-ptr-target';
+      if (mixed) {
+        label.textContent = '<multiple targets>';
+        label.style.color = '#f89406';
+      } else if (typeof item.value === 'string' && item.value) {
+        label.textContent = item.targetName ? `${item.targetName} (${item.value})` : item.value;
+        label.title = item.value;
+      } else {
+        label.textContent = '(null)';
+        label.style.color = '#94a3b8';
+      }
+      ptrRow.appendChild(label);
+      if (!item.readOnly && item.value) {
+        const clearBtn = document.createElement('button');
+        clearBtn.type = 'button';
+        clearBtn.className = 'pe-ptr-clear';
+        clearBtn.title = `Clear pointer '${item.name}'`;
+        clearBtn.textContent = '×';
+        clearBtn.addEventListener('click', () => this.commitChange(item, nodeIds, null));
+        ptrRow.appendChild(clearBtn);
+      }
+      ctrlWrap.appendChild(ptrRow);
+    } else if (item.multiline) {
+      const ta = document.createElement('textarea');
+      ta.disabled = item.readOnly;
+      if (mixed) ta.className = 'mixed';
+      ta.placeholder = mixed ? '<multiple values>' : '';
+      ta.value = !mixed && item.value !== undefined && item.value !== null ? String(item.value) : '';
+      ta.addEventListener('change', () => this.commitChange(item, nodeIds, ta.value));
+      ctrlWrap.appendChild(ta);
+    } else {
+      const inp = document.createElement('input');
+      inp.type =
+        item.isPassword
+          ? 'password'
+          : item.valueType === 'integer' || item.valueType === 'float'
+            ? 'number'
+            : 'text';
+      inp.disabled = item.readOnly;
+      if (mixed) inp.className = 'mixed';
+      inp.placeholder = mixed ? '<multiple values>' : '';
+      if (item.min !== undefined) inp.min = String(item.min);
+      if (item.max !== undefined) inp.max = String(item.max);
+      if (item.valueType === 'float') inp.step = 'any';
+      inp.value = !mixed && item.value !== undefined && item.value !== null ? String(item.value) : '';
+      inp.addEventListener('change', () => this.commitChange(item, nodeIds, inp.value));
+      ctrlWrap.appendChild(inp);
+    }
+
+    const err = this.inlineErrors.get(item.key);
+    if (err) {
+      const errEl = document.createElement('div');
+      errEl.className = 'pe-error';
+      errEl.textContent = err;
+      ctrlWrap.appendChild(errEl);
+    }
+
+    let resetEl: HTMLElement;
+    if (!item.readOnly && !item.isInherited && item.name !== 'name' && item.valueType !== 'pointer') {
+      const resetBtn = document.createElement('button');
+      resetBtn.type = 'button';
+      resetBtn.className = 'pe-reset-btn';
+      resetBtn.title = `Reset '${item.name}' to inherited value`;
+      resetBtn.textContent = '↺';
+      resetBtn.addEventListener('click', () => {
+        if (!this.client) return;
+        resetPropertyValue(this.client, nodeIds, item);
+        this.inlineErrors.delete(item.key);
+        this.render();
+      });
+      resetEl = resetBtn;
+    } else {
+      resetEl = document.createElement('div');
+      resetEl.className = 'pe-reset-placeholder';
+    }
+
+    row.append(keyEl, ctrlWrap, resetEl);
+    return row;
+  }
+}
+
+export function definePropertyEditorElement(tagName = 'gme-property-editor'): void {
+  if (typeof customElements !== 'undefined' && !customElements.get(tagName)) {
+    customElements.define(tagName, GmePropertyEditorElement);
+  }
+}
+
+definePropertyEditorElement();
