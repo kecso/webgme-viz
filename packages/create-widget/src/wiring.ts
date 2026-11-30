@@ -1,0 +1,135 @@
+import type { Point } from '@webgme-viz/diagram-core';
+import type {
+  CreateWidgetConfig,
+  CreateWidgetItem,
+  CreateWidgetMode,
+  GmeClientLike,
+  ModalHostLike,
+  WebGMEVisualizer,
+} from '@webgme-viz/visualizer';
+import { defineCreateWidgetElement, type GmeCreateWidgetElement } from './element.js';
+
+export interface CreateWidgetElementLike {
+  mode: CreateWidgetMode;
+  config: CreateWidgetConfig;
+  setClient(client: GmeClientLike | null): void;
+  attachVisualizer(visualizer: WebGMEVisualizer): void;
+  detachVisualizer(): void;
+  openPopup(options?: { worldPos?: Point }): Promise<CreateWidgetItem | null>;
+  close(selected?: CreateWidgetItem | null): void;
+  render(): void;
+}
+
+export interface WireCreateWidgetOptions {
+  /** Existing `<gme-create-widget>` element; if omitted in a browser, one is created and appended to `container` (or `document.body`). */
+  element?: CreateWidgetElementLike;
+  container?: { appendChild(node: unknown): unknown };
+  mode?: CreateWidgetMode;
+  config?: CreateWidgetConfig;
+  client?: GmeClientLike;
+  visualizer?: WebGMEVisualizer;
+  /** One or more `<gme-diagram-canvas>` (or `ModalHostLike`) editor instances to handle `'create-widget'` modal requests for. */
+  canvases?: readonly ModalHostLike[];
+  /** Called in `panel` mode when a canvas triggers `+ Create Element...` so the host can focus the docked widget. */
+  onFocusPanel?: (worldPos?: Point) => void;
+}
+
+export interface WiredCreateWidget {
+  readonly element: CreateWidgetElementLike;
+  setMode(mode: CreateWidgetMode): void;
+  setConfig(config: CreateWidgetConfig): void;
+  setVisualizer(visualizer: WebGMEVisualizer): void;
+  attachCanvas(canvas: ModalHostLike): () => void;
+  openPopup(options?: { worldPos?: Point }): Promise<CreateWidgetItem | null>;
+  refresh(): void;
+  dispose(): void;
+}
+
+/**
+ * Self-contained wiring helper for `@webgme-viz/create-widget`.
+ * Connects `<gme-create-widget>` to one or more editors (`<gme-diagram-canvas>`
+ * or `WebGMEVisualizer`), supporting docked `panel` and `popup` modes.
+ */
+export function wireCreateWidget(options: WireCreateWidgetOptions = {}): WiredCreateWidget {
+  let element = options.element;
+  if (!element) {
+    if (typeof document === 'undefined') {
+      throw new Error('wireCreateWidget requires an `element` when running outside a DOM environment.');
+    }
+    defineCreateWidgetElement();
+    const el = document.createElement('gme-create-widget') as GmeCreateWidgetElement;
+    (options.container ?? document.body).appendChild(el);
+    element = el;
+  }
+
+  let mode: CreateWidgetMode = options.mode ?? 'panel';
+  let activeVisualizer: WebGMEVisualizer | null = options.visualizer ?? null;
+  element.mode = mode;
+  if (options.config) {
+    element.config = options.config;
+  }
+  if (options.client) {
+    element.setClient(options.client);
+  }
+  if (activeVisualizer) {
+    element.attachVisualizer(activeVisualizer);
+  }
+
+  const canvasUnsubs: Array<() => void> = [];
+
+  const attachCanvas = (canvas: ModalHostLike): (() => void) => {
+    const unsub = canvas.registerModalHandler('create-widget', async (_req, meta) => {
+      const hostViz = meta.host?.getVisualizer?.() ?? canvas.getVisualizer?.() ?? activeVisualizer;
+      if (hostViz && hostViz !== activeVisualizer) {
+        activeVisualizer = hostViz;
+        element!.attachVisualizer(hostViz);
+      }
+
+      if (mode === 'panel') {
+        options.onFocusPanel?.(meta.worldPos);
+        return null;
+      }
+
+      const selected = await element!.openPopup({ worldPos: meta.worldPos });
+      return selected ? { itemId: selected.id, item: selected } : null;
+    });
+    canvasUnsubs.push(unsub);
+    return () => {
+      unsub();
+      const idx = canvasUnsubs.indexOf(unsub);
+      if (idx >= 0) canvasUnsubs.splice(idx, 1);
+    };
+  };
+
+  for (const canvas of options.canvases ?? []) {
+    attachCanvas(canvas);
+  }
+
+  return {
+    element,
+    setMode(nextMode) {
+      mode = nextMode;
+      element!.mode = nextMode;
+    },
+    setConfig(config) {
+      element!.config = config;
+    },
+    setVisualizer(viz) {
+      activeVisualizer = viz;
+      element!.attachVisualizer(viz);
+    },
+    attachCanvas,
+    openPopup(popupOpts) {
+      return element!.openPopup(popupOpts);
+    },
+    refresh() {
+      element!.render();
+    },
+    dispose() {
+      for (const u of [...canvasUnsubs]) u();
+      canvasUnsubs.length = 0;
+      element!.close(null);
+      element!.detachVisualizer();
+    },
+  };
+}

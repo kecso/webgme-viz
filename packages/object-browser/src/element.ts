@@ -1,13 +1,12 @@
 import { dragSession, writeDragPayload } from '@webgme-viz/diagram-core';
+import type { GmeClientLike, WebGMEVisualizer } from '@webgme-viz/visualizer';
 import {
   buildObjectTree,
   filterObjectTree,
   flattenObjectTree,
-  type GmeClientLike,
   type ObjectBrowserConfig,
   type ObjectBrowserMode,
-  type WebGMEVisualizer,
-} from '@webgme-viz/visualizer';
+} from './core.js';
 
 const BaseHTMLElement = (
   typeof HTMLElement !== 'undefined' ? HTMLElement : class {}

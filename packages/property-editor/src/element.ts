@@ -1,16 +1,18 @@
+import type {
+  GmeClientLike,
+  PropertyEditorConfig,
+  PropertyEditorMode,
+  PropertyGroup,
+  WebGMEVisualizer,
+} from '@webgme-viz/visualizer';
 import {
   ALL_PROPERTY_GROUPS,
   applyPropertyChange,
   inspectNodeProperties,
   resetPropertyValue,
   resolveEffectivePropertyGroups,
-  type GmeClientLike,
-  type PropertyEditorConfig,
-  type PropertyEditorMode,
-  type PropertyGroup,
   type PropertyItem,
-  type WebGMEVisualizer,
-} from '@webgme-viz/visualizer';
+} from './core.js';
 
 const GROUP_LABELS: Record<PropertyGroup, string> = {
   attributes: 'Attributes',

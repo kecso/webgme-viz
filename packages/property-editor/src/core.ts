@@ -1,9 +1,22 @@
-import type { GmeClientLike, GmeNodeLike } from './gme-client.js';
-import type { FlavorActionDescriptor, FlavorActionSurface } from './scope.js';
+import {
+  ALL_PROPERTY_GROUPS,
+  createPropertiesAction,
+  type CreatePropertiesActionOptions,
+  type GmeClientLike,
+  type GmeNodeLike,
+  type PropertyEditorConfig,
+  type PropertyEditorMode,
+  type PropertyGroup,
+} from '@webgme-viz/visualizer';
 
-export type PropertyGroup = 'attributes' | 'pointers' | 'meta' | 'preferences';
-
-export type PropertyEditorMode = 'panel' | 'popup';
+export {
+  ALL_PROPERTY_GROUPS,
+  createPropertiesAction,
+  type CreatePropertiesActionOptions,
+  type PropertyEditorConfig,
+  type PropertyEditorMode,
+  type PropertyGroup,
+};
 
 export type PropertyValueType =
   | 'string'
@@ -14,13 +27,6 @@ export type PropertyValueType =
   | 'color'
   | 'enum'
   | 'pointer';
-
-export const ALL_PROPERTY_GROUPS: readonly PropertyGroup[] = [
-  'attributes',
-  'pointers',
-  'meta',
-  'preferences',
-] as const;
 
 /** Classic WebGME Property Editor Meta registry keys. */
 export const META_REGISTRY_KEYS = [
@@ -153,21 +159,6 @@ export interface PropertyInspection {
   readonly readOnly: boolean;
   readonly summary?: PropertyNodeSummary;
   readonly groups: Record<PropertyGroup, PropertyItem[]>;
-}
-
-export interface PropertyEditorConfig {
-  /** Include attributes marked `hidden: true` in their meta schema (default `false`) */
-  readonly showHidden?: boolean;
-  /** Explicit whitelist of visible tabs (default all 4 groups) */
-  readonly groups?: readonly PropertyGroup[];
-  /** Blacklist entire tabs (e.g. `['meta']` in ModelEditor) */
-  readonly hiddenGroups?: readonly PropertyGroup[];
-  /** Blacklist preference subgroups (e.g. `['Icon']`) */
-  readonly hiddenSubGroups?: readonly string[];
-  /** Blacklist specific property names or qualified `group.name` keys (e.g. `'DisplayFormat'`, `'preferences.boxDecoration'`) */
-  readonly hiddenKeys?: readonly string[];
-  /** Force specific property names or qualified `group.name` keys read-only */
-  readonly readOnlyKeys?: readonly string[];
 }
 
 export type InspectPropertiesOptions = PropertyEditorConfig;
@@ -570,42 +561,4 @@ export function resetPropertyValue(
   }
 
   return { ok: true };
-}
-
-export interface CreatePropertiesActionOptions {
-  readonly id?: string;
-  readonly label?: string;
-  readonly surfaces?: readonly FlavorActionSurface[];
-  readonly groups?: readonly PropertyGroup[];
-}
-
-/**
- * Creates a reusable `Properties...` context action that opens the configured
- * Property Editor (either as a popup context form on `<gme-diagram-canvas>` or
- * focused in a docked `<gme-property-editor mode="panel">` layout widget).
- */
-export function createPropertiesAction(
-  options: CreatePropertiesActionOptions = {},
-): FlavorActionDescriptor {
-  return {
-    id: options.id ?? 'gme:properties',
-    label: options.label ?? 'Properties...',
-    group: 'properties',
-    surfaces: options.surfaces ?? ['node-context', 'edge-context'],
-    async run({ client, nodeId, edgeId, requestModal }) {
-      const targetId = nodeId ?? edgeId;
-      if (!targetId) return;
-      const nodeName = String(client.getNode(targetId)?.getAttribute('name') ?? targetId);
-      await requestModal({
-        kind: 'property-editor',
-        title: `Properties: ${nodeName}`,
-        nodeId,
-        edgeId,
-        initialData: {
-          nodeIds: [targetId],
-          groups: options.groups ?? ALL_PROPERTY_GROUPS,
-        },
-      });
-    },
-  };
 }

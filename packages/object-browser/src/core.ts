@@ -1,4 +1,4 @@
-import type { GmeClientLike } from './gme-client.js';
+import type { GmeClientLike } from '@webgme-viz/visualizer';
 
 export type ObjectBrowserMode = 'panel' | 'popup';
 

@@ -1,13 +1,13 @@
 import { dragSession, writeDragPayload, type Point } from '@webgme-viz/diagram-core';
-import {
-  resolveCreatableItems,
-  type CreateWidgetConfig,
-  type CreateWidgetItem,
-  type CreateWidgetMode,
-  type GmeClientLike,
-  type ScopeContext,
-  type WebGMEVisualizer,
+import type {
+  CreateWidgetConfig,
+  CreateWidgetItem,
+  CreateWidgetMode,
+  GmeClientLike,
+  ScopeContext,
+  WebGMEVisualizer,
 } from '@webgme-viz/visualizer';
+import { resolveCreatableItems } from './core.js';
 
 const BaseHTMLElement = (
   typeof HTMLElement !== 'undefined' ? HTMLElement : class {}

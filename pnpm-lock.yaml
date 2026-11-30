@@ -26,6 +26,9 @@ importers:
 
   apps/playground:
     dependencies:
+      '@webgme-viz/create-widget':
+        specifier: workspace:*
+        version: link:../../packages/create-widget
       '@webgme-viz/diagram-canvas':
         specifier: workspace:*
         version: link:../../packages/diagram-canvas
@@ -38,12 +41,21 @@ importers:
       '@webgme-viz/flavor-model':
         specifier: workspace:*
         version: link:../../packages/flavor-model
+      '@webgme-viz/object-browser':
+        specifier: workspace:*
+        version: link:../../packages/object-browser
+      '@webgme-viz/property-editor':
+        specifier: workspace:*
+        version: link:../../packages/property-editor
       '@webgme-viz/routing-core':
         specifier: workspace:*
         version: link:../../packages/routing-core
       '@webgme-viz/svg-shapes':
         specifier: workspace:*
         version: link:../../packages/svg-shapes
+      '@webgme-viz/toolbar':
+        specifier: workspace:*
+        version: link:../../packages/toolbar
       '@webgme-viz/visualizer':
         specifier: workspace:*
         version: link:../../packages/visualizer
@@ -68,6 +80,15 @@ importers:
       '@webgme-viz/svg-shapes':
         specifier: workspace:*
         version: link:../svg-shapes
+      '@webgme-viz/visualizer':
+        specifier: workspace:*
+        version: link:../visualizer
+
+  packages/create-widget:
+    dependencies:
+      '@webgme-viz/diagram-core':
+        specifier: workspace:*
+        version: link:../diagram-core
       '@webgme-viz/visualizer':
         specifier: workspace:*
         version: link:../visualizer
@@ -113,6 +134,21 @@ importers:
         specifier: workspace:*
         version: link:../visualizer
 
+  packages/object-browser:
+    dependencies:
+      '@webgme-viz/diagram-core':
+        specifier: workspace:*
+        version: link:../diagram-core
+      '@webgme-viz/visualizer':
+        specifier: workspace:*
+        version: link:../visualizer
+
+  packages/property-editor:
+    dependencies:
+      '@webgme-viz/visualizer':
+        specifier: workspace:*
+        version: link:../visualizer
+
   packages/routing-core:
     dependencies:
       '@webgme-viz/diagram-core':
@@ -130,6 +166,12 @@ importers:
       '@webgme-viz/diagram-core':
         specifier: workspace:*
         version: link:../diagram-core
+
+  packages/toolbar:
+    dependencies:
+      '@webgme-viz/visualizer':
+        specifier: workspace:*
+        version: link:../visualizer
 
   packages/visualizer:
     dependencies:

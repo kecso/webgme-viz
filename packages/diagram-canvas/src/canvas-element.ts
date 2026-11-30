@@ -37,15 +37,10 @@ import {
   isActionFormFieldVisible,
   validateActionFormValues,
   type FlavorModalRequest,
-  type PropertyEditorConfig,
-  type PropertyGroup,
+  type ModalHostLike,
+  type RegisteredModalHandler,
   type WebGMEVisualizer,
 } from '@webgme-viz/visualizer';
-import { GmeCreateWidgetElement } from './create-widget-element.js';
-import { GmePropertyEditorElement } from './property-editor-element.js';
-
-export type CanvasPropertyEditorMode = 'popup' | 'external' | 'none';
-export type CanvasCreateWidgetMode = 'popup' | 'external' | 'none';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -106,7 +101,7 @@ const BaseHTMLElement = (
  * Pure-SVG Web Component `<gme-diagram-canvas>` with zero UI framework dependencies.
  * Works identically inside React, Vue, Svelte, Angular, Vanilla JS, and classic WebGME.
  */
-export class GmeDiagramCanvasElement extends BaseHTMLElement {
+export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHostLike {
   private svg!: SVGSVGElement;
   private gridPattern!: SVGPatternElement;
   private viewportGroup!: SVGGElement;
@@ -119,11 +114,7 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
   private engine: DiagramEngine | null = null;
   private visualizer: WebGMEVisualizer | null = null;
   private _nodeDragMode: NodeDragMode | null = null;
-  private _propertyEditorMode: CanvasPropertyEditorMode = 'popup';
-  private _propertyEditorConfig: PropertyEditorConfig = {};
-  private _createWidgetMode: CanvasCreateWidgetMode = 'popup';
-  private propertyEditorPopup: GmePropertyEditorElement | null = null;
-  private createWidgetPopup: GmeCreateWidgetElement | null = null;
+  private readonly modalHandlers = new Map<string, RegisteredModalHandler>();
   private lastContextWorldPt: Point | undefined;
   private shapeResolver: ShapeResolver = createDefaultShapeResolver();
   private unsubShapeLoaded: (() => void) | null = null;
@@ -155,43 +146,22 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
   }
 
   /**
-   * Controls how `property-editor` modal requests (e.g. `Properties...`) are handled:
-   * - `'popup'` (default): opens an embedded `<gme-property-editor mode="popup">` over the canvas
-   * - `'external'`: dispatches a `gme-open-properties` event for a docked `<gme-property-editor mode="panel">` widget
-   * - `'none'`: ignores built-in property editor popup requests
+   * Registers an external UI component handler for a specific `FlavorModalRequest.kind`
+   * (e.g. `'property-editor'` wired by `@webgme-viz/property-editor` or `'create-widget'`
+   * wired by `@webgme-viz/create-widget`). Returns an unsubscribe function.
    */
-  get propertyEditorMode(): CanvasPropertyEditorMode {
-    return this._propertyEditorMode;
+  registerModalHandler(kind: string, handler: RegisteredModalHandler): () => void {
+    this.modalHandlers.set(kind, handler);
+    return () => {
+      if (this.modalHandlers.get(kind) === handler) {
+        this.modalHandlers.delete(kind);
+      }
+    };
   }
 
-  set propertyEditorMode(mode: CanvasPropertyEditorMode) {
-    this._propertyEditorMode = mode;
-    if (mode !== 'popup') {
-      this.propertyEditorPopup?.close();
-    }
-  }
-
-  /** Integrator-level PropertyEditorConfig override applied to the embedded popup Property Editor. */
-  get propertyEditorConfig(): PropertyEditorConfig {
-    return this._propertyEditorConfig;
-  }
-
-  set propertyEditorConfig(cfg: PropertyEditorConfig) {
-    this._propertyEditorConfig = { ...cfg };
-    if (this.propertyEditorPopup) {
-      this.propertyEditorPopup.config = this._propertyEditorConfig;
-    }
-  }
-
-  get createWidgetMode(): CanvasCreateWidgetMode {
-    return this._createWidgetMode;
-  }
-
-  set createWidgetMode(mode: CanvasCreateWidgetMode) {
-    this._createWidgetMode = mode;
-    if (mode !== 'popup') {
-      this.createWidgetPopup?.close(null);
-    }
+  /** Returns the currently attached `WebGMEVisualizer`, if any. */
+  getVisualizer(): WebGMEVisualizer | null {
+    return this.visualizer;
   }
 
   private getEffectiveDragMode(): NodeDragMode {
@@ -1183,66 +1153,37 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
    * fallback modal handler when attached to a `WebGMEVisualizer`.
    */
   openModal(req: FlavorModalRequest): Promise<Record<string, unknown> | null> {
+    const registered = this.modalHandlers.get(req.kind);
+    if (registered) {
+      this.hideActionMenu();
+      return registered(req, { worldPos: this.lastContextWorldPt, host: this });
+    }
+
     if (req.kind === 'property-editor') {
       this.hideActionMenu();
       const rawIds = req.initialData?.['nodeIds'];
       const nodeIds = Array.isArray(rawIds)
         ? rawIds.map(String)
         : [req.nodeId ?? req.edgeId].filter((x): x is string => Boolean(x));
-      const groups = Array.isArray(req.initialData?.['groups'])
-        ? (req.initialData['groups'] as PropertyGroup[])
-        : undefined;
-
-      if (this._propertyEditorMode === 'external') {
-        this.dispatchEvent(
-          new CustomEvent('gme-open-properties', {
-            detail: { nodeIds, groups },
-            bubbles: true,
-            composed: true,
-          }),
-        );
-        return Promise.resolve(null);
-      }
-      if (this._propertyEditorMode === 'popup' && this.visualizer) {
-        if (!this.propertyEditorPopup) {
-          this.propertyEditorPopup = document.createElement('gme-property-editor') as GmePropertyEditorElement;
-          this.propertyEditorPopup.mode = 'popup';
-          this.shadowRoot?.appendChild(this.propertyEditorPopup);
-        }
-        this.propertyEditorPopup.config = this._propertyEditorConfig;
-        this.propertyEditorPopup.attachVisualizer(this.visualizer, {
-          followSelection: false,
-          fallbackToActiveObject: false,
-        });
-        return this.propertyEditorPopup.openForNodes(nodeIds, { groups }).then(() => null);
-      }
+      this.dispatchEvent(
+        new CustomEvent('gme-open-properties', {
+          detail: { nodeIds, groups: req.initialData?.['groups'] },
+          bubbles: true,
+          composed: true,
+        }),
+      );
       return Promise.resolve(null);
     }
 
     if (req.kind === 'create-widget') {
       this.hideActionMenu();
-      const worldPos = this.lastContextWorldPt;
-      if (this._createWidgetMode === 'external') {
-        this.dispatchEvent(
-          new CustomEvent('gme-open-create-widget', {
-            detail: { worldPos },
-            bubbles: true,
-            composed: true,
-          }),
-        );
-        return Promise.resolve(null);
-      }
-      if (this._createWidgetMode === 'popup' && this.visualizer) {
-        if (!this.createWidgetPopup) {
-          this.createWidgetPopup = document.createElement('gme-create-widget') as GmeCreateWidgetElement;
-          this.createWidgetPopup.mode = 'popup';
-          this.shadowRoot?.appendChild(this.createWidgetPopup);
-        }
-        this.createWidgetPopup.attachVisualizer(this.visualizer);
-        return this.createWidgetPopup
-          .openPopup({ worldPos })
-          .then((item) => (item ? { itemId: item.id, item } : null));
-      }
+      this.dispatchEvent(
+        new CustomEvent('gme-open-create-widget', {
+          detail: { worldPos: this.lastContextWorldPt },
+          bubbles: true,
+          composed: true,
+        }),
+      );
       return Promise.resolve(null);
     }
 

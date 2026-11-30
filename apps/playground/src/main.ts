@@ -1,15 +1,12 @@
 import '@webgme-viz/diagram-canvas/themes/webgme-classic.css';
 import {
   defineCreateWidgetElement,
-  defineDiagramCanvasElement,
-  defineObjectBrowserElement,
-  definePropertyEditorElement,
-  defineToolbarElement,
+  wireCreateWidget,
   type GmeCreateWidgetElement,
+} from '@webgme-viz/create-widget';
+import {
+  defineDiagramCanvasElement,
   type GmeDiagramCanvasElement,
-  type GmeObjectBrowserElement,
-  type GmePropertyEditorElement,
-  type GmeToolbarElement,
 } from '@webgme-viz/diagram-canvas';
 import {
   SideMask,
@@ -19,6 +16,16 @@ import {
   type SceneNode,
 } from '@webgme-viz/diagram-core';
 import { DEFAULT_META_SHEET_ID, createMetaEditorFlavor } from '@webgme-viz/flavor-meta';
+import {
+  defineObjectBrowserElement,
+  wireObjectBrowser,
+  type GmeObjectBrowserElement,
+} from '@webgme-viz/object-browser';
+import {
+  definePropertyEditorElement,
+  wirePropertyEditor,
+  type GmePropertyEditorElement,
+} from '@webgme-viz/property-editor';
 import {
   BezierRouter,
   ForceDirectedLayoutEngine,
@@ -35,14 +42,19 @@ import {
   resolveShapeAndPorts,
 } from '@webgme-viz/svg-shapes';
 import {
+  createGlobalFunctionHouse,
+  createMultiEditorToolbarCoordinator,
+  defineToolbarElement,
+  getGlobalToolbarRegistry,
+  wireToolbar,
+  type GmeToolbarElement,
+} from '@webgme-viz/toolbar';
+import {
   TERRITORY_EVENT_COMPLETE,
   TERRITORY_EVENT_LOAD,
   WebGMEVisualizer,
-  bindVisualizerToToolbar,
-  createGlobalFunctionHouse,
   createOpenCreateWidgetAction,
   createPropertiesAction,
-  getGlobalToolbarRegistry,
   type CreateNodeParams,
   type FlavorActionDescriptor,
   type GmeClientLike,
@@ -1434,28 +1446,80 @@ const visualizer = new WebGMEVisualizer({
 });
 
 canvas.attachVisualizer(visualizer);
-createWidgetEl.attachVisualizer(visualizer);
-projectMapEl.attachVisualizer(visualizer);
-propEditorEl.attachVisualizer(visualizer, { followSelection: true, fallbackToActiveObject: true });
 
-// 1. Bridge active flavor's toolbar actions into the central ToolbarRegistry
-const flavorToolbarBridge = bindVisualizerToToolbar(visualizer, toolbarRegistry, 'visualizer:flavor', {
-  priority: 10,
+const flavorSelectEl = document.getElementById('flavor-select') as HTMLSelectElement;
+let createWidgetModeState: 'panel' | 'popup' = 'panel';
+
+// 1. Wire central Toolbar + Multi-Editor coordinator (supports multiple editors per app)
+const wiredToolbar = wireToolbar({
+  element: mainToolbarEl,
+  registry: toolbarRegistry,
+  mode: 'inplace',
+});
+const editorToolbarCoordinator = createMultiEditorToolbarCoordinator(toolbarRegistry);
+editorToolbarCoordinator.registerEditor('main', visualizer, { priority: 10, activate: true });
+
+// 2. Wire standalone Create Widget (panel or popup, handles canvas 'create-widget' modals)
+const wiredCreateWidget = wireCreateWidget({
+  element: createWidgetEl,
+  mode: 'panel',
+  visualizer,
+  canvases: [canvas],
+  onFocusPanel: () => {
+    createDockEl.classList.remove('popup-host');
+  },
 });
 
-// 2. Hidden global function houses contributing to the central ToolbarRegistry
+// 3. Wire standalone Property Editor (popup or panel, handles canvas 'property-editor' modals)
+const wiredPropertyEditor = wirePropertyEditor({
+  element: propEditorEl,
+  mode: 'popup',
+  visualizer,
+  canvases: [canvas],
+  onFocusPanel: () => {
+    propDockEl.classList.remove('popup-host');
+  },
+});
+
+const switchFlavor = (value: 'model' | 'meta') => {
+  flavorSelectEl.value = value;
+  if (value === 'meta') {
+    visualizer.setFlavor(metaFlavorWithCreate);
+    visualizer.setContext({ activeObjectId: '', activeTabId: DEFAULT_META_SHEET_ID });
+  } else {
+    visualizer.setFlavor(modelFlavor);
+    visualizer.setContext({ activeObjectId: '/m', activeTabId: null });
+  }
+  editorToolbarCoordinator.refreshActive();
+  wiredCreateWidget.refresh();
+  wiredPropertyEditor.refresh();
+};
+
+// 4. Wire standalone Object Browser / Project Map (self-registers its toolbar button!)
+const wiredObjectBrowser = wireObjectBrowser({
+  element: projectMapEl,
+  mode: 'popup',
+  visualizer,
+  toolbarRegistry,
+  toolbarButton: {
+    id: 'global:project-map',
+    label: 'Project Map',
+    priority: 18,
+  },
+  onOpenNode: (nodeId) => {
+    if (nodeId === '' || nodeId.startsWith('/meta/')) {
+      switchFlavor('meta');
+    } else if (nodeId === '/m' || nodeId.startsWith('/m/')) {
+      switchFlavor('model');
+    }
+  },
+});
+
+// 5. Hidden global function houses contributing to the central ToolbarRegistry
 const navHouse = createGlobalFunctionHouse(
   toolbarRegistry,
   'global:navigation',
   [
-    {
-      id: 'global:project-map',
-      kind: 'button',
-      label: 'Project Map',
-      group: 'navigation',
-      title: 'Open Object Browser / Project Map',
-      onClick: () => projectMapEl.openPopup(),
-    },
     {
       id: 'global:create-popup',
       kind: 'button',
@@ -1463,10 +1527,10 @@ const navHouse = createGlobalFunctionHouse(
       group: 'navigation',
       title: 'Create element',
       onClick: () => {
-        if (canvas.createWidgetMode === 'popup') {
-          void canvas.openModal({ kind: 'create-widget', title: 'Create Element' });
+        if (createWidgetModeState === 'popup') {
+          void wiredCreateWidget.openPopup();
         } else {
-          createDockEl.classList.toggle('hidden');
+          createDockEl.classList.toggle('popup-host');
         }
       },
     },
@@ -1673,32 +1737,16 @@ function updateStatusHouse(): void {
   statusHouse.update(buildStatusItems());
 }
 
-// Keep references live so bundlers/TS know all global function houses are active
+// Keep references live
+void wiredObjectBrowser;
 void navHouse;
 void searchHouse;
 void pluginHouse;
 void selectionHouse;
 
-mainToolbarEl.registry = toolbarRegistry;
 visualizer.start();
 
 // ---- Wire Component Placement Mode Selectors ----
-
-const flavorSelectEl = document.getElementById('flavor-select') as HTMLSelectElement;
-
-const switchFlavor = (value: 'model' | 'meta') => {
-  flavorSelectEl.value = value;
-  if (value === 'meta') {
-    visualizer.setFlavor(metaFlavorWithCreate);
-    visualizer.setContext({ activeObjectId: '', activeTabId: DEFAULT_META_SHEET_ID });
-  } else {
-    visualizer.setFlavor(modelFlavor);
-    visualizer.setContext({ activeObjectId: '/m', activeTabId: null });
-  }
-  flavorToolbarBridge.refresh();
-  createWidgetEl.render();
-  propEditorEl.render();
-};
 
 flavorSelectEl.addEventListener('change', () => {
   switchFlavor(flavorSelectEl.value === 'meta' ? 'meta' : 'model');
@@ -1707,61 +1755,30 @@ flavorSelectEl.addEventListener('change', () => {
 // Toolbar Inplace vs Popup
 document.getElementById('toolbar-mode-select')!.addEventListener('change', (ev) => {
   const mode = (ev.target as HTMLSelectElement).value === 'popup' ? 'popup' : 'inplace';
-  mainToolbarEl.mode = mode;
+  wiredToolbar.setMode(mode);
   openToolbarBtn.classList.toggle('hidden', mode !== 'popup');
 });
-openToolbarBtn.addEventListener('click', () => mainToolbarEl.toggle());
+openToolbarBtn.addEventListener('click', () => wiredToolbar.toggle());
 
 // Create Widget Docked Panel vs Popup
 const applyCreateMode = (mode: 'panel' | 'popup') => {
-  if (mode === 'panel') {
-    canvas.createWidgetMode = 'external';
-    createDockEl.classList.remove('hidden');
-    createWidgetEl.render();
-  } else {
-    canvas.createWidgetMode = 'popup';
-    createDockEl.classList.add('hidden');
-  }
+  createWidgetModeState = mode;
+  wiredCreateWidget.setMode(mode);
+  createDockEl.classList.toggle('popup-host', mode === 'popup');
 };
 applyCreateMode('panel');
 document.getElementById('create-mode-select')!.addEventListener('change', (ev) => {
   applyCreateMode((ev.target as HTMLSelectElement).value === 'popup' ? 'popup' : 'panel');
 });
-canvas.addEventListener('gme-open-create-widget', () => {
-  createDockEl.classList.remove('hidden');
-});
 
 // Property Editor Popup vs Docked Panel
 const applyPropertyEditorMode = (mode: 'popup' | 'panel') => {
-  if (mode === 'panel') {
-    canvas.propertyEditorMode = 'external';
-    propDockEl.classList.remove('hidden');
-    propEditorEl.render();
-  } else {
-    canvas.propertyEditorMode = 'popup';
-    propDockEl.classList.add('hidden');
-  }
+  wiredPropertyEditor.setMode(mode);
+  propDockEl.classList.toggle('popup-host', mode === 'popup');
 };
 applyPropertyEditorMode('popup');
 document.getElementById('prop-mode-select')!.addEventListener('change', (ev) => {
   applyPropertyEditorMode((ev.target as HTMLSelectElement).value === 'panel' ? 'panel' : 'popup');
-});
-canvas.addEventListener('gme-open-properties', (ev) => {
-  const detail = (ev as CustomEvent<{ nodeIds?: string[] }>).detail;
-  if (detail?.nodeIds && detail.nodeIds.length > 0) {
-    propDockEl.classList.remove('hidden');
-    propEditorEl.setNodeIds(detail.nodeIds);
-  }
-});
-
-// Project Map double-click navigation (switch between ControlSystem ModelEditor & ROOT MetaEditor)
-projectMapEl.addEventListener('gme-object-open', (ev) => {
-  const detail = (ev as CustomEvent<{ nodeId?: string }>).detail;
-  if (detail?.nodeId === '' || detail?.nodeId?.startsWith('/meta/')) {
-    switchFlavor('meta');
-  } else if (detail?.nodeId === '/m' || detail?.nodeId?.startsWith('/m/')) {
-    switchFlavor('model');
-  }
 });
 
 // Dynamic SVG Demo Controls

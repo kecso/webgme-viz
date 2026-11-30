@@ -1,13 +1,20 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import type {
+  FlavorModalRequest,
+  GmeClientLike,
+  GmeNodeLike,
+  ModalHostLike,
+  RegisteredModalHandler,
+  WebGMEVisualizer,
+} from '@webgme-viz/visualizer';
 import {
   applyPropertyChange,
   createPropertiesAction,
   inspectNodeProperties,
   resetPropertyValue,
   resolveEffectivePropertyGroups,
-  type FlavorModalRequest,
-  type GmeClientLike,
-  type GmeNodeLike,
+  wirePropertyEditor,
+  type PropertyEditorElementLike,
 } from '../src/index.js';
 
 interface MockPropNode {
@@ -406,5 +413,87 @@ describe('@webgme-viz/visualizer: Property Editor Core (Attributes, Pointers, Me
     expect(metaFiltered.groups.meta.some((m) => m.name === 'usedAddOns')).toBe(false);
     expect(metaFiltered.groups.meta.find((m) => m.name === 'isPort')?.readOnly).toBe(true);
     expect(metaFiltered.groups.meta.find((m) => m.name === 'isAbstract')?.readOnly).toBe(false);
+  });
+
+  it('wirePropertyEditor connects to multiple editor canvases in popup and panel modes', async () => {
+    expect(() => wirePropertyEditor()).toThrow();
+
+    const handlers = new Map<string, RegisteredModalHandler>();
+    const vizA = { id: 'A' } as unknown as WebGMEVisualizer;
+    const vizB = { id: 'B' } as unknown as WebGMEVisualizer;
+    const makeCanvas = (viz: WebGMEVisualizer): ModalHostLike => ({
+      getVisualizer: () => viz,
+      registerModalHandler: (kind, handler) => {
+        handlers.set(kind, handler);
+        return () => {
+          handlers.delete(kind);
+        };
+      },
+    });
+
+    const el: PropertyEditorElementLike = {
+      mode: 'popup',
+      config: {},
+      setClient: vi.fn(),
+      attachVisualizer: vi.fn(),
+      detachVisualizer: vi.fn(),
+      setNodeIds: vi.fn(),
+      openForNodes: vi.fn().mockResolvedValue(undefined),
+      close: vi.fn(),
+      render: vi.fn(),
+    };
+    const client = new MockPropClient();
+    const onFocusPanel = vi.fn();
+
+    const wired = wirePropertyEditor({
+      element: el,
+      mode: 'popup',
+      config: { hiddenGroups: ['meta'] },
+      client,
+      visualizer: vizA,
+      canvases: [makeCanvas(vizA)],
+      onFocusPanel,
+    });
+
+    expect(el.setClient).toHaveBeenCalledWith(client);
+    expect(el.attachVisualizer).toHaveBeenCalledWith(vizA, {
+      followSelection: false,
+      fallbackToActiveObject: false,
+    });
+
+    // Trigger popup from second canvas -> auto-binds vizB & opens popup
+    const canvasB = makeCanvas(vizB);
+    const unsubB = wired.attachCanvas(canvasB);
+    await handlers.get('property-editor')!(
+      {
+        kind: 'property-editor',
+        title: 'Properties: X',
+        initialData: { nodeIds: ['/x'], groups: ['attributes'] },
+      },
+      { host: canvasB },
+    );
+    expect(el.openForNodes).toHaveBeenCalledWith(['/x'], { groups: ['attributes'] });
+
+    // Switch to panel mode -> sets nodes and invokes onFocusPanel
+    wired.setMode('panel');
+    wired.setConfig({ hiddenGroups: [] });
+    await handlers.get('property-editor')!(
+      {
+        kind: 'property-editor',
+        title: 'Properties: Y',
+        nodeId: '/y',
+      },
+      {},
+    );
+    expect(el.setNodeIds).toHaveBeenCalledWith(['/y']);
+    expect(onFocusPanel).toHaveBeenCalledWith(['/y']);
+
+    wired.setVisualizer(vizA);
+    await wired.openPopup(['/z']);
+    wired.refresh();
+    unsubB();
+    wired.dispose();
+    expect(el.close).toHaveBeenCalled();
+    expect(el.detachVisualizer).toHaveBeenCalled();
   });
 });

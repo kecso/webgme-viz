@@ -56,7 +56,8 @@
         flex-direction: column;
         overflow: hidden;
       }
-      aside.create-dock.hidden { display: none; }
+      aside.create-dock.popup-host { width: 0; border: none; overflow: visible; }
+      aside.create-dock.popup-host .hint { display: none; }
       aside.create-dock gme-create-widget { flex: 1; min-height: 0; }
       aside.create-dock .hint {
         margin: 0;
@@ -75,7 +76,7 @@
         flex-direction: column;
         overflow: hidden;
       }
-      aside.prop-dock.hidden { display: none; }
+      aside.prop-dock.popup-host { width: 0; border: none; overflow: visible; }
       aside.prop-dock gme-property-editor { height: 100%; }
       main { position: relative; overflow: hidden; }
     </style>
@@ -139,8 +140,8 @@
       <gme-object-browser id="project-map" mode="popup"></gme-object-browser>
     </main>
 
-    <aside id="prop-dock" class="prop-dock hidden">
-      <gme-property-editor id="prop-editor" mode="panel"></gme-property-editor>
+    <aside id="prop-dock" class="prop-dock popup-host">
+      <gme-property-editor id="prop-editor" mode="popup"></gme-property-editor>
     </aside>
 
     <script type="module" src="/src/main.ts"></script>

@@ -1,0 +1,25 @@
+{
+  "name": "@webgme-viz/object-browser",
+  "version": "0.1.0",
+  "description": "Standalone WebGME Object Browser / Project Map (<gme-object-browser>) with tree core, popup/panel modes, and toolbar/DnD wirings",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    }
+  },
+  "dependencies": {
+    "@webgme-viz/diagram-core": "workspace:*",
+    "@webgme-viz/visualizer": "workspace:*"
+  },
+  "scripts": {
+    "build": "tsup src/index.ts --format esm,cjs --dts --sourcemap --clean",
+    "typecheck": "tsc --noEmit"
+  }
+}

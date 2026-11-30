@@ -9,6 +9,10 @@ export default defineConfig({
       '@webgme-viz/routing-core': resolve(__dirname, 'packages/routing-core/src/index.ts'),
       '@webgme-viz/visualizer': resolve(__dirname, 'packages/visualizer/src/index.ts'),
       '@webgme-viz/diagram-canvas': resolve(__dirname, 'packages/diagram-canvas/src/index.ts'),
+      '@webgme-viz/property-editor': resolve(__dirname, 'packages/property-editor/src/index.ts'),
+      '@webgme-viz/create-widget': resolve(__dirname, 'packages/create-widget/src/index.ts'),
+      '@webgme-viz/object-browser': resolve(__dirname, 'packages/object-browser/src/index.ts'),
+      '@webgme-viz/toolbar': resolve(__dirname, 'packages/toolbar/src/index.ts'),
       '@webgme-viz/flavor-model': resolve(__dirname, 'packages/flavor-model/src/index.ts'),
       '@webgme-viz/flavor-meta': resolve(__dirname, 'packages/flavor-meta/src/index.ts'),
       '@webgme-viz/shape-engine-ejs': resolve(__dirname, 'packages/shape-engine-ejs/src/index.ts'),
@@ -27,6 +31,7 @@ export default defineConfig({
       include: ['packages/*/src/**/*.ts'],
       exclude: [
         'packages/*/src/index.ts',
+        'packages/*/src/element.ts',
         'packages/visualizer/src/scope.ts',
         'packages/adapter-webgme-classic/src/types.ts',
         'packages/diagram-canvas/**',

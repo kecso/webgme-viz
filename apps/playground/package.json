@@ -9,12 +9,16 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@webgme-viz/create-widget": "workspace:*",
     "@webgme-viz/diagram-canvas": "workspace:*",
     "@webgme-viz/diagram-core": "workspace:*",
     "@webgme-viz/flavor-meta": "workspace:*",
     "@webgme-viz/flavor-model": "workspace:*",
+    "@webgme-viz/object-browser": "workspace:*",
+    "@webgme-viz/property-editor": "workspace:*",
     "@webgme-viz/routing-core": "workspace:*",
     "@webgme-viz/svg-shapes": "workspace:*",
+    "@webgme-viz/toolbar": "workspace:*",
     "@webgme-viz/visualizer": "workspace:*"
   }
 }

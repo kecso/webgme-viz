@@ -1,4 +1,4 @@
-import type { WebGMEVisualizer } from './visualizer.js';
+import type { WebGMEVisualizer } from '@webgme-viz/visualizer';
 
 export type ToolbarMode = 'inplace' | 'popup';
 

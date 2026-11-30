@@ -4,7 +4,7 @@ import {
   type ToolbarItemDescriptor,
   type ToolbarMode,
   type ToolbarRegistry,
-} from '@webgme-viz/visualizer';
+} from './core.js';
 
 const BaseHTMLElement = (
   typeof HTMLElement !== 'undefined' ? HTMLElement : class {}

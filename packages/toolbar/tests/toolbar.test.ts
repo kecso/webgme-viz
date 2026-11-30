@@ -1,0 +1,249 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  WebGMEVisualizer,
+  type GmeClientLike,
+  type GmeNodeLike,
+  type VisualizationFlavor,
+} from '@webgme-viz/visualizer';
+import {
+  ToolbarRegistry,
+  bindVisualizerToToolbar,
+  createGlobalFunctionHouse,
+  createMultiEditorToolbarCoordinator,
+  getGlobalToolbarRegistry,
+  wireToolbar,
+  type ToolbarElementLike,
+} from '../src/index.js';
+
+class MinimalClient implements GmeClientLike {
+  addUI(): string {
+    return 't1';
+  }
+  removeUI(): void {}
+  updateTerritory(): void {}
+  getNode(id: string): GmeNodeLike | null {
+    return {
+      getId: () => id,
+      getParentId: () => null,
+      getBaseId: () => null,
+      getChildrenIds: () => [],
+      getAttribute: (k) => (k === 'name' ? id : undefined),
+      getRegistry: () => undefined,
+    };
+  }
+}
+
+function makeFlavor(actionId: string, labelFn: () => string, onRun: () => void, isActiveFn: () => boolean): VisualizationFlavor {
+  return {
+    id: `flavor-${actionId}`,
+    capabilities: {
+      allowRotation: false,
+      connectToConnection: false,
+      allowDragCopy: false,
+      editableTabs: false,
+    },
+    scope: {
+      id: `scope-${actionId}`,
+      getTerritoryPatterns: (ctx) => (ctx.activeObjectId ? { [ctx.activeObjectId]: { children: 1 } } : {}),
+      project: () => ({ nodes: [], edges: [] }),
+      applyIntent: () => {},
+    },
+    actions: [
+      {
+        id: actionId,
+        label: 'Action',
+        resolveLabel: labelFn,
+        surfaces: ['toolbar'],
+        isActive: isActiveFn,
+        isEnabled: () => true,
+        run: onRun,
+      },
+    ],
+  };
+}
+
+describe('@webgme-viz/toolbar: Registry, Function Houses, Wiring & Multi-Editor Coordinator', () => {
+  it('manages active sources, priority ordering, integrator config filters, per-instance overrides, and subscriptions', () => {
+    const reg = new ToolbarRegistry();
+    const events = vi.fn();
+    const unsub = reg.subscribe(events);
+
+    const disposeA = reg.registerSource(
+      'src:alpha',
+      [
+        { id: 'btn:one', kind: 'button', label: 'One', onClick: () => {} },
+        { id: 'badge:info', kind: 'badge', text: 'OK' },
+      ],
+      { priority: 20 },
+    );
+    reg.registerSource(
+      'src:beta',
+      [
+        { id: 'sw:snap', kind: 'switch', label: 'Snap', checked: true, onChange: () => {} },
+        {
+          id: 'dd:router',
+          kind: 'dropdown',
+          value: 'ovr',
+          options: [{ value: 'ovr', label: 'OVR' }],
+          onChange: () => {},
+        },
+      ],
+      { priority: 10 },
+    );
+    reg.registerSource(
+      'src:inactive',
+      [{ id: 'btn:hidden', kind: 'button', label: 'Hidden', onClick: () => {} }],
+      { active: false },
+    );
+
+    expect(reg.isSourceActive('src:alpha')).toBe(true);
+    expect(reg.isSourceActive('src:inactive')).toBe(false);
+    expect(reg.isSourceActive('src:missing')).toBe(false);
+    expect(reg.getVisibleItems().map((i) => i.id)).toEqual(['sw:snap', 'dd:router', 'btn:one', 'badge:info']);
+
+    const callsBefore = events.mock.calls.length;
+    reg.setSourceActive('src:alpha', true);
+    reg.setSourceActive('src:missing', true);
+    expect(events.mock.calls.length).toBe(callsBefore);
+
+    reg.setSourceActive('src:inactive', true);
+    expect(reg.getVisibleItems().some((i) => i.id === 'btn:hidden')).toBe(true);
+
+    reg.updateSource('src:inactive', [{ id: 'search:node', kind: 'search', onInput: () => {} }]);
+    reg.updateSource('src:late', [{ id: 'btn:late', kind: 'button', label: 'Late', onClick: () => {} }]);
+    expect(reg.getVisibleItems().some((i) => i.id === 'search:node')).toBe(true);
+    expect(reg.getVisibleItems().some((i) => i.id === 'btn:late')).toBe(true);
+
+    reg.configure({
+      hiddenIds: ['btn:late'],
+      hiddenSources: ['src:inactive'],
+      hiddenKinds: ['badge'],
+      order: ['btn:one', 'dd:router'],
+    });
+    expect(reg.getConfig().hiddenIds).toEqual(['btn:late']);
+    expect(reg.getVisibleItems().map((i) => i.id)).toEqual(['btn:one', 'dd:router', 'sw:snap']);
+
+    const subset = reg.getVisibleItems({
+      allowedIds: ['dd:router', 'sw:snap'],
+      allowedSources: ['src:beta'],
+    });
+    expect(subset.map((i) => i.id)).toEqual(['dd:router', 'sw:snap']);
+
+    disposeA();
+    reg.unregisterSource('src:does-not-exist');
+    expect(reg.getVisibleItems().some((i) => i.id === 'btn:one')).toBe(false);
+
+    unsub();
+    const afterUnsub = events.mock.calls.length;
+    reg.clear();
+    expect(events.mock.calls.length).toBe(afterUnsub);
+    expect(reg.getVisibleItems()).toEqual([]);
+  });
+
+  it('supports global registry, function houses, bindVisualizerToToolbar, wireToolbar, and multi-editor coordination', async () => {
+    expect(() => wireToolbar()).toThrow();
+
+    const globalReg = getGlobalToolbarRegistry();
+    expect(getGlobalToolbarRegistry()).toBe(globalReg);
+    globalReg.clear();
+
+    const house = createGlobalFunctionHouse(globalReg, 'global:test', [
+      { id: 'g:1', kind: 'button', label: 'Run', onClick: () => {} },
+    ]);
+    expect(globalReg.getVisibleItems().map((i) => i.id)).toEqual(['g:1']);
+    house.update([{ id: 'g:2', kind: 'badge', text: 'Ready' }]);
+    expect(globalReg.getVisibleItems().map((i) => i.id)).toEqual(['g:2']);
+    house.setActive(false);
+    expect(globalReg.getVisibleItems()).toEqual([]);
+    house.dispose();
+
+    const client = new MinimalClient();
+    let activeFlag = false;
+    const runSpy = vi.fn();
+    const viz1 = new WebGMEVisualizer({
+      client,
+      flavor: makeFlavor(
+        'act:model',
+        () => (activeFlag ? 'On' : 'Off'),
+        () => {
+          activeFlag = !activeFlag;
+          runSpy();
+        },
+        () => activeFlag,
+      ),
+      initialContext: { activeObjectId: '/root', activeTabId: null },
+    });
+    const viz2 = new WebGMEVisualizer({
+      client,
+      flavor: makeFlavor('act:meta', () => 'MetaAct', () => {}, () => false),
+      initialContext: { activeObjectId: '/meta', activeTabId: null },
+    });
+
+    // Direct binding
+    const binding = bindVisualizerToToolbar(viz1, globalReg);
+    const btn = globalReg.getVisibleItems()[0]!;
+    if (btn.kind === 'button') {
+      expect(btn.label).toBe('Off');
+      await btn.onClick();
+    }
+    expect(runSpy).toHaveBeenCalledOnce();
+    const updated = globalReg.getVisibleItems()[0]!;
+    if (updated.kind === 'button') expect(updated.label).toBe('On');
+    binding.dispose();
+
+    // Multi-editor coordinator switches active editor cleanly
+    const coord = createMultiEditorToolbarCoordinator(globalReg);
+    const unreg1 = coord.registerEditor('ed1', viz1);
+    coord.registerEditor('ed1', viz1, { activate: true }); // re-register replaces cleanly
+    coord.registerEditor('ed2', viz2, { activate: false });
+
+    expect(coord.getActiveEditorId()).toBe('ed1');
+    expect(globalReg.getVisibleItems().map((i) => i.id)).toEqual(['act:model']);
+
+    coord.setActiveEditor('ed2');
+    expect(coord.getActiveEditorId()).toBe('ed2');
+    expect(globalReg.getVisibleItems().map((i) => i.id)).toEqual(['act:meta']);
+
+    coord.setActiveEditor('unknown'); // ignored
+    expect(coord.getActiveEditorId()).toBe('ed2');
+    coord.refreshActive();
+
+    // Unregister active falls back to remaining editor
+    coord.unregisterEditor('ed2');
+    coord.unregisterEditor('missing');
+    expect(coord.getActiveEditorId()).toBe('ed1');
+    expect(globalReg.getVisibleItems().map((i) => i.id)).toEqual(['act:model']);
+
+    unreg1();
+    expect(coord.getActiveEditorId()).toBeNull();
+    coord.dispose();
+
+    // wireToolbar connects element to registry
+    const tbEl: ToolbarElementLike = {
+      mode: 'inplace',
+      registry: new ToolbarRegistry(),
+      config: undefined,
+      open: vi.fn(),
+      close: vi.fn(),
+      toggle: vi.fn(),
+      render: vi.fn(),
+    };
+    const wired = wireToolbar({
+      element: tbEl,
+      registry: globalReg,
+      mode: 'popup',
+      config: { hiddenKinds: ['badge'] },
+    });
+    expect(tbEl.registry).toBe(globalReg);
+    expect(tbEl.mode).toBe('popup');
+    wired.setMode('inplace');
+    wired.setConfig({});
+    wired.open();
+    wired.toggle();
+    wired.dispose();
+    expect(tbEl.close).toHaveBeenCalled();
+
+    viz1.destroy();
+    viz2.destroy();
+  });
+});
