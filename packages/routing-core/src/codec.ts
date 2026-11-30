@@ -17,11 +17,58 @@ import {
   type UnpackedRoutes,
 } from './types.js';
 
+function resolveSideFromHintOrTarget(
+  node: SceneNode,
+  otherCenter: Point,
+  hintMask?: SideMask,
+): SideMask {
+  const cx = node.x + node.w / 2;
+  const cy = node.y + node.h / 2;
+  const dx = otherCenter.x - cx;
+  const dy = otherCenter.y - cy;
+
+  if (hintMask && hintMask !== SideMask.ALL) {
+    // Pick best allowed side from bitmask
+    const candidates: Array<{ side: SideMask; score: number }> = [];
+    if (hintMask & SideMask.N) candidates.push({ side: SideMask.N, score: -dy });
+    if (hintMask & SideMask.S) candidates.push({ side: SideMask.S, score: dy });
+    if (hintMask & SideMask.E) candidates.push({ side: SideMask.E, score: dx });
+    if (hintMask & SideMask.W) candidates.push({ side: SideMask.W, score: -dx });
+    if (candidates.length > 0) {
+      candidates.sort((a, b) => b.score - a.score);
+      return candidates[0]!.side;
+    }
+  }
+
+  if (Math.abs(dx) >= Math.abs(dy)) {
+    return dx >= 0 ? SideMask.E : SideMask.W;
+  }
+  return dy >= 0 ? SideMask.S : SideMask.N;
+}
+
+function pointOnSide(
+  node: SceneNode,
+  side: SideMask,
+  fraction = 0.5,
+): { x: number; y: number; sideMask: SideMask; angleDeg: number } {
+  const t = Math.max(0.08, Math.min(0.92, fraction));
+  if (side === SideMask.E) {
+    return { x: node.x + node.w, y: node.y + node.h * t, sideMask: SideMask.E, angleDeg: 0 };
+  }
+  if (side === SideMask.W) {
+    return { x: node.x, y: node.y + node.h * t, sideMask: SideMask.W, angleDeg: 180 };
+  }
+  if (side === SideMask.S) {
+    return { x: node.x + node.w * t, y: node.y + node.h, sideMask: SideMask.S, angleDeg: 90 };
+  }
+  return { x: node.x + node.w * t, y: node.y, sideMask: SideMask.N, angleDeg: 270 };
+}
+
 function resolveEndpointGeometry(
   ref: EndpointRef,
   nodeMap: Map<string, { node: SceneNode; idx: number }>,
   otherCenter: Point,
-): { ownerIdx: number; x: number; y: number; sideMask: SideMask; angleDeg: number } | null {
+): { ownerIdx: number; x: number; y: number; sideMask: SideMask; angleDeg: number; isPortless: boolean } | null {
   const entry = nodeMap.get(ref.nodeId);
   if (!entry) return null;
   const { node, idx } = entry;
@@ -35,26 +82,15 @@ function resolveEndpointGeometry(
         y: node.y + port.localY,
         sideMask: port.sideMask,
         angleDeg: port.angleDeg,
+        isPortless: false,
       };
     }
   }
 
-  // Node-level connection: pick closest perimeter midpoint toward the opposite node
-  const cx = node.x + node.w / 2;
-  const cy = node.y + node.h / 2;
-  const dx = otherCenter.x - cx;
-  const dy = otherCenter.y - cy;
-
-  if (Math.abs(dx) >= Math.abs(dy)) {
-    if (dx >= 0) {
-      return { ownerIdx: idx, x: node.x + node.w, y: cy, sideMask: SideMask.E, angleDeg: 0 };
-    }
-    return { ownerIdx: idx, x: node.x, y: cy, sideMask: SideMask.W, angleDeg: 180 };
-  }
-  if (dy >= 0) {
-    return { ownerIdx: idx, x: cx, y: node.y + node.h, sideMask: SideMask.S, angleDeg: 90 };
-  }
-  return { ownerIdx: idx, x: cx, y: node.y, sideMask: SideMask.N, angleDeg: 270 };
+  // Node-level whole-side connection area
+  const side = resolveSideFromHintOrTarget(node, otherCenter, ref.sideMask);
+  const pt = pointOnSide(node, side, 0.5);
+  return { ownerIdx: idx, ...pt, isPortless: true };
 }
 
 /**
@@ -83,6 +119,81 @@ export function packRoutingSnapshot(input: RoutingSceneInput): PackedRoutingScen
     }
   }
 
+  // Pre-resolve endpoints and distribute multiple portless connections evenly across each whole box side
+  interface ResolvedEdgeEnds {
+    edge: (typeof edges)[number];
+    srcGeom: NonNullable<ReturnType<typeof resolveEndpointGeometry>>;
+    dstGeom: NonNullable<ReturnType<typeof resolveEndpointGeometry>>;
+    srcOtherCenter: Point;
+    dstOtherCenter: Point;
+  }
+  const resolvedEdges: ResolvedEdgeEnds[] = [];
+  const sideBuckets = new Map<
+    string,
+    Array<{
+      node: SceneNode;
+      side: SideMask;
+      sortCoord: number;
+      tieKey: string;
+      geom: NonNullable<ReturnType<typeof resolveEndpointGeometry>>;
+    }>
+  >();
+
+  for (const edge of edges) {
+    const srcEntry = nodeMap.get(edge.src.nodeId);
+    const dstEntry = nodeMap.get(edge.dst.nodeId);
+    if (!srcEntry || !dstEntry) continue;
+
+    const srcCenter = { x: srcEntry.node.x + srcEntry.node.w / 2, y: srcEntry.node.y + srcEntry.node.h / 2 };
+    const dstCenter = { x: dstEntry.node.x + dstEntry.node.w / 2, y: dstEntry.node.y + dstEntry.node.h / 2 };
+
+    const srcGeom = resolveEndpointGeometry(edge.src, nodeMap, dstCenter);
+    const dstGeom = resolveEndpointGeometry(edge.dst, nodeMap, srcCenter);
+    if (!srcGeom || !dstGeom) continue;
+
+    resolvedEdges.push({ edge, srcGeom, dstGeom, srcOtherCenter: dstCenter, dstOtherCenter: srcCenter });
+
+    if (srcGeom.isPortless) {
+      const bKey = `${srcEntry.node.id}|${srcGeom.sideMask}`;
+      const isHorizSide = srcGeom.sideMask === SideMask.N || srcGeom.sideMask === SideMask.S;
+      const list = sideBuckets.get(bKey) ?? [];
+      list.push({
+        node: srcEntry.node,
+        side: srcGeom.sideMask,
+        sortCoord: isHorizSide ? dstCenter.x : dstCenter.y,
+        tieKey: `${edge.id}:src`,
+        geom: srcGeom,
+      });
+      sideBuckets.set(bKey, list);
+    }
+    if (dstGeom.isPortless) {
+      const bKey = `${dstEntry.node.id}|${dstGeom.sideMask}`;
+      const isHorizSide = dstGeom.sideMask === SideMask.N || dstGeom.sideMask === SideMask.S;
+      const list = sideBuckets.get(bKey) ?? [];
+      list.push({
+        node: dstEntry.node,
+        side: dstGeom.sideMask,
+        sortCoord: isHorizSide ? srcCenter.x : srcCenter.y,
+        tieKey: `${edge.id}:dst`,
+        geom: dstGeom,
+      });
+      sideBuckets.set(bKey, list);
+    }
+  }
+
+  for (const list of sideBuckets.values()) {
+    if (list.length <= 1) continue;
+    list.sort((a, b) => a.sortCoord - b.sortCoord || a.tieKey.localeCompare(b.tieKey));
+    const count = list.length;
+    for (let i = 0; i < count; i++) {
+      const item = list[i]!;
+      const frac = (i + 1) / (count + 1);
+      const pt = pointOnSide(item.node, item.side, frac);
+      item.geom.x = pt.x;
+      item.geom.y = pt.y;
+    }
+  }
+
   const portRecords: number[] = [];
   const portIndexByKey = new Map<string, number>();
   const edgeRecords: number[] = [];
@@ -102,18 +213,7 @@ export function packRoutingSnapshot(input: RoutingSceneInput): PackedRoutingScen
     return pIdx;
   };
 
-  for (const edge of edges) {
-    const srcNode = nodeMap.get(edge.src.nodeId)?.node;
-    const dstNode = nodeMap.get(edge.dst.nodeId)?.node;
-    if (!srcNode || !dstNode) continue;
-
-    const srcCenter = { x: srcNode.x + srcNode.w / 2, y: srcNode.y + srcNode.h / 2 };
-    const dstCenter = { x: dstNode.x + dstNode.w / 2, y: dstNode.y + dstNode.h / 2 };
-
-    const srcGeom = resolveEndpointGeometry(edge.src, nodeMap, dstCenter);
-    const dstGeom = resolveEndpointGeometry(edge.dst, nodeMap, srcCenter);
-    if (!srcGeom || !dstGeom) continue;
-
+  for (const { edge, srcGeom, dstGeom } of resolvedEdges) {
     // For node-level dynamic perimeter anchors, scope key per edge so opposing edges pick proper sides
     const srcKey = edge.src.portId ? endpointKey(edge.src) : `${edge.id}:src:${edge.src.nodeId}`;
     const dstKey = edge.dst.portId ? endpointKey(edge.dst) : `${edge.id}:dst:${edge.dst.nodeId}`;

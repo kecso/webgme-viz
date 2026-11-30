@@ -181,9 +181,17 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
         .node-group.search-match .selection-ring { stroke: var(--gme-search-match, #f59e0b); stroke-width: 2.5; fill: none; }
         .node-group.drop-accept .selection-ring { stroke: var(--gme-valid-target, #16a34a); stroke-width: 2.5; fill: rgba(22,163,74,0.08); }
         .node-group.drop-reject .selection-ring { stroke: var(--gme-invalid-target, #dc2626); stroke-width: 2; stroke-dasharray: 4,2; fill: rgba(220,38,38,0.06); }
+        .node-group.valid-conn-target .selection-ring { stroke: var(--gme-valid-target, #16a34a); stroke-width: 2.25; stroke-dasharray: 4,2; fill: rgba(22,163,74,0.06); }
         .port-pin { cursor: crosshair; transition: r 0.1s ease; }
         .port-pin.valid-target { stroke: var(--gme-valid-target, #16a34a) !important; fill: #bbf7d0 !important; stroke-width: 2.5 !important; }
         .port-pin.dimmed { opacity: 0.25; }
+        .conn-side-hit { stroke: transparent; stroke-width: 10; fill: none; cursor: crosshair; pointer-events: none; }
+        .node-group:hover .conn-side-hit { pointer-events: stroke; }
+        .conn-handle { fill: #eff6ff; stroke: #2563eb; stroke-width: 1.5; cursor: crosshair; opacity: 0; pointer-events: none; transition: opacity 0.12s ease; }
+        .node-group:hover .conn-handle { opacity: 0.92; pointer-events: auto; }
+        .conn-handle.valid-target { fill: #bbf7d0; stroke: var(--gme-valid-target, #16a34a); stroke-width: 2; opacity: 0.95; pointer-events: auto; }
+        svg.canvas-root.is-connecting .node-group:hover .conn-side-hit { pointer-events: none; }
+        svg.canvas-root.is-connecting .node-group:not(.valid-conn-target) .conn-handle { opacity: 0; pointer-events: none; }
         .edge-hit { fill: none; stroke: transparent; stroke-width: 14; cursor: pointer; }
         .edge-shadow { fill: none; stroke: var(--gme-edge-shadow, #b9dcf7); stroke-width: 6; opacity: 0; pointer-events: none; }
         .edge-group.selected .edge-shadow, .edge-group:hover .edge-shadow { opacity: 0.9; }
@@ -243,8 +251,8 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
           border: 1px solid #cbd5e1;
           border-radius: 8px;
           box-shadow: 0 18px 40px rgba(15, 23, 42, 0.25);
-          width: min(420px, 100%);
-          max-height: 85vh;
+          width: min(540px, 100%);
+          max-height: 88vh;
           display: flex;
           flex-direction: column;
           overflow: hidden;
@@ -266,8 +274,14 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
           flex-direction: column;
           gap: 10px;
         }
+        .gme-checkbox-group {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 8px 18px;
+          padding: 2px 0;
+        }
         .gme-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
-        .gme-field.checkbox-row { flex-direction: row; align-items: center; gap: 8px; }
+        .gme-field.checkbox-row { flex-direction: row; align-items: center; gap: 6px; }
         .gme-field label { font-weight: 600; color: #334155; }
         .gme-field input[type="text"],
         .gme-field input[type="number"],
@@ -711,12 +725,17 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
       }
     }
 
+    this.svg.classList.toggle('is-connecting', Boolean(draft));
+
     for (let idx = 0; idx < nodes.length; idx++) {
       const node = nodes[idx]!;
       const entry = this.getOrCreateNodeEntry(node.id);
+      const nodeEpKey = endpointKey({ nodeId: node.id });
+      const isValidPortlessTarget = Boolean(draft && node.ports.length === 0 && validTargets.has(nodeEpKey));
       const classes = ['node-group'];
       if (selectedNodes.has(node.id)) classes.push('selected');
       if (searchMatches.has(node.id)) classes.push('search-match');
+      if (isValidPortlessTarget) classes.push('valid-conn-target');
       if (dropFb && dropFb.target.kind === 'node' && dropFb.target.nodeId === node.id) {
         classes.push(dropFb.accepted ? 'drop-accept' : 'drop-reject');
       }
@@ -747,32 +766,65 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
       const bodyEl = patchSvgDom(entry.bodyContainer, svgTree, document);
       const renderedH = Number(svgTree.attrs['height']) || node.h;
       const renderedW = Number(svgTree.attrs['width']) || node.w;
+      const boxW = Math.max(node.w, renderedW);
+      const boxH = Math.max(node.h, renderedH);
 
       // Update selection / search / drop highlight frame
-      entry.selectionRing.setAttribute('width', String(Math.max(node.w, renderedW) + 6));
-      entry.selectionRing.setAttribute('height', String(Math.max(node.h, renderedH) + 6));
+      entry.selectionRing.setAttribute('width', String(boxW + 6));
+      entry.selectionRing.setAttribute('height', String(boxH + 6));
 
-      // Render ports + node-level valid-target dot + cluster overflow badges
+      // Render explicit ports OR transient WebGME whole-side connection areas for portless boxes
       entry.portsContainer.replaceChildren();
-      const nodeEpKey = endpointKey({ nodeId: node.id });
-      if (draft && validTargets.has(nodeEpKey)) {
-        entry.portsContainer.appendChild(
-          svgEl('circle', {
-            cx: node.w / 2,
-            cy: node.h / 2,
-            r: 7,
-            class: 'port-pin valid-target',
-            'data-node-id': node.id,
-          }),
-        );
-      }
+      if (node.ports.length === 0) {
+        if (!this.engine.readOnly) {
+          const sides: Array<{ x1: number; y1: number; x2: number; y2: number; mx: number; my: number }> = [
+            { x1: 6, y1: 0, x2: boxW - 6, y2: 0, mx: boxW / 2, my: 0 },
+            { x1: 6, y1: boxH, x2: boxW - 6, y2: boxH, mx: boxW / 2, my: boxH },
+            { x1: 0, y1: 6, x2: 0, y2: boxH - 6, mx: 0, my: boxH / 2 },
+            { x1: boxW, y1: 6, x2: boxW, y2: boxH - 6, mx: boxW, my: boxH / 2 },
+          ];
+          for (const s of sides) {
+            entry.portsContainer.appendChild(
+              svgEl('line', {
+                x1: s.x1,
+                y1: s.y1,
+                x2: s.x2,
+                y2: s.y2,
+                class: 'conn-side-hit',
+                'data-connect-node-id': node.id,
+              }),
+            );
+            entry.portsContainer.appendChild(
+              svgEl('circle', {
+                cx: s.mx,
+                cy: s.my,
+                r: isValidPortlessTarget ? 5.5 : 4.5,
+                class: isValidPortlessTarget ? 'conn-handle valid-target' : 'conn-handle',
+                'data-connect-node-id': node.id,
+              }),
+            );
+          }
+        }
+      } else {
+        if (draft && validTargets.has(nodeEpKey)) {
+          entry.portsContainer.appendChild(
+            svgEl('circle', {
+              cx: boxW / 2,
+              cy: boxH / 2,
+              r: 7,
+              class: 'port-pin valid-target',
+              'data-node-id': node.id,
+            }),
+          );
+        }
 
-      for (const port of node.ports) {
-        const hasEmbeddedSlot =
-          port.kind === 'fixed' && port.slotOrAreaId !== undefined && embeddedFixedSlots.has(port.slotOrAreaId);
-        entry.portsContainer.appendChild(
-          this.renderPort(node, port, draft, validTargets, bodyEl, hasEmbeddedSlot),
-        );
+        for (const port of node.ports) {
+          const hasEmbeddedSlot =
+            port.kind === 'fixed' && port.slotOrAreaId !== undefined && embeddedFixedSlots.has(port.slotOrAreaId);
+          entry.portsContainer.appendChild(
+            this.renderPort(node, port, draft, validTargets, bodyEl, hasEmbeddedSlot),
+          );
+        }
       }
 
       // Render '+N' cluster overflow badges if present
@@ -957,7 +1009,7 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
     // Live connection drawing rubberband
     const draft = this.engine.getConnectionDraft();
     if (draft) {
-      const srcPt = this.resolveEndpointWorld(draft.source);
+      const srcPt = this.resolveEndpointWorld(draft.source, draft.cursorWorld);
       if (srcPt) {
         const stroke = draft.hoveredTarget
           ? draft.isHoveredTargetValid
@@ -990,14 +1042,28 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
     this.render();
   }
 
-  private resolveEndpointWorld(ref: EndpointRef): Point | null {
+  private resolveEndpointWorld(ref: EndpointRef, toward?: Point): Point | null {
     const node = this.engine?.getNode(ref.nodeId);
     if (!node) return null;
     if (ref.portId) {
       const p = node.ports.find((x) => x.id === ref.portId);
       if (p) return { x: node.x + p.localX, y: node.y + p.localY };
     }
-    return { x: node.x + node.w / 2, y: node.y + node.h / 2 };
+    const cx = node.x + node.w / 2;
+    const cy = node.y + node.h / 2;
+    if (!toward) return { x: cx, y: cy };
+    const dx = toward.x - cx;
+    const dy = toward.y - cy;
+    if (Math.abs(dx) / Math.max(1, node.w) >= Math.abs(dy) / Math.max(1, node.h)) {
+      return {
+        x: dx >= 0 ? node.x + node.w : node.x,
+        y: Math.max(node.y + 8, Math.min(node.y + node.h - 8, toward.y)),
+      };
+    }
+    return {
+      x: Math.max(node.x + 8, Math.min(node.x + node.w - 8, toward.x)),
+      y: dy >= 0 ? node.y + node.h : node.y,
+    };
   }
 
   private showActionMenu(
@@ -1101,17 +1167,34 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
 
       const fieldWrappers = new Map<string, HTMLDivElement>();
       const checkboxEls = new Map<string, HTMLInputElement>();
+      const inputEls = new Map<string, HTMLInputElement | HTMLTextAreaElement>();
       const errorEls = new Map<string, HTMLDivElement>();
       let firstFocusable: HTMLElement | null = null;
 
       const updateVisibility = () => {
-        for (const f of schema.fields) {
-          if (!f.visibleWhen) continue;
-          const wrap = fieldWrappers.get(f.name);
-          if (!wrap) continue;
-          wrap.style.display = isActionFormFieldVisible(f, values) ? '' : 'none';
+        let changed = true;
+        let passes = 0;
+        while (changed && passes < 4) {
+          changed = false;
+          passes++;
+          for (const f of schema.fields) {
+            if (!f.visibleWhen) continue;
+            const wrap = fieldWrappers.get(f.name);
+            if (!wrap) continue;
+            const visible = isActionFormFieldVisible(f, values);
+            wrap.style.display = visible ? '' : 'none';
+            // Clear hidden boolean checkboxes so switching types never leaves stale flags hiding valid fields
+            if (!visible && f.type === 'boolean' && values[f.name] === true) {
+              values[f.name] = false;
+              const cb = checkboxEls.get(f.name);
+              if (cb) cb.checked = false;
+              changed = true;
+            }
+          }
         }
       };
+
+      let activeCheckboxGroup: HTMLDivElement | null = null;
 
       for (const field of schema.fields) {
         const wrap = document.createElement('div');
@@ -1122,6 +1205,10 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
         const label = document.createElement('label');
         label.htmlFor = inputId;
         label.textContent = field.label + (field.required ? ' *' : '');
+
+        if (field.type !== 'boolean') {
+          activeCheckboxGroup = null;
+        }
 
         if (field.type === 'readonly-list') {
           wrap.appendChild(label);
@@ -1151,6 +1238,18 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
                 values[otherName] = false;
                 const otherCb = checkboxEls.get(otherName);
                 if (otherCb) otherCb.checked = false;
+              }
+            }
+            // Keep single-line and multiline default values synchronized when toggling multiline
+            if (field.name === 'multiline') {
+              const singleEl = inputEls.get('default');
+              const multiEl = inputEls.get('defaultMultiline');
+              if (cb.checked && multiEl && singleEl && !multiEl.value && singleEl.value) {
+                multiEl.value = singleEl.value;
+                values['defaultMultiline'] = singleEl.value;
+              } else if (!cb.checked && singleEl && multiEl && !singleEl.value && multiEl.value) {
+                singleEl.value = multiEl.value;
+                values['default'] = multiEl.value;
               }
             }
             updateVisibility();
@@ -1183,6 +1282,7 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
           ta.id = inputId;
           ta.placeholder = field.placeholder ?? '';
           ta.value = values[field.name] !== undefined && values[field.name] !== null ? String(values[field.name]) : '';
+          inputEls.set(field.name, ta);
           ta.addEventListener('input', () => {
             values[field.name] = ta.value;
           });
@@ -1198,6 +1298,7 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
           if (field.max !== undefined) inp.max = String(field.max);
           if (field.step !== undefined) inp.step = String(field.step);
           inp.value = values[field.name] !== undefined && values[field.name] !== null ? String(values[field.name]) : '';
+          inputEls.set(field.name, inp);
           inp.addEventListener('input', () => {
             values[field.name] = field.type === 'number' && inp.value !== '' ? Number(inp.value) : inp.value;
             updateVisibility();
@@ -1210,7 +1311,17 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
         errEl.className = 'gme-field-error';
         errorEls.set(field.name, errEl);
         wrap.appendChild(errEl);
-        body.appendChild(wrap);
+
+        if (field.type === 'boolean') {
+          if (!activeCheckboxGroup) {
+            activeCheckboxGroup = document.createElement('div');
+            activeCheckboxGroup.className = 'gme-checkbox-group';
+            body.appendChild(activeCheckboxGroup);
+          }
+          activeCheckboxGroup.appendChild(wrap);
+        } else {
+          body.appendChild(wrap);
+        }
       }
 
       updateVisibility();
@@ -1298,49 +1409,64 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
   private attachDomListeners(): void {
     this.svg.addEventListener('pointerdown', (ev) => {
       if (!this.engine) return;
+      // Right-click / secondary buttons are handled exclusively by `contextmenu` and never affect selection or pan
+      if (ev.button !== 0) return;
+
       this.svg.focus({ preventScroll: true });
       this.hideActionMenu();
       const targetEl = ev.target instanceof Element ? ev.target : null;
 
-      // 1. Declarative SVG action / click trigger on nodes OR edges (left-click only)
-      if (ev.button === 0) {
-        const triggerEl = targetEl?.closest('[data-gme-action], [data-gme-click]');
-        if (triggerEl) {
-          const actionAttr = triggerEl.getAttribute('data-gme-action');
-          const clickAttr = triggerEl.getAttribute('data-gme-click');
-          const trigger: 'action' | 'click' = actionAttr !== null ? 'action' : 'click';
-          const action = (actionAttr ?? clickAttr)!;
-          const payload = parseSvgActionPayload(triggerEl.getAttribute('data-gme-action-payload'));
+      // 1. Declarative SVG action / click trigger on nodes OR edges
+      const triggerEl = targetEl?.closest('[data-gme-action], [data-gme-click]');
+      if (triggerEl) {
+        const actionAttr = triggerEl.getAttribute('data-gme-action');
+        const clickAttr = triggerEl.getAttribute('data-gme-click');
+        const trigger: 'action' | 'click' = actionAttr !== null ? 'action' : 'click';
+        const action = (actionAttr ?? clickAttr)!;
+        const payload = parseSvgActionPayload(triggerEl.getAttribute('data-gme-action-payload'));
 
-          const actionNodeEl = targetEl?.closest('[data-node-id]');
-          if (actionNodeEl) {
-            const nodeId = actionNodeEl.getAttribute('data-node-id')!;
-            this.engine.dispatchIntent({ type: 'nodeAction', nodeId, action, payload, trigger });
-            ev.stopPropagation();
-            return;
-          }
-          const actionEdgeEl = targetEl?.closest('[data-edge-id]');
-          if (actionEdgeEl) {
-            const edgeId = actionEdgeEl.getAttribute('data-edge-id')!;
-            this.engine.dispatchIntent({ type: 'edgeAction', edgeId, action, payload, trigger });
-            ev.stopPropagation();
-            return;
-          }
+        const actionNodeEl = targetEl?.closest('[data-node-id]');
+        if (actionNodeEl) {
+          const nodeId = actionNodeEl.getAttribute('data-node-id')!;
+          this.engine.dispatchIntent({ type: 'nodeAction', nodeId, action, payload, trigger });
+          ev.stopPropagation();
+          return;
+        }
+        const actionEdgeEl = targetEl?.closest('[data-edge-id]');
+        if (actionEdgeEl) {
+          const edgeId = actionEdgeEl.getAttribute('data-edge-id')!;
+          this.engine.dispatchIntent({ type: 'edgeAction', edgeId, action, payload, trigger });
+          ev.stopPropagation();
+          return;
         }
       }
 
       const screenPt = this.getScreenPoint(ev);
       const worldPt = this.engine.screenToWorld(screenPt);
 
-      // 2. Port click -> start meta-aware connection draft
+      // 2a. Explicit port click -> start meta-aware port connection draft
       const portEl = targetEl?.closest('[data-port-id]');
-      if (portEl && ev.button === 0 && !this.engine.readOnly) {
+      if (portEl && !this.engine.readOnly) {
         const nodeId = portEl.getAttribute('data-node-id')!;
         const portId = portEl.getAttribute('data-port-id')!;
         if (this.visualizer) {
           this.visualizer.startConnectionFrom({ nodeId, portId }, worldPt);
         } else {
           this.engine.beginConnectionDraft({ nodeId, portId }, worldPt);
+        }
+        this.dragState = { kind: 'connect' };
+        this.svg.setPointerCapture(ev.pointerId);
+        return;
+      }
+
+      // 2b. Portless whole-side connection area / transient handle -> start node-level connection draft
+      const connectEl = targetEl?.closest('[data-connect-node-id]');
+      if (connectEl && !this.engine.readOnly) {
+        const nodeId = connectEl.getAttribute('data-connect-node-id')!;
+        if (this.visualizer) {
+          this.visualizer.startConnectionFrom({ nodeId }, worldPt);
+        } else {
+          this.engine.beginConnectionDraft({ nodeId }, worldPt);
         }
         this.dragState = { kind: 'connect' };
         this.svg.setPointerCapture(ev.pointerId);
@@ -1558,19 +1684,20 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
       }
     });
 
-    // ---- Right-Click Context Menu on Nodes, Edges, and Canvas Background ----
+    // ---- Right-Click Context Menu on Nodes, Edges, and Canvas Background (never alters selection) ----
     this.svg.addEventListener('contextmenu', (ev) => {
       if (!this.engine || !this.visualizer) return;
       ev.preventDefault();
-      const targetEl = ev.target instanceof Element ? ev.target : null;
+      const rawTarget = ev.target instanceof Element ? ev.target : null;
+      const targetEl =
+        (rawTarget && rawTarget !== this.svg ? rawTarget : null) ??
+        this.shadowRoot?.elementFromPoint(ev.clientX, ev.clientY) ??
+        rawTarget;
       const screenPt = this.getScreenPoint(ev);
 
       const nodeEl = targetEl?.closest('[data-node-id]');
       if (nodeEl) {
         const nodeId = nodeEl.getAttribute('data-node-id')!;
-        if (!this.engine.getSelection().nodeIds.includes(nodeId)) {
-          this.engine.setSelection([nodeId], []);
-        }
         const actions = this.visualizer.getActions('node-context', { nodeId });
         this.showActionMenu(
           screenPt,
@@ -1591,7 +1718,6 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
       const edgeEl = targetEl?.closest('[data-edge-id]');
       if (edgeEl) {
         const edgeId = edgeEl.getAttribute('data-edge-id')!;
-        this.engine.setSelection([], [edgeId]);
         const actions = this.visualizer.getActions('edge-context', { edgeId });
         this.showActionMenu(
           screenPt,

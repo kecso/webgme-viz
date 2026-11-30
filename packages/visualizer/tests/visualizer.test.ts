@@ -620,6 +620,26 @@ describe('@webgme-viz/visualizer: TerritoryController & Pluggable INodeScope', (
       errors: { regexp: 'RegExp must be a valid regular expression.' },
     });
 
+    // `anyOf` OR-of-AND visibility rule (e.g. Default Value visible for integer/float even if multiline was true)
+    const defaultField = {
+      name: 'default',
+      label: 'Default',
+      type: 'text' as const,
+      visibleWhen: {
+        anyOf: [
+          { field: 'type', in: ['integer', 'float'] },
+          [
+            { field: 'type', equals: 'string' },
+            { field: 'multiline', notEquals: true },
+          ],
+        ],
+      },
+    };
+    expect(isActionFormFieldVisible(defaultField, { type: 'integer', multiline: true })).toBe(true);
+    expect(isActionFormFieldVisible(defaultField, { type: 'string', multiline: true })).toBe(false);
+    expect(isActionFormFieldVisible(defaultField, { type: 'string', multiline: false })).toBe(true);
+    expect(isActionFormFieldVisible(defaultField, { type: 'boolean', multiline: false })).toBe(false);
+
     // 2. DeclarativeActionSpec compilation + WebGMEVisualizer edgeAction, svgClickId, targetKinds & fallback modal
     const mutations: string[] = [];
     const attrs: Record<string, Record<string, unknown>> = { '/n1': { name: 'Alpha' } };

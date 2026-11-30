@@ -371,4 +371,57 @@ describe('@webgme-viz/routing-core', () => {
     workerEngine.dispose();
     await expect(pendingOnDispose).rejects.toThrow('disposed');
   });
+
+  it('distributes multiple portless edges evenly along whole box sides and honors EndpointRef.sideMask hints', async () => {
+    const portlessNodes: SceneNode[] = [
+      { id: 'Parent', name: 'Parent', displayName: 'Parent', x: 150, y: 20, w: 180, h: 80, ports: [] },
+      { id: 'ChildL', name: 'ChildL', displayName: 'ChildL', x: 20, y: 200, w: 140, h: 70, ports: [] },
+      { id: 'ChildR', name: 'ChildR', displayName: 'ChildR', x: 300, y: 200, w: 140, h: 70, ports: [] },
+    ];
+    const portlessEdges: SceneEdge[] = [
+      {
+        id: 'inhL',
+        kind: 'inheritance',
+        src: { nodeId: 'ChildL', sideMask: SideMask.N },
+        dst: { nodeId: 'Parent', sideMask: SideMask.S },
+      },
+      {
+        id: 'inhR',
+        kind: 'inheritance',
+        src: { nodeId: 'ChildR', sideMask: SideMask.N },
+        dst: { nodeId: 'Parent', sideMask: SideMask.S },
+      },
+      {
+        id: 'ptr1',
+        kind: 'pointer',
+        src: { nodeId: 'ChildL', sideMask: SideMask.E | SideMask.W },
+        dst: { nodeId: 'ChildR', sideMask: SideMask.E | SideMask.W },
+      },
+      {
+        id: 'ptr2',
+        kind: 'pointer',
+        src: { nodeId: 'ChildL' },
+        dst: { nodeId: 'ChildR' },
+      },
+    ];
+
+    const packed = packRoutingSnapshot({ epoch: 1, nodes: portlessNodes, edges: portlessEdges });
+    const straight = new StraightRouter();
+    const res = unpackRoutingResult(await straight.route(packed.snapshot), packed.edgeIdByIndex);
+    straight.dispose();
+
+    // Both inheritance edges attach to Parent's S side (y = 100) at distinct ordered X coordinates!
+    const dstL = res.get('inhL')!.at(-1)!;
+    const dstR = res.get('inhR')!.at(-1)!;
+    expect(dstL.y).toBe(100);
+    expect(dstR.y).toBe(100);
+    expect(dstL.x).toBeLessThan(dstR.x);
+
+    // Both parallel pointer edges between ChildL and ChildR spread vertically along E/W sides!
+    const p1Src = res.get('ptr1')![0]!;
+    const p2Src = res.get('ptr2')![0]!;
+    expect(p1Src.x).toBe(160);
+    expect(p2Src.x).toBe(160);
+    expect(p1Src.y).not.toBe(p2Src.y);
+  });
 });

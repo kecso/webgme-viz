@@ -33,6 +33,8 @@ export type CardinalSide = 'N' | 'E' | 'S' | 'W';
 export interface EndpointRef {
   nodeId: string;
   portId?: string;
+  /** Optional side constraint for portless whole-side box attachments (e.g. N->S inheritance) */
+  sideMask?: SideMask;
 }
 
 export function endpointKey(ref: EndpointRef): string {

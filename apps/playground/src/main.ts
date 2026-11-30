@@ -209,6 +209,7 @@ class PlaygroundGmeClient implements GmeClientLike {
       registry: { isAbstract: true },
       ownMeta: {
         attributes: {
+          tag: { type: 'string', default: '', regexp: '^[a-zA-Z0-9_-]*$', desc: 'Optional component tag' },
           periodMs: { type: 'integer', default: 10, min: 1, max: 10000, desc: 'Execution period in ms' },
         },
         children: {

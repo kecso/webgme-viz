@@ -122,10 +122,15 @@ export const ATTRIBUTE_DETAILS_FORM: ActionFormSchema = {
       label: 'Default Value',
       type: 'text',
       placeholder: 'Optional default value',
-      visibleWhen: [
-        { field: 'type', in: ['string', 'integer', 'float'] },
-        { field: 'multiline', notEquals: true },
-      ],
+      visibleWhen: {
+        anyOf: [
+          { field: 'type', in: ['integer', 'float'] },
+          [
+            { field: 'type', equals: 'string' },
+            { field: 'multiline', notEquals: true },
+          ],
+        ],
+      },
     },
     {
       name: 'defaultMultiline',

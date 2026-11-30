@@ -28,7 +28,8 @@ export interface ActionFormCondition {
 
 export type ActionFormVisibilityRule =
   | ActionFormCondition
-  | readonly ActionFormCondition[];
+  | readonly ActionFormCondition[]
+  | { readonly anyOf: readonly ActionFormVisibilityRule[] };
 
 export interface ActionFormField {
   readonly name: string;
@@ -46,7 +47,7 @@ export interface ActionFormField {
   readonly pattern?: string;
   /** When true, verifies the entered string compiles as a valid JS RegExp */
   readonly validateRegExp?: boolean;
-  /** Serializable conditional visibility predicate (single condition or logical AND array) */
+  /** Serializable conditional visibility predicate (condition, AND array, or `{ anyOf }` OR group) */
   readonly visibleWhen?: ActionFormVisibilityRule;
   /** For boolean fields: unchecks listed sibling boolean fields when toggled true */
   readonly mutuallyExclusiveWith?: readonly string[];
@@ -76,16 +77,23 @@ function matchesCondition(cond: ActionFormCondition, values: Record<string, unkn
   return true;
 }
 
+function matchesRule(rule: ActionFormVisibilityRule, values: Record<string, unknown>): boolean {
+  if (Array.isArray(rule)) {
+    return rule.every((c) => matchesCondition(c, values));
+  }
+  if ('anyOf' in rule) {
+    return rule.anyOf.some((sub) => matchesRule(sub, values));
+  }
+  return matchesCondition(rule as ActionFormCondition, values);
+}
+
 /** Evaluates a field's JSON-serializable `visibleWhen` rule against current form values. */
 export function isActionFormFieldVisible(
   field: ActionFormField,
   values: Record<string, unknown>,
 ): boolean {
   if (!field.visibleWhen) return true;
-  if (Array.isArray(field.visibleWhen)) {
-    return field.visibleWhen.every((c) => matchesCondition(c, values));
-  }
-  return matchesCondition(field.visibleWhen as ActionFormCondition, values);
+  return matchesRule(field.visibleWhen, values);
 }
 
 /**

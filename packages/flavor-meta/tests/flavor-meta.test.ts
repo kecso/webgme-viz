@@ -468,11 +468,14 @@ describe('@webgme-viz/flavor-meta: MetaSheetScope (2-Stage Territory, Projection
 
     const block = viz.engine.getNode('/m/Block')!;
     expect(block.svgTemplate).toBe('preset:meta-card');
-    expect(block.ports.map((p) => p.name)).toEqual(['N', 'S', 'W', 'E']);
+    expect(block.ports).toEqual([]);
 
-    // All 5 relation edge kinds synthesized: inheritance, mixin, containment, pointer, set
+    // All 5 relation edge kinds synthesized: inheritance, mixin, containment, pointer, set (all portless)
     const edgeKinds = new Set(viz.engine.getEdges().map((e) => e.kind));
     expect(edgeKinds).toEqual(new Set(['inheritance', 'mixin', 'containment', 'pointer', 'set']));
+    const inhEdge = viz.engine.getEdges().find((e) => e.kind === 'inheritance')!;
+    expect(inhEdge.src.portId).toBeUndefined();
+    expect(inhEdge.dst.portId).toBeUndefined();
 
     // Tabs projected from MetaSheets
     expect(viz.engine.getTabs().tabs.map((t) => t.title)).toEqual(['Core', 'Ports']);

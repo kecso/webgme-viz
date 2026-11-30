@@ -197,63 +197,6 @@ function computeMetaCardHeight(
   );
 }
 
-function buildMetaCardPorts(nodeId: string, w: number, h: number): ScenePort[] {
-  return [
-    {
-      id: `${nodeId}::N`,
-      ownerNodeId: nodeId,
-      name: 'N',
-      localX: w / 2,
-      localY: 0,
-      angleDeg: 270,
-      sideMask: SideMask.N,
-      kind: 'area',
-      slotOrAreaId: 'N',
-      acceptEdgeKinds: ['inheritance:src', 'mixin:src', 'containment', 'pointer', 'set'],
-      hideLabel: true,
-    },
-    {
-      id: `${nodeId}::S`,
-      ownerNodeId: nodeId,
-      name: 'S',
-      localX: w / 2,
-      localY: h,
-      angleDeg: 90,
-      sideMask: SideMask.S,
-      kind: 'area',
-      slotOrAreaId: 'S',
-      acceptEdgeKinds: ['inheritance:dst', 'mixin:dst', 'containment', 'pointer', 'set'],
-      hideLabel: true,
-    },
-    {
-      id: `${nodeId}::W`,
-      ownerNodeId: nodeId,
-      name: 'W',
-      localX: 0,
-      localY: h / 2,
-      angleDeg: 180,
-      sideMask: SideMask.W,
-      kind: 'area',
-      slotOrAreaId: 'W',
-      acceptEdgeKinds: ['containment', 'pointer', 'set'],
-      hideLabel: true,
-    },
-    {
-      id: `${nodeId}::E`,
-      ownerNodeId: nodeId,
-      name: 'E',
-      localX: w,
-      localY: h / 2,
-      angleDeg: 0,
-      sideMask: SideMask.E,
-      kind: 'area',
-      slotOrAreaId: 'E',
-      acceptEdgeKinds: ['containment', 'pointer', 'set'],
-      hideLabel: true,
-    },
-  ];
-}
-
 function withTransaction(client: GmeClientLike, msg: string, fn: () => void): void {
   client.startTransaction?.(msg);
   try {
@@ -418,7 +361,7 @@ export class MetaSheetScope implements INodeScope {
         borderColor: gmeNode.getRegistry('borderColor') as string | undefined,
         textColor: gmeNode.getRegistry('textColor') as string | undefined,
         svgTemplate: PRESET_META_CARD,
-        ports: buildMetaCardPorts(id, w, h),
+        ports: [],
         data: {
           attributes,
           aspects,
@@ -441,21 +384,21 @@ export class MetaSheetScope implements INodeScope {
       if (!gmeNode || gmeNode.getRegistry('isMetaDocItem') === true) continue;
       const ownMeta: GmeJsonMeta = gmeNode.getOwnJsonMeta?.() ?? gmeNode.getJsonMeta?.() ?? {};
 
-      // 1. Inheritance (N -> S)
+      // 1. Inheritance (whole top side N -> whole bottom side S, no permanent ports)
       const baseId = gmeNode.getBaseId?.();
       if (isVisible('inheritance') && baseId && memberSet.has(baseId) && baseId !== id) {
         edges.push({
           id: encodeMetaEdgeId('inheritance', id, baseId),
           kind: 'inheritance',
-          src: { nodeId: id, portId: `${id}::N` },
-          dst: { nodeId: baseId, portId: `${baseId}::S` },
+          src: { nodeId: id, sideMask: SideMask.N },
+          dst: { nodeId: baseId, sideMask: SideMask.S },
           style: META_EDGE_STYLES.inheritance,
           editable: !readOnly,
           reconnectable: false,
         });
       }
 
-      // 2. Mixins (N -> S)
+      // 2. Mixins (whole top side N -> whole bottom side S, no permanent ports)
       if (isVisible('mixin')) {
         const mixins = gmeNode.getOwnMixinPaths?.() ?? ownMeta.mixins ?? [];
         for (const mixinId of mixins) {
@@ -463,8 +406,8 @@ export class MetaSheetScope implements INodeScope {
           edges.push({
             id: encodeMetaEdgeId('mixin', id, mixinId),
             kind: 'mixin',
-            src: { nodeId: id, portId: `${id}::N` },
-            dst: { nodeId: mixinId, portId: `${mixinId}::S` },
+            src: { nodeId: id, sideMask: SideMask.N },
+            dst: { nodeId: mixinId, sideMask: SideMask.S },
             style: META_EDGE_STYLES.mixin,
             editable: !readOnly,
             reconnectable: false,
@@ -727,6 +670,7 @@ export class MetaSheetScope implements INodeScope {
 
     return candidates.filter((cand) => {
       if (endpointKey(cand) === srcKey) return false;
+      if (client.getNode(cand.nodeId)?.getRegistry('isMetaDocItem') === true) return false;
       if (kind === 'inheritance' || kind === 'mixin') {
         if (cand.portId) {
           const side = cand.portId.split('::')[1];
