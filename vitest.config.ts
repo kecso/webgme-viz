@@ -10,6 +10,7 @@ export default defineConfig({
       '@webgme-viz/visualizer': resolve(__dirname, 'packages/visualizer/src/index.ts'),
       '@webgme-viz/diagram-canvas': resolve(__dirname, 'packages/diagram-canvas/src/index.ts'),
       '@webgme-viz/flavor-model': resolve(__dirname, 'packages/flavor-model/src/index.ts'),
+      '@webgme-viz/flavor-meta': resolve(__dirname, 'packages/flavor-meta/src/index.ts'),
       '@webgme-viz/adapter-webgme-classic': resolve(
         __dirname,
         'packages/adapter-webgme-classic/src/index.ts',

@@ -50,6 +50,9 @@ importers:
       '@webgme-viz/diagram-core':
         specifier: workspace:*
         version: link:../diagram-core
+      '@webgme-viz/flavor-meta':
+        specifier: workspace:*
+        version: link:../flavor-meta
       '@webgme-viz/flavor-model':
         specifier: workspace:*
         version: link:../flavor-model
@@ -79,6 +82,18 @@ importers:
         version: link:../visualizer
 
   packages/diagram-core: {}
+
+  packages/flavor-meta:
+    dependencies:
+      '@webgme-viz/diagram-core':
+        specifier: workspace:*
+        version: link:../diagram-core
+      '@webgme-viz/svg-shapes':
+        specifier: workspace:*
+        version: link:../svg-shapes
+      '@webgme-viz/visualizer':
+        specifier: workspace:*
+        version: link:../visualizer
 
   packages/flavor-model:
     dependencies:

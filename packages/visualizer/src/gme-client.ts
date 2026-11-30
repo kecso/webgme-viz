@@ -45,12 +45,43 @@ export interface GmeNodeLike {
   getValidAspectNames?(): string[];
   getValidChildrenTypes?(): string[];
   getValidPointerTarget?(pointerName: string): string[];
+  getValidAttributeNames?(): string[];
+  getOwnValidAttributeNames?(): string[];
+  getAttributeMeta?(name: string): Record<string, unknown> | undefined;
+  getOwnValidAspectNames?(): string[];
+  getConstraintNames?(): string[];
+  getOwnConstraintNames?(): string[];
+  getConstraint?(name: string): Record<string, unknown> | undefined;
+  getMixinPaths?(): string[];
+  getOwnMixinPaths?(): string[];
+  getJsonMeta?(): GmeJsonMeta;
+  getOwnJsonMeta?(): GmeJsonMeta;
   isConnection?(): boolean;
   isAbstract?(): boolean;
   isMetaNode?(): boolean;
   isTypeOf?(metaId: string): boolean;
   isLibraryRoot?(): boolean;
   isLibraryElement?(): boolean;
+}
+
+export interface GmeJsonMeta {
+  children?: {
+    min?: number;
+    max?: number;
+    items?: Array<{ id: string; min?: number; max?: number }>;
+  };
+  pointers?: Record<
+    string,
+    {
+      min?: number;
+      max?: number;
+      items?: Array<{ id: string; min?: number; max?: number }>;
+    }
+  >;
+  attributes?: Record<string, { type?: string; default?: unknown; enum?: string[] }>;
+  aspects?: Record<string, string[]>;
+  constraints?: Record<string, Record<string, unknown>>;
+  mixins?: string[];
 }
 
 export interface CreateNodeParams {
@@ -91,6 +122,9 @@ export interface GmeClientLike {
   ): void;
   addMember?(nodeId: string, memberId: string, setName: string, msg?: string): void;
   removeMember?(nodeId: string, memberId: string, setName: string, msg?: string): void;
+  delMember?(nodeId: string, memberId: string, setName: string, msg?: string): void;
+  createSet?(nodeId: string, setName: string, msg?: string): void;
+  deleteSet?(nodeId: string, setName: string, msg?: string): void;
   createNode?(params: CreateNodeParams, msg?: string): string | null;
   deleteNode?(nodeId: string, msg?: string): void;
   deleteNodes?(nodeIds: string[], msg?: string): void;
@@ -105,4 +139,29 @@ export interface GmeClientLike {
     msg?: string,
   ): Record<string, string> | void;
   getValidConnectionTypes?(srcId: string, dstId: string, containerId?: string): string[];
+
+  // Meta-rule mutation methods (used by MetaEditorFlavor)
+  setChildMeta?(nodeId: string, childId: string, min?: number, max?: number, msg?: string): void;
+  delChildMeta?(nodeId: string, childId: string, msg?: string): void;
+  setPointerMetaTarget?(
+    nodeId: string,
+    name: string,
+    targetId: string,
+    min?: number,
+    max?: number,
+    msg?: string,
+  ): void;
+  delPointerMetaTarget?(nodeId: string, name: string, targetId: string, msg?: string): void;
+  delPointerMeta?(nodeId: string, name: string, msg?: string): void;
+  setAttributeMeta?(nodeId: string, name: string, schema: Record<string, unknown>, msg?: string): void;
+  delAttributeMeta?(nodeId: string, name: string, msg?: string): void;
+  setAspectMetaTarget?(nodeId: string, aspectName: string, targetId: string, msg?: string): void;
+  delAspectMetaTarget?(nodeId: string, aspectName: string, targetId: string, msg?: string): void;
+  delAspectMeta?(nodeId: string, aspectName: string, msg?: string): void;
+  setConstraint?(nodeId: string, name: string, constraint: Record<string, unknown>, msg?: string): void;
+  delConstraint?(nodeId: string, name: string, msg?: string): void;
+  setBase?(nodeId: string, baseId: string, msg?: string): void;
+  delBase?(nodeId: string, msg?: string): void;
+  addMixin?(nodeId: string, mixinId: string, msg?: string): void;
+  delMixin?(nodeId: string, mixinId: string, msg?: string): void;
 }

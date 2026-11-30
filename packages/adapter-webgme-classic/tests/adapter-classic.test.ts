@@ -333,4 +333,53 @@ describe('@webgme-viz/adapter-webgme-classic', () => {
     adapter.destroy();
     adapter.selectedObjectChanged('/root'); // ignored after destroy
   });
+
+  it('auto-renders FlavorActionDescriptor toolbar buttons on WebGMEGlobal.Toolbar', () => {
+    const client = new MockClassicClient();
+    const clicked: string[] = [];
+    const toolbarBtns = new Map<string, () => void>();
+    const toolbar: ClassicToolbarLike = {
+      addSeparator: () => {},
+      addButton: (opts) => {
+        toolbarBtns.set(opts.title, opts.clickFn);
+      },
+    };
+
+    const adapter = new ClassicWebGmePanelAdapter({
+      client,
+      container: {},
+      toolbar,
+      createCanvas: () => ({ attachVisualizer: vi.fn() }),
+      flavor: {
+        id: 'custom-dsml',
+        scope: {
+          id: 'dsml-scope',
+          resolvePatterns: () => ({}),
+          project: () => ({ nodes: [], edges: [] }),
+          applyIntent: () => {},
+        },
+        capabilities: {
+          allowRotation: true,
+          connectToConnection: false,
+          allowDragCopy: false,
+          editableTabs: false,
+        },
+        actions: [
+          {
+            id: 'dsml:run-sim',
+            label: 'Run Simulation',
+            surfaces: ['toolbar'],
+            run: () => {
+              clicked.push('sim');
+            },
+          },
+        ],
+      },
+    });
+
+    expect(toolbarBtns.has('Run Simulation')).toBe(true);
+    toolbarBtns.get('Run Simulation')!();
+    expect(clicked).toEqual(['sim']);
+    adapter.destroy();
+  });
 });

@@ -188,6 +188,24 @@ export class ClassicWebGmePanelAdapter implements ClassicKeyboardListener {
         }),
       );
     }
+
+    // Automatically surface declarative flavor toolbar actions (e.g. MetaEditor modes/filters or custom DSML actions)
+    const flavorToolbarActions = this.visualizer.getActions('toolbar');
+    if (flavorToolbarActions.length > 0) {
+      pushHandle(tb.addSeparator?.());
+      for (const action of flavorToolbarActions) {
+        pushHandle(
+          tb.addButton({
+            title: action.label,
+            icon: action.icon,
+            text: action.label,
+            clickFn: () => {
+              void this.visualizer.invokeAction(action.id);
+            },
+          }),
+        );
+      }
+    }
   }
 
   private resolveDropWorldPoint(ev: ClassicDropEventLike): Point {

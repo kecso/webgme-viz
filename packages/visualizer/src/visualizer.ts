@@ -18,7 +18,15 @@ import {
   type IRouteEngine,
 } from '@webgme-viz/routing-core';
 import type { GmeClientLike } from './gme-client.js';
-import type { INodeScope, IShapePatternContributor, ScopeContext, VisualizationFlavor } from './scope.js';
+import type {
+  FlavorActionDescriptor,
+  FlavorActionSurface,
+  FlavorModalRequest,
+  INodeScope,
+  IShapePatternContributor,
+  ScopeContext,
+  VisualizationFlavor,
+} from './scope.js';
 import { TerritoryController, type TerritoryStatus } from './territory.js';
 
 export interface WebGMEVisualizerOptions {
@@ -243,9 +251,60 @@ export class WebGMEVisualizer {
     }
   }
 
+  // ---- Declarative Flavor Actions & Modal Hook ----
+
+  getActions(surface?: FlavorActionSurface): FlavorActionDescriptor[] {
+    const all = this.flavor.actions ?? [];
+    if (!surface) return [...all];
+    return all.filter((a) => a.surfaces.includes(surface));
+  }
+
+  async invokeAction(
+    actionIdOrSvgAction: string,
+    opts?: { nodeId?: string; edgeId?: string; payload?: unknown },
+  ): Promise<boolean> {
+    const actions = this.flavor.actions ?? [];
+    const matched = actions.find(
+      (a) =>
+        a.id === actionIdOrSvgAction ||
+        (a.svgActionPrefix !== undefined && actionIdOrSvgAction.startsWith(a.svgActionPrefix)),
+    );
+    if (!matched) return false;
+
+    if (
+      matched.isEnabled &&
+      !matched.isEnabled(this.context, this.options.client, {
+        nodeId: opts?.nodeId,
+        edgeId: opts?.edgeId,
+      })
+    ) {
+      return false;
+    }
+
+    await matched.run({
+      client: this.options.client,
+      context: this.getContext(),
+      nodeId: opts?.nodeId,
+      edgeId: opts?.edgeId,
+      svgAction: actionIdOrSvgAction,
+      payload: opts?.payload,
+      setContext: (next) => this.setContext(next),
+      requestModal: async (req: FlavorModalRequest) =>
+        this.flavor.onModalRequest ? await this.flavor.onModalRequest(req) : null,
+    });
+    return true;
+  }
+
   private async handleIntent(intent: DiagramIntent): Promise<void> {
     if (intent.type === 'selectTab') {
       this.setContext({ activeTabId: intent.tabId });
+    }
+    if (intent.type === 'nodeAction') {
+      const handled = await this.invokeAction(intent.action, {
+        nodeId: intent.nodeId,
+        payload: intent.payload,
+      });
+      if (handled) return;
     }
     await this.flavor.scope.applyIntent(intent, this.context, this.options.client);
   }

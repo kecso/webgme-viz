@@ -1,0 +1,26 @@
+{
+  "name": "@webgme-viz/flavor-meta",
+  "version": "0.1.0",
+  "description": "WebGME MetaEditor predefined flavor: 2-stage MetaSheetScope (ROOT -> Sheet members), 5 meta-rule edge types, editable MetaSheets tabs, pure-SVG UML cards, consistency checker, and declarative UI actions",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    }
+  },
+  "dependencies": {
+    "@webgme-viz/diagram-core": "workspace:*",
+    "@webgme-viz/svg-shapes": "workspace:*",
+    "@webgme-viz/visualizer": "workspace:*"
+  },
+  "scripts": {
+    "build": "tsup src/index.ts --format esm,cjs --dts --sourcemap --clean",
+    "typecheck": "tsc --noEmit"
+  }
+}

@@ -135,9 +135,67 @@ export interface FlavorCapabilities {
   editableTabs: boolean;
 }
 
+export type FlavorActionSurface =
+  | 'toolbar'
+  | 'node-context'
+  | 'edge-context'
+  | 'canvas-context'
+  | 'svg-trigger';
+
+export interface FlavorModalRequest {
+  kind: string;
+  title: string;
+  nodeId?: string;
+  edgeId?: string;
+  initialData?: Record<string, unknown>;
+}
+
+export type FlavorModalHandler = (
+  request: FlavorModalRequest,
+) => Promise<Record<string, unknown> | null> | Record<string, unknown> | null;
+
+export interface FlavorActionContext {
+  client: GmeClientLike;
+  context: ScopeContext;
+  nodeId?: string;
+  edgeId?: string;
+  /** Matched SVG action string when triggered via `data-gme-action="..."` */
+  svgAction?: string;
+  payload?: unknown;
+  setContext: (next: Partial<ScopeContext>) => void;
+  requestModal: (request: FlavorModalRequest) => Promise<Record<string, unknown> | null>;
+}
+
+/**
+ * Declarative UI-triggered action owned by a `VisualizationFlavor`.
+ * Host UIs (toolbar, context menus, keyboard shortcuts, and inline SVG
+ * `data-gme-action` triggers) discover and invoke these actions uniformly
+ * without hardcoding flavor-specific handlers.
+ */
+export interface FlavorActionDescriptor {
+  readonly id: string;
+  readonly label: string;
+  readonly surfaces: readonly FlavorActionSurface[];
+  /** Optional prefix matching `data-gme-action` strings (e.g. 'edit-attribute:') */
+  readonly svgActionPrefix?: string;
+  readonly icon?: string;
+  readonly shortcut?: string;
+  readonly isActive?: (ctx: ScopeContext) => boolean;
+  readonly isEnabled?: (
+    ctx: ScopeContext,
+    client: GmeClientLike,
+    target?: { nodeId?: string; edgeId?: string },
+  ) => boolean;
+  run(actionCtx: FlavorActionContext): Promise<void> | void;
+}
+
 export interface VisualizationFlavor {
   readonly id: string;
   readonly scope: INodeScope;
   readonly capabilities: FlavorCapabilities;
   readonly shapeContributor?: IShapePatternContributor;
+  /** Declarative UI-triggered actions (toolbar, context menus, inline SVG triggers) */
+  readonly actions?: readonly FlavorActionDescriptor[];
+  /** Decoupled modal/form hook (native <dialog> standalone or Bootstrap in classic WebGME) */
+  readonly onModalRequest?: FlavorModalHandler;
 }
