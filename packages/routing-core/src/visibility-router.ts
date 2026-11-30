@@ -1,4 +1,5 @@
 import type { Point } from '@webgme-viz/diagram-core';
+import { blockEqualSpaceRoutes } from './block-nudger.js';
 import {
   EDGE_STRIDE,
   OBSTACLE_STRIDE,
@@ -492,8 +493,10 @@ class MinHeap {
  * Compact MIT zero-dependency orthogonal visibility-grid A* router with:
  *  - Full multi-obstacle avoidance (both axis-aligned boxes and arbitrary convex/concave polygons)
  *  - Bend, shared-channel, and crossing penalties
- *  - Staircase bend smoothing
- *  - Parallel corridor channel nudging
+ *  - Staircase bend smoothing and obstacle-verified micro-jog straightening
+ *  - Bracket/block equal-spacing and crossing-swap nudging adapted from
+ *    Miklós Maróti (GME `ArEdgeList`) and Brian Broll's `webgme/autorouter`
+ *    (`https://github.com/webgme/autorouter`, MIT)
  *  - Custom user waypoint support
  */
 export class OrthogonalVisibilityRouter implements IRouteEngine {
@@ -923,11 +926,24 @@ export class OrthogonalVisibilityRouter implements IRouteEngine {
 
     if (this.straightenJogThreshold > 0) {
       const clearance = Math.max(3, this.padding - 2);
+      const maxJog = this.straightenJogThreshold;
       for (let i = 0; i < routes.length; i++) {
+        const pts = routes[i]!;
+        if (pts.length < 4) continue;
+        let hasShortSeg = false;
+        for (let k = 1; k < pts.length - 2; k++) {
+          const dx = Math.abs(pts[k + 1]!.x - pts[k]!.x);
+          const dy = Math.abs(pts[k + 1]!.y - pts[k]!.y);
+          if (Math.max(dx, dy) <= maxJog) {
+            hasShortSeg = true;
+            break;
+          }
+        }
+        if (!hasShortSeg) continue;
         const e = edges[i]!;
         const others = routes.filter((_, idx) => idx !== i);
-        routes[i] = straightenOrthogonalRoute(routes[i]!, obstacles, {
-          maxJogPx: this.straightenJogThreshold,
+        routes[i] = straightenOrthogonalRoute(pts, obstacles, {
+          maxJogPx: maxJog,
           endpointSnapTolerancePx: this.endpointSnapTolerancePx,
           clearance,
           minStubPx: minStub,
@@ -988,141 +1004,25 @@ export class OrthogonalVisibilityRouter implements IRouteEngine {
     obstacles: ObstacleBox[],
     minStub: number,
   ): void {
-    interface SegRef {
-      r: number;
-      i: number;
-      min: number;
-      max: number;
-      coord: number;
-    }
-    const hGroups = new Map<number, SegRef[]>();
-    const vGroups = new Map<number, SegRef[]>();
+    if (this.nudgeSpacing <= 0) return;
 
-    for (let r = 0; r < routes.length; r++) {
-      const pts = routes[r]!;
-      for (let i = 1; i < pts.length - 2; i++) {
-        const a = pts[i]!;
-        const b = pts[i + 1]!;
-        if (Math.abs(a.y - b.y) < 0.5 && Math.abs(a.x - b.x) > 2) {
-          const key = Math.round(a.y);
-          const list = hGroups.get(key) ?? [];
-          list.push({ r, i, min: Math.min(a.x, b.x), max: Math.max(a.x, b.x), coord: a.y });
-          hGroups.set(key, list);
-        } else if (Math.abs(a.x - b.x) < 0.5 && Math.abs(a.y - b.y) > 2) {
-          const key = Math.round(a.x);
-          const list = vGroups.get(key) ?? [];
-          list.push({ r, i, min: Math.min(a.y, b.y), max: Math.max(a.y, b.y), coord: a.x });
-          vGroups.set(key, list);
-        }
-      }
-    }
+    const srcDirs = edges.map((e) => angleToCardinalUnit(e.srcAngle));
+    const dstDirs = edges.map((e) => angleToCardinalUnit(e.dstAngle));
+    const ignores = edges.map((e) => new Set([e.srcOwner, e.dstOwner]));
 
-    const nudgeAxis = (groups: Map<number, SegRef[]>, isHoriz: boolean) => {
-      for (const segs of groups.values()) {
-        if (segs.length < 2) continue;
-        segs.sort((a, b) => a.min - b.min);
-        let cStart = 0;
-        while (cStart < segs.length) {
-          let cEnd = cStart + 1;
-          let maxReach = segs[cStart]!.max;
-          while (cEnd < segs.length && segs[cEnd]!.min < maxReach - 1) {
-            if (segs[cEnd]!.max > maxReach) maxReach = segs[cEnd]!.max;
-            cEnd++;
-          }
-          const cluster = segs.slice(cStart, cEnd);
-          cStart = cEnd;
-          if (cluster.length < 2) continue;
-
-          const laneEnds: number[] = [];
-          const segLane: number[] = [];
-          for (const s of cluster) {
-            let assigned = -1;
-            for (let l = 0; l < laneEnds.length; l++) {
-              if (laneEnds[l]! <= s.min + 1) {
-                assigned = l;
-                laneEnds[l] = s.max;
-                break;
-              }
-            }
-            if (assigned === -1) {
-              assigned = laneEnds.length;
-              laneEnds.push(s.max);
-            }
-            segLane.push(assigned);
-          }
-
-          const numLanes = laneEnds.length;
-          if (numLanes < 2) continue;
-
-          const baseCoord = cluster[0]!.coord;
-          const spanMin = cluster[0]!.min;
-          let loBound = baseCoord - 24;
-          let hiBound = baseCoord + 24;
-          for (const o of obstacles) {
-            if (isHoriz) {
-              if (o.x + o.w > spanMin && o.x < maxReach) {
-                if (o.y + o.h <= baseCoord) loBound = Math.max(loBound, o.y + o.h + 3);
-                if (o.y >= baseCoord) hiBound = Math.min(hiBound, o.y - 3);
-              }
-            } else if (o.y + o.h > spanMin && o.y < maxReach) {
-              if (o.x + o.w <= baseCoord) loBound = Math.max(loBound, o.x + o.w + 3);
-              if (o.x >= baseCoord) hiBound = Math.min(hiBound, o.x - 3);
-            }
-          }
-
-          // Clamp corridor so no stub-adjacent segment can be pushed back into its source/target box
-          for (const s of cluster) {
-            const pts = routes[s.r]!;
-            const edge = edges[s.r]!;
-            if (s.i === 1) {
-              const dir = angleToCardinalUnit(edge.srcAngle);
-              const axisDir = isHoriz ? dir.y : dir.x;
-              const anchor = isHoriz ? pts[0]!.y : pts[0]!.x;
-              if (axisDir > 0) loBound = Math.max(loBound, anchor + minStub);
-              else if (axisDir < 0) hiBound = Math.min(hiBound, anchor - minStub);
-            }
-            if (s.i + 1 === pts.length - 2) {
-              const dir = angleToCardinalUnit(edge.dstAngle);
-              const axisDir = isHoriz ? dir.y : dir.x;
-              const anchor = isHoriz ? pts[pts.length - 1]!.y : pts[pts.length - 1]!.x;
-              if (axisDir > 0) loBound = Math.max(loBound, anchor + minStub);
-              else if (axisDir < 0) hiBound = Math.min(hiBound, anchor - minStub);
-            }
-          }
-
-          const avail = Math.max(0, hiBound - loBound);
-          const step = Math.min(this.nudgeSpacing, avail / (numLanes - 1));
-          const totalW = step * (numLanes - 1);
-          const center = Math.min(hiBound - totalW / 2, Math.max(loBound + totalW / 2, baseCoord));
-
-          for (let k = 0; k < cluster.length; k++) {
-            const s = cluster[k]!;
-            const newCoord = Math.round(center - totalW / 2 + segLane[k]! * step);
-            const pts = routes[s.r]!;
-            const edge = edges[s.r]!;
-            const cand = pts.slice();
-            if (isHoriz) {
-              cand[s.i] = { x: pts[s.i]!.x, y: newCoord };
-              cand[s.i + 1] = { x: pts[s.i + 1]!.x, y: newCoord };
-            } else {
-              cand[s.i] = { x: newCoord, y: pts[s.i]!.y };
-              cand[s.i + 1] = { x: newCoord, y: pts[s.i + 1]!.y };
-            }
-            const srcDir = angleToCardinalUnit(edge.srcAngle);
-            const dstDir = angleToCardinalUnit(edge.dstAngle);
-            const ignore = new Set([edge.srcOwner, edge.dstOwner]);
-            if (
-              preservesPortExit(cand, srcDir, dstDir, minStub) &&
-              routeClearsObstacles(cand, obstacles, 2, ignore)
-            ) {
-              routes[s.r] = cand;
-            }
-          }
-        }
-      }
-    };
-
-    nudgeAxis(hGroups, true);
-    nudgeAxis(vGroups, false);
+    blockEqualSpaceRoutes(routes, obstacles, {
+      smallGap: Math.max(10, this.nudgeSpacing),
+      wallMargin: 2.5,
+      minStubPx: minStub,
+      maxIterations: 2,
+      routeConstraints: edges.map((e) => ({
+        srcAngleDeg: e.srcAngle,
+        dstAngleDeg: e.dstAngle,
+        pinnedPoints: e.waypoints,
+      })),
+      validateRoute: (r, cand) =>
+        preservesPortExit(cand, srcDirs[r]!, dstDirs[r]!, minStub) &&
+        routeClearsObstacles(cand, obstacles, 1.5, ignores[r]),
+    });
   }
 }

@@ -8,6 +8,9 @@ import {
   TreeLayoutEngine,
   WorkerLayoutEngine,
   attachWorkerLayoutHandler,
+  blockEqualSpaceRoutes,
+  blockGetF,
+  blockGetG,
   packLayoutSnapshot,
   packRoutingSnapshot,
   straightenOrthogonalRoute,
@@ -333,6 +336,109 @@ describe('OrthogonalVisibilityRouter', () => {
     expect(rSouth[0]).toEqual({ x: 290, y: 258 });
     expect(rSouth[1]!.x).toBe(290);
     expect(rSouth[1]!.y).toBeGreaterThanOrEqual(264);
+
+    // Disabling nudging (nudgeSpacing: 0) still routes cleanly
+    const noNudgeRouter = new OrthogonalVisibilityRouter({ nudgeSpacing: 0 });
+    const noNudgeRes = await noNudgeRouter.route(snapshot);
+    expect(noNudgeRes.edgeIndex.length).toBe(edges.length * 3);
+  });
+
+  it('blockGetF and blockGetG preserve exact corridor sum f*b + g*s === d across all regimes', () => {
+    const S = 12;
+    // Spacious mixed corridor: normal gaps absorb slack, bracket gaps hug ~S
+    const fMix = blockGetF(80, 2, 1, S);
+    const gMix = blockGetG(80, 2, 1, S);
+    expect(fMix * 2 + gMix * 1).toBeCloseTo(80, 6);
+    expect(gMix).toBeCloseTo(S, 1);
+    expect(fMix).toBeGreaterThan(30);
+
+    // Tight corridor (d / (b + s) <= S): uniform equal spacing
+    expect(blockGetF(20, 2, 2, S)).toBe(5);
+    expect(blockGetG(20, 2, 2, S)).toBe(5);
+
+    // Pure bracket corridor with wide distance (b === 0, R <= f)
+    expect(blockGetF(40, 0, 1, S)).toBeGreaterThan(10000);
+    expect(blockGetG(40, 0, 1, S)).toBe(40);
+  });
+
+  it('blockEqualSpaceRoutes equally spaces stacked buses, hugs U-brackets, swaps crossing wires, and enforces stub/validation guards', () => {
+    // Empty input is a no-op
+    blockEqualSpaceRoutes([], []);
+
+    // 1. Stacked 3 parallel horizontal wires in a 90px corridor between two boxes
+    const boxes = [
+      { idx: 0, x: 100, y: 0, w: 200, h: 50 },
+      { idx: 1, x: 100, y: 150, w: 200, h: 50 },
+    ];
+    const stacked = [
+      [{ x: 80, y: 60 }, { x: 80, y: 100 }, { x: 320, y: 100 }, { x: 320, y: 140 }],
+      [{ x: 90, y: 60 }, { x: 90, y: 100 }, { x: 310, y: 100 }, { x: 310, y: 140 }],
+      [{ x: 100, y: 60 }, { x: 100, y: 100 }, { x: 300, y: 100 }, { x: 300, y: 140 }],
+    ];
+    blockEqualSpaceRoutes(stacked, boxes, { smallGap: 12, wallMargin: 2 });
+    const ys = stacked.map((r) => r[1]!.y).sort((a, b) => a - b);
+    // All 3 wires separated across [52..148] with ~24px spacing
+    expect(ys[1]! - ys[0]!).toBeGreaterThanOrEqual(18);
+    expect(ys[2]! - ys[1]!).toBeGreaterThanOrEqual(18);
+    expect(ys[0]!).toBeGreaterThan(52);
+    expect(ys[2]!).toBeLessThan(148);
+
+    // 2. Crossing-swap (switchWrongs): inner wire above outer wire whose downward legs cross
+    const crossingRoutes = [
+      // Upper route (y=90) spans [140..260] with BOTH legs going DOWN (+y) -> bracketOpening
+      [{ x: 140, y: 180 }, { x: 140, y: 90 }, { x: 260, y: 90 }, { x: 260, y: 180 }],
+      // Lower route (y=110) spans [100..300] with BOTH legs going DOWN (+y) -> encloses upper route
+      [{ x: 100, y: 180 }, { x: 100, y: 110 }, { x: 300, y: 110 }, { x: 300, y: 180 }],
+    ];
+    blockEqualSpaceRoutes(crossingRoutes, boxes, { smallGap: 12, wallMargin: 2, maxIterations: 3 });
+    // After swap, shorter-span inner route [140..260] should sit LOWER (closer to y=180) than outer [100..300]!
+    expect(crossingRoutes[0]![1]!.y).toBeGreaterThan(crossingRoutes[1]![1]!.y);
+
+    // 3. Pinned waypoint, inverted stub limit (loLimit > hiLimit), and validateRoute per-segment fallback
+    const constrained = [
+      // Route 0 has two moveable horizontal segments; validator rejects moving the second one
+      [
+        { x: 50, y: 60 },
+        { x: 50, y: 80 },
+        { x: 160, y: 80 },
+        { x: 160, y: 100 },
+        { x: 280, y: 100 },
+        { x: 280, y: 140 },
+      ],
+      // Route 1 has a pinned waypoint at (180, 100) and opposing stub limits (loLimit > hiLimit)
+      [
+        { x: 100, y: 102 },
+        { x: 100, y: 100 },
+        { x: 180, y: 100 },
+        { x: 180, y: 98 },
+      ],
+      // Route 2 has inverted stub bounds (src South at y=100, dst North at y=102 -> lo=106 > hi=96)
+      [
+        { x: 120, y: 100 },
+        { x: 120, y: 101 },
+        { x: 220, y: 101 },
+        { x: 220, y: 102 },
+      ],
+    ];
+    blockEqualSpaceRoutes(constrained, boxes, {
+      smallGap: 12,
+      minStubPx: 6,
+      routeConstraints: [
+        { srcAngleDeg: 90, dstAngleDeg: 270 },
+        { pinnedPoints: [{ x: 180, y: 100 }] },
+        { srcAngleDeg: 90, dstAngleDeg: 270 },
+      ],
+      validateRoute: (r, cand) => {
+        if (r === 0 && cand[3]!.y !== 100) return false;
+        return true;
+      },
+    });
+    // Route 0's rejected segment stayed at y=100 while its valid segment was still allowed to move
+    expect(constrained[0]![3]!.y).toBe(100);
+    // Route 1's pinned waypoint stayed fixed at (180, 100)
+    expect(constrained[1]![2]).toEqual({ x: 180, y: 100 });
+    // Route 2's inverted-bound segment stayed fixed at y=101
+    expect(constrained[2]![1]!.y).toBe(101);
   });
 });
 
