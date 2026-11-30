@@ -20,13 +20,17 @@ A compact, framework-agnostic, **pure-SVG visualization engine** refreshing WebG
 - [`packages/visualizer`](packages/visualizer) (`@webgme-viz/visualizer`): Unified `WebGMEVisualizer`, visualizer-owned `TerritoryController` (1-stage & multi-stage pattern expansion), and `INodeScope` contract.
 - [`packages/flavor-model`](packages/flavor-model) (`@webgme-viz/flavor-model`): `ModelEditorFlavor` & `ContainmentScope` (containment children, Aspect tabs, fixed/dynamic SVG ports, connection-to-connection edges, `LINE_CUSTOM_POINTS`, meta-aware validation, cross-widget DnD, read-only, and clipboard).
 - [`packages/flavor-meta`](packages/flavor-meta) (`@webgme-viz/flavor-meta`): `MetaEditorFlavor` & `MetaSheetScope` (2-stage `ROOT` → `MetaSheet` territory expansion, 5 synthesized meta-rule edge types, N/S inheritance/mixin port validation, editable `MetaSheets` tabs, metamodel consistency checker, declarative UI actions, and decoupled modal hooks).
+- [`packages/shape-engine-ejs`](packages/shape-engine-ejs) (`@webgme-viz/shape-engine-ejs`): Opt-in Tier 3 legacy EJS SVG shape engine plugin for migrating existing WebGME `<% ... %>` `SVGIcon` assets (with mandatory SVG sanitization).
 - [`packages/adapter-webgme-classic`](packages/adapter-webgme-classic) (`@webgme-viz/adapter-webgme-classic`): Drop-in classic WebGME `PanelBaseWithHeader` / `IActivePanel` / `WebGMEGlobal.State` / `Toolbar` (including auto-surfaced flavor actions) / `KeyboardManager` / `DropTarget` adapter with ESM, CJS, and RequireJS AMD/UMD (`dist/webgme-viz-classic.amd.js`) builds + `Visualizers.json` descriptor helper.
-- [`packages/diagram-canvas`](packages/diagram-canvas) (`@webgme-viz/diagram-canvas`): `<gme-diagram-canvas>` zero-dep pure-SVG Web Component with fine-grained keyed SVG DOM patching + `themes/webgme-classic.css`.
+- [`packages/diagram-canvas`](packages/diagram-canvas) (`@webgme-viz/diagram-canvas`): `<gme-diagram-canvas>` zero-dep pure-SVG Web Component with fine-grained keyed SVG DOM patching, keyboard accessibility, print-ready SVG export + `themes/webgme-classic.css`.
 - [`apps/playground`](apps/playground): Interactive browser sandbox demonstrating Tier 1 dynamic SVG gauges & fixed/dynamic ports (`expand`/`compress`/`cluster`), meta-aware connection endpoint highlighting, external cross-widget drag-and-drop, pure-SVG MetaEditor UML class cards + notes, and hot-swappable JS/Worker routers.
 
 ## Documentation
 
-See [`docs/ARCHITECTURE_AND_PLAN.md`](docs/ARCHITECTURE_AND_PLAN.md) for the complete feasibility study, WebGME codebase audit, specifications, and phased roadmap.
+- [`docs/HOW_TO_BUILD_A_FLAVOR.md`](docs/HOW_TO_BUILD_A_FLAVOR.md): Step-by-step tutorial for authoring a custom WebGME flavor (scope, shapes, declarative UI actions, modals, and testing).
+- [`docs/SVG_PORTS_AND_SHAPES_GUIDE.md`](docs/SVG_PORTS_AND_SHAPES_GUIDE.md): Reference for Tier 1/2/3 dynamic SVG shapes, fixed/dynamic ports, `PortLayoutRules`, and overflow policies.
+- [`docs/CUSTOM_ROUTER_GUIDE.md`](docs/CUSTOM_ROUTER_GUIDE.md): Reference for writing custom JS/WASM `IRouteEngine` plugins and Worker bridges.
+- [`docs/ARCHITECTURE_AND_PLAN.md`](docs/ARCHITECTURE_AND_PLAN.md): Complete feasibility study, WebGME codebase audit, specifications, and phased roadmap.
 
 ## Development
 

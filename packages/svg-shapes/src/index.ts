@@ -6,3 +6,4 @@ export * from './svg-template.js';
 export * from './svg-geometry.js';
 export * from './providers.js';
 export * from './presets.js';
+export * from './export-svg.js';

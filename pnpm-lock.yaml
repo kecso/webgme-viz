@@ -113,6 +113,12 @@ importers:
         specifier: workspace:*
         version: link:../diagram-core
 
+  packages/shape-engine-ejs:
+    dependencies:
+      '@webgme-viz/svg-shapes':
+        specifier: workspace:*
+        version: link:../svg-shapes
+
   packages/svg-shapes:
     dependencies:
       '@webgme-viz/diagram-core':

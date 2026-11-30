@@ -16,6 +16,7 @@ import {
   createDefaultShapeResolver,
   createNodeRenderContextFromSceneNode,
   evaluateExpression,
+  exportSceneToSvg,
   extractSvgPorts,
   h,
   mountSvgVNode,
@@ -868,3 +869,129 @@ describe('@webgme-viz/svg-shapes: IShapeProvider Chain, Async Server Loader & Pr
     );
   });
 });
+
+describe('@webgme-viz/svg-shapes: Headless Print-Ready SVG Export', () => {
+  it('exports tightly framed standalone SVGs with markers, ports, overflow badges, print styles, and Bezier/orthogonal edges', () => {
+    const emptySvg = exportSceneToSvg([], [], {
+      fitContent: false,
+      background: 'none',
+      embedPrintStyles: false,
+    });
+    expect(emptySvg).toContain('viewBox="0 0 400 300"');
+    expect(emptySvg).not.toContain('@media print');
+
+    const nodes: SceneNode[] = [
+      {
+        id: '/n1',
+        name: 'Source',
+        displayName: 'Source',
+        x: 100,
+        y: 80,
+        w: 120,
+        h: 60,
+        rotation: 90,
+        svgTemplate:
+          '<svg viewBox="0 0 120 60" width="120" height="60"><rect x="0" y="0" width="120" height="60"/><g data-gme-port="clk" data-gme-port-anchor="0,30" data-gme-port-dir="W"><text data-gme-port-label>CLK</text></g></svg>',
+        ports: [
+          {
+            id: '/n1/clk',
+            ownerNodeId: '/n1',
+            name: 'CLK',
+            localX: 0,
+            localY: 30,
+            angleDeg: 180,
+            sideMask: SideMask.W,
+            kind: 'fixed',
+            slotOrAreaId: 'clk',
+          },
+          {
+            id: '/n1/out',
+            ownerNodeId: '/n1',
+            name: 'out',
+            localX: 120,
+            localY: 30,
+            angleDeg: 0,
+            sideMask: SideMask.E,
+            kind: 'dynamic',
+          },
+          {
+            id: '/n1/top',
+            ownerNodeId: '/n1',
+            name: 'top',
+            localX: 60,
+            localY: 0,
+            angleDeg: 270,
+            sideMask: SideMask.N,
+            kind: 'dynamic',
+            unused: true,
+          },
+        ],
+        data: {
+          portOverflowBadges: [{ areaId: 'outputs', count: 3, anchor: { x: 120, y: 55 } }],
+        },
+      },
+      {
+        id: '/n2',
+        name: 'Sink',
+        displayName: 'Sink',
+        x: 320,
+        y: 80,
+        w: 120,
+        h: 60,
+        ports: [],
+      },
+    ];
+
+    const out = exportSceneToSvg(
+      nodes,
+      [
+        {
+          id: '/e1',
+          kind: 'signal',
+          src: { nodeId: '/n1', portId: '/n1/out' },
+          dst: { nodeId: '/n2' },
+          style: {
+            color: '#2563eb',
+            width: 2,
+            startMarker: 'diamond-filled',
+            endMarker: 'arrow-classic',
+            lineType: 'bezier',
+          },
+          routedPoints: [
+            { x: 220, y: 110 },
+            { x: 250, y: 110 },
+            { x: 290, y: 110 },
+            { x: 320, y: 110 },
+          ],
+          labels: { name: 'bus', dstText: '1..*' },
+        },
+        {
+          id: '/e2',
+          kind: 'fallback',
+          src: { nodeId: '/n1' },
+          dst: { nodeId: '/n2' },
+          waypoints: [{ x: 260, y: 40 }],
+        },
+        {
+          id: '/e_missing',
+          kind: 'bad',
+          src: { nodeId: '/missing' },
+          dst: { nodeId: '/n2' },
+        },
+      ],
+      { title: 'System Architecture', padding: 20 },
+    );
+
+    expect(out).toContain('<title>System Architecture</title>');
+    expect(out).toContain('@media print');
+    expect(out).toContain('marker-end="url(#marker-arrow-classic)"');
+    expect(out).toContain('marker-start="url(#marker-diamond-filled)"');
+    expect(out).toContain(' C 250 110, 290 110, 320 110');
+    expect(out).toContain('L 260 40');
+    expect(out).toContain('+3');
+    expect(out).toContain('bus');
+    expect(out).toContain('1..*');
+    expect(out).toContain('rotate(90 60 30)');
+  });
+});
+

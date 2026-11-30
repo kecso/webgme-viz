@@ -243,10 +243,15 @@ export class ShapeEngineRegistry {
     }
   }
 
-  register(engine: IShapeTemplateEngine): void {
+  register(engine: IShapeTemplateEngine, options?: { prepend?: boolean }): void {
     const idx = this.engines.findIndex((e) => e.id === engine.id);
-    if (idx >= 0) this.engines[idx] = engine;
-    else this.engines.push(engine);
+    if (idx >= 0) {
+      this.engines[idx] = engine;
+    } else if (options?.prepend) {
+      this.engines.unshift(engine);
+    } else {
+      this.engines.push(engine);
+    }
   }
 
   get(engineId: string): IShapeTemplateEngine | undefined {

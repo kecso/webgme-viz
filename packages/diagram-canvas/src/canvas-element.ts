@@ -24,9 +24,11 @@ import {
   applyFixedPortsToSvgTree,
   createDefaultShapeResolver,
   createNodeRenderContextFromSceneNode,
+  exportSceneToSvg,
   extractSvgPorts,
   patchSvgDom,
   renderDefaultModelBoxSvg,
+  type ExportSvgOptions,
   type PortOverflowBadge,
   type ShapeResolver,
 } from '@webgme-viz/svg-shapes';
@@ -156,7 +158,13 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
       </style>
     `;
 
-    this.svg = svgEl('svg', { class: 'canvas-root', xmlns: SVG_NS });
+    this.svg = svgEl('svg', {
+      class: 'canvas-root',
+      xmlns: SVG_NS,
+      role: 'application',
+      'aria-label': 'WebGME Diagram Canvas',
+      tabindex: '0',
+    });
     this.buildDefs();
 
     // Background grid rect
@@ -341,10 +349,50 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
     this.detach();
   }
 
-  /** One-line pristine SVG export of the entire scene (ModelEditor or MetaEditor). */
-  exportSvg(): string {
-    const serializer = new XMLSerializer();
-    return serializer.serializeToString(this.svg);
+  /**
+   * One-line pristine SVG export of the entire scene (ModelEditor or MetaEditor).
+   * Defaults to tightly framed, print-ready standalone SVG with markers and jump-crossings.
+   */
+  exportSvg(options?: ExportSvgOptions): string {
+    if (!this.engine) {
+      const serializer = new XMLSerializer();
+      return serializer.serializeToString(this.svg);
+    }
+    const nodes = this.engine.getNodes();
+    const edges = this.engine.getEdges();
+    const routeMap = new Map<string, Point[]>();
+    for (const edge of edges) {
+      if (edge.routedPoints && edge.routedPoints.length >= 2) {
+        routeMap.set(edge.id, edge.routedPoints);
+      }
+    }
+    const crossings = computeSegmentCrossings(routeMap);
+
+    return exportSceneToSvg(nodes, edges, {
+      shapeResolver: this.shapeResolver,
+      buildEdgePath: (edge, pts) =>
+        pointsToSvgPath(pts, {
+          bezier: edge.style?.lineType === 'bezier',
+          cornerRadius: edge.style?.cornerRadius ?? (edge.style?.lineType === 'orthogonal' ? 5 : 0),
+          crossings: edge.style?.jumpCrossings ? crossings.get(edge.id) : undefined,
+        }),
+      ...options,
+    });
+  }
+
+  /** Opens a clean print-ready SVG document in a print window. */
+  printSvg(options?: ExportSvgOptions): void {
+    const svgMarkup = this.exportSvg({ embedPrintStyles: true, ...options });
+    const win = window.open('', '_blank', 'noopener,noreferrer');
+    if (!win) return;
+    win.document.write(
+      `<!doctype html><html><head><title>${escapeXml(options?.title ?? 'WebGME Diagram')}</title>` +
+        `<style>html,body{margin:0;padding:12px;background:#fff;display:flex;justify-content:center;}` +
+        `svg{max-width:100%;height:auto;}</style></head><body>${svgMarkup}</body></html>`,
+    );
+    win.document.close();
+    win.focus();
+    win.print();
   }
 
   private getScreenPoint(ev: { clientX: number; clientY: number }): Point {
@@ -1042,6 +1090,83 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement {
             },
           })),
         );
+      }
+    });
+
+    // ---- Keyboard Accessibility Shortcuts ----
+    this.svg.addEventListener('keydown', (ev) => {
+      if (!this.engine) return;
+      const mod = ev.ctrlKey || ev.metaKey;
+
+      if (ev.key === 'Escape') {
+        this.hideActionMenu();
+        this.engine.cancelConnectionDraft();
+        this.engine.clearSelection();
+        return;
+      }
+
+      if (mod && ev.key.toLowerCase() === 'a') {
+        ev.preventDefault();
+        this.engine.setSelection(
+          this.engine.getNodes().map((n) => n.id),
+          this.engine.getEdges().map((e) => e.id),
+        );
+        return;
+      }
+
+      if ((ev.key === 'Delete' || ev.key === 'Backspace') && !this.engine.readOnly) {
+        const sel = this.engine.getSelection();
+        if (sel.nodeIds.length > 0 || sel.edgeIds.length > 0) {
+          ev.preventDefault();
+          this.engine.dispatchIntent({
+            type: 'deleteSelection',
+            nodeIds: sel.nodeIds,
+            edgeIds: sel.edgeIds,
+          });
+        }
+        return;
+      }
+
+      if (ev.key === '+' || ev.key === '=') {
+        ev.preventDefault();
+        const vp = this.engine.getViewport();
+        this.engine.setViewport({ scale: vp.scale * 1.15 });
+        return;
+      }
+      if (ev.key === '-' || ev.key === '_') {
+        ev.preventDefault();
+        const vp = this.engine.getViewport();
+        this.engine.setViewport({ scale: vp.scale / 1.15 });
+        return;
+      }
+      if (ev.key === '0' && mod) {
+        ev.preventDefault();
+        this.engine.setViewport({ tx: 0, ty: 0, scale: 1 });
+        return;
+      }
+
+      const step = ev.shiftKey ? this.engine.gridSize * 5 : this.engine.gridSize;
+      const deltas: Record<string, Point> = {
+        ArrowUp: { x: 0, y: -step },
+        ArrowDown: { x: 0, y: step },
+        ArrowLeft: { x: -step, y: 0 },
+        ArrowRight: { x: step, y: 0 },
+      };
+      const delta = deltas[ev.key];
+      if (delta) {
+        ev.preventDefault();
+        const sel = this.engine.getSelection();
+        if (sel.nodeIds.length > 0 && !this.engine.readOnly) {
+          const moves = sel.nodeIds
+            .map((id) => this.engine!.getNode(id))
+            .filter((n): n is SceneNode => Boolean(n))
+            .map((n) => ({ id: n.id, x: n.x + delta.x, y: n.y + delta.y }));
+          if (moves.length > 0) {
+            this.engine.dispatchIntent({ type: 'moveNodes', moves });
+          }
+        } else {
+          this.engine.panBy(-delta.x, -delta.y);
+        }
       }
     });
   }
