@@ -273,16 +273,23 @@ export class MetaSheetScope implements INodeScope {
 
   resolvePatterns(ctx: ScopeContext, client: GmeClientLike): TerritoryPatterns {
     const rootId = this.getRootId(ctx);
-    const patterns: TerritoryPatterns = { [rootId]: { children: 0 } };
     const rootNode = client.getNode(rootId);
-    if (!rootNode) return patterns; // Stage 1: wait for ROOT / library root to load
-
-    // Stage 2: expand patterns to every member of the active MetaSheet
-    const activeSheetId = this.getActiveSheetId(ctx, client);
-    for (const memberId of rootNode.getMemberIds?.(activeSheetId) ?? []) {
-      patterns[memberId] = { children: 0 };
+    if (!rootNode) {
+      return {
+        [rootId]: {
+          children: 0,
+          sets: ctx.activeTabId ? { [ctx.activeTabId]: 0 } : 0,
+        },
+      };
     }
-    return patterns;
+
+    const activeSheetId = this.getActiveSheetId(ctx, client);
+    return {
+      [rootId]: {
+        children: 0,
+        sets: { [activeSheetId]: 0 },
+      },
+    };
   }
 
   project(

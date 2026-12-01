@@ -16,8 +16,11 @@ export interface TerritoryEvent {
   etype: TerritoryEventType;
 }
 
+export type TerritorySetsRule = number | Record<string, number>;
+
 export interface TerritoryRule {
   children: number;
+  sets?: TerritorySetsRule;
   [extraKey: string]: unknown;
 }
 

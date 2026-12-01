@@ -199,4 +199,35 @@ describe('MetaEditor on a live webgme server', () => {
     const state = await live.exportJson(r.id);
     expect(Object.keys(findByName(state, 'Signal')!.pointer_meta!).sort()).toEqual(['dstPort']);
   });
+
+  it('loads a MetaSheet in 1 updateTerritory call using declarative sets patterns (PR #379)', async () => {
+    const r = await live.run((page) =>
+      page.evaluate(async () => {
+        const { open, fork, viz, waitFor } = window.live;
+        const seed = await open('guest+SignalFlow');
+        const id = await fork(seed, 'guest+SignalFlow', 'SingleStageSets');
+        const client = await open(id);
+        const calls: unknown[] = [];
+        const origUpdate = client.updateTerritory.bind(client);
+        client.updateTerritory = (guid: string, patterns: unknown) => {
+          calls.push(patterns);
+          return origUpdate(guid, patterns);
+        };
+
+        const visualizer = new viz.visualizer.WebGMEVisualizer({
+          client,
+          flavor: viz.flavorMeta.createMetaEditorFlavor(),
+          initialContext: { activeObjectId: '', activeTabId: 'MetaAspectSet_blocks' },
+        });
+        visualizer.start();
+        await waitFor(() => visualizer.engine.getNodes().length === 5, '5 blocks in 1 territory call', 15000);
+        const nodes = visualizer.engine.getNodes().map((n) => n.displayName).sort();
+        visualizer.destroy();
+        client.updateTerritory = origUpdate;
+        return { calls, nodes };
+      }),
+    );
+    expect(r.calls).toEqual([{ '': { children: 0, sets: { MetaAspectSet_blocks: 0 } } }]);
+    expect(r.nodes).toEqual(['Component', 'Gain', 'Sink', 'Source', 'System']);
+  });
 });

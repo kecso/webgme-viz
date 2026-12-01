@@ -7,6 +7,8 @@ import {
   type GmeClientLike,
   type TerritoryEvent,
   type TerritoryPatterns,
+  type TerritoryRule,
+  type TerritorySetsRule,
 } from './gme-client.js';
 import type { INodeScope, IShapePatternContributor, ScopeContext } from './scope.js';
 
@@ -27,9 +29,58 @@ export interface TerritoryControllerOptions {
   onBatchReady: (payload: TerritoryUpdatePayload) => void;
 }
 
+function cloneSetsRule(sets?: TerritorySetsRule): TerritorySetsRule | undefined {
+  if (typeof sets === 'number') return sets;
+  if (sets && typeof sets === 'object') return { ...sets };
+  return undefined;
+}
+
+function cloneRule(rule: TerritoryRule): TerritoryRule {
+  const clonedSets = cloneSetsRule(rule.sets);
+  return clonedSets !== undefined ? { ...rule, sets: clonedSets } : { ...rule };
+}
+
+function mergeSetsRule(
+  a?: TerritorySetsRule,
+  b?: TerritorySetsRule,
+): TerritorySetsRule | undefined {
+  if (a === undefined) return cloneSetsRule(b);
+  if (b === undefined) return cloneSetsRule(a);
+  if (typeof a === 'number' && typeof b === 'number') {
+    return Math.max(a, b);
+  }
+  if (typeof a === 'number' && typeof b === 'object') {
+    return Math.max(a, ...Object.values(b));
+  }
+  if (typeof a === 'object' && typeof b === 'number') {
+    return Math.max(b, ...Object.values(a));
+  }
+  const merged: Record<string, number> = { ...(a as Record<string, number>) };
+  for (const [setName, depth] of Object.entries(b as Record<string, number>)) {
+    const prev = merged[setName];
+    merged[setName] = prev === undefined ? depth : Math.max(prev, depth);
+  }
+  return merged;
+}
+
+function sortPlainValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(sortPlainValue);
+  }
+  if (value && typeof value === 'object') {
+    const obj = value as Record<string, unknown>;
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(obj).sort()) {
+      sorted[key] = sortPlainValue(obj[key]);
+    }
+    return sorted;
+  }
+  return value;
+}
+
 /**
  * Merges two WebGME territory pattern maps, taking the maximum `children` depth
- * when both maps reference the same node ID.
+ * and `sets` depths when both maps reference the same node ID.
  */
 export function mergeTerritoryPatterns(
   base: TerritoryPatterns,
@@ -37,35 +88,33 @@ export function mergeTerritoryPatterns(
 ): TerritoryPatterns {
   const merged: TerritoryPatterns = {};
   for (const [id, rule] of Object.entries(base)) {
-    merged[id] = { ...rule };
+    merged[id] = cloneRule(rule);
   }
   if (!extra) return merged;
   for (const [id, rule] of Object.entries(extra)) {
     const existing = merged[id];
     if (!existing) {
-      merged[id] = { ...rule };
+      merged[id] = cloneRule(rule);
     } else {
-      merged[id] = {
+      const mergedSets = mergeSetsRule(existing.sets, rule.sets);
+      const nextRule: TerritoryRule = {
         ...existing,
         ...rule,
         children: Math.max(existing.children ?? 0, rule.children ?? 0),
       };
+      if (mergedSets !== undefined) {
+        nextRule.sets = mergedSets;
+      } else {
+        delete nextRule.sets;
+      }
+      merged[id] = nextRule;
     }
   }
   return merged;
 }
 
 function canonicalizePatterns(patterns: TerritoryPatterns): string {
-  const keys = Object.keys(patterns).sort();
-  const normalized: Record<string, unknown> = {};
-  for (const k of keys) {
-    const rule = patterns[k]!;
-    const ruleKeys = Object.keys(rule).sort();
-    const sortedRule: Record<string, unknown> = {};
-    for (const rk of ruleKeys) sortedRule[rk] = rule[rk];
-    normalized[k] = sortedRule;
-  }
-  return JSON.stringify(normalized);
+  return JSON.stringify(sortPlainValue(patterns));
 }
 
 /**

@@ -74,20 +74,38 @@ class MockGmeClient implements GmeClientLike {
     const cb = this.callbacks.get(territoryId);
     if (!cb) return;
     const events: TerritoryEvent[] = [];
-    for (const [rootId, rule] of Object.entries(patterns)) {
+    const seen = new Set<string>();
+    const visit = (rootId: string, rule: { children?: number; sets?: number | Record<string, number> }) => {
       const node = this.nodes.get(rootId);
-      if (node) {
+      if (!node) return;
+      if (!seen.has(rootId)) {
+        seen.add(rootId);
         this.loadedInClient.add(rootId);
         events.push({ eid: rootId, etype: TERRITORY_EVENT_LOAD });
-        if ((rule.children ?? 0) >= 1) {
-          for (const cid of node.getChildrenIds()) {
-            if (this.nodes.has(cid)) {
-              this.loadedInClient.add(cid);
-              events.push({ eid: cid, etype: TERRITORY_EVENT_LOAD });
+      }
+      if ((rule.children ?? 0) >= 1) {
+        for (const cid of node.getChildrenIds()) {
+          visit(cid, { children: (rule.children ?? 0) - 1 });
+        }
+      }
+      if (typeof rule.sets === 'number' && rule.sets >= 0) {
+        for (const setName of node.getSetNames?.() ?? []) {
+          for (const memberId of node.getMemberIds?.(setName) ?? []) {
+            visit(memberId, { children: rule.sets });
+          }
+        }
+      } else if (rule.sets && typeof rule.sets === 'object') {
+        for (const [setName, depth] of Object.entries(rule.sets)) {
+          if (typeof depth === 'number' && depth >= 0) {
+            for (const memberId of node.getMemberIds?.(setName) ?? []) {
+              visit(memberId, { children: depth });
             }
           }
         }
       }
+    };
+    for (const [rootId, rule] of Object.entries(patterns)) {
+      visit(rootId, rule);
     }
     events.push({ eid: null, etype: TERRITORY_EVENT_COMPLETE });
     cb(events);
@@ -821,5 +839,67 @@ describe('@webgme-viz/visualizer: TerritoryController & Pluggable INodeScope', (
     expect(await viz.invokeAction('decl:edit-node', { nodeId: '/n1' })).toBe(false);
     viz.setDefaultModalHandler(null);
     viz.destroy();
+  });
+
+  it('merges sets rules immutably, canonicalizes nested set keys, and loads sets in a single stage', async () => {
+    const baseRule = { '/v1': { children: 0, sets: { exposed: 1, extra: 0 } } };
+    const mergedNamed = mergeTerritoryPatterns(baseRule, {
+      '/v1': { children: 1, sets: { exposed: 0, refs: 2 } },
+    });
+    expect(mergedNamed).toEqual({
+      '/v1': { children: 1, sets: { exposed: 1, extra: 0, refs: 2 } },
+    });
+    // Mutating merged output must not mutate caller input
+    expect(baseRule['/v1'].sets).toEqual({ exposed: 1, extra: 0 });
+
+    expect(mergeTerritoryPatterns({ '/v': { children: 0, sets: 0 } }, { '/v': { children: 0, sets: 2 } })).toEqual({
+      '/v': { children: 0, sets: 2 },
+    });
+    expect(
+      mergeTerritoryPatterns({ '/v': { children: 0, sets: 1 } }, { '/v': { children: 0, sets: { a: 3 } } }),
+    ).toEqual({ '/v': { children: 0, sets: 3 } });
+    expect(
+      mergeTerritoryPatterns({ '/v': { children: 0, sets: { a: 0 } } }, { '/v': { children: 0, sets: 2 } }),
+    ).toEqual({ '/v': { children: 0, sets: 2 } });
+
+    const client = new MockGmeClient();
+    client.put(createMockNode('/view', { name: 'View', sets: { exposed: ['/m1'] } }));
+    client.put(createMockNode('/m1', { name: 'Member1', children: ['/p1'] }));
+    client.put(createMockNode('/p1', { parentId: '/m1', name: 'Port1' }));
+
+    let flippedOrder = false;
+    const batches: number[] = [];
+    const scope: INodeScope = {
+      id: 'set-scope',
+      resolvePatterns: () => ({
+        '/view': {
+          children: 0,
+          sets: flippedOrder ? { b: 0, exposed: 1 } : { exposed: 1, b: 0 },
+        },
+      }),
+      project: () => ({ nodes: [], edges: [] }),
+      applyIntent: () => {},
+    };
+
+    const ctrl = new TerritoryController(
+      client,
+      scope,
+      { activeObjectId: '/view', activeTabId: null },
+      { onBatchReady: (p) => batches.push(p.loadedIds.size) },
+    );
+
+    ctrl.start();
+    await Promise.resolve();
+    expect(client.updateLog).toHaveLength(1);
+    expect(batches).toEqual([3]);
+    expect(Array.from(ctrl.getLoadedIds()).sort()).toEqual(['/m1', '/p1', '/view']);
+
+    // Key-order-only change inside `sets` canonicalizes identically -> zero extra updateTerritory
+    flippedOrder = true;
+    ctrl.refreshPatterns();
+    await Promise.resolve();
+    expect(client.updateLog).toHaveLength(1);
+
+    ctrl.destroy();
   });
 });

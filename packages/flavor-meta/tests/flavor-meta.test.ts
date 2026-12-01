@@ -103,10 +103,32 @@ class MockMetaClient implements GmeClientLike {
     const cb = this.callbacks.get(id);
     if (!cb) return;
     const events: TerritoryEvent[] = [];
-    for (const nodeId of Object.keys(patterns)) {
-      if (this.nodes.has(nodeId)) {
+    const seen = new Set<string>();
+    const loadNode = (nodeId: string) => {
+      if (this.nodes.has(nodeId) && !seen.has(nodeId)) {
+        seen.add(nodeId);
         this.loaded.add(nodeId);
         events.push({ eid: nodeId, etype: TERRITORY_EVENT_LOAD });
+      }
+    };
+    for (const [nodeId, rule] of Object.entries(patterns)) {
+      const node = this.nodes.get(nodeId);
+      if (!node) continue;
+      loadNode(nodeId);
+      if (typeof rule.sets === 'number' && rule.sets >= 0) {
+        for (const setName of Object.keys(node.sets)) {
+          for (const memberId of node.sets[setName] ?? []) {
+            loadNode(memberId);
+          }
+        }
+      } else if (rule.sets && typeof rule.sets === 'object') {
+        for (const [setName, depth] of Object.entries(rule.sets)) {
+          if (typeof depth === 'number' && depth >= 0) {
+            for (const memberId of node.sets[setName] ?? []) {
+              loadNode(memberId);
+            }
+          }
+        }
       }
     }
     events.push({ eid: null, etype: TERRITORY_EVENT_COMPLETE });
@@ -436,11 +458,14 @@ describe('@webgme-viz/flavor-meta: MetaSheetScope (2-Stage Territory, Projection
     const client = new MockMetaClient();
     seedMetaModel(client);
 
-    // Stage 1 before ROOT is loaded only requests ROOT
+    // Cold load before ROOT is loaded uses declarative set-following patterns
     const emptyClient = new MockMetaClient();
     const scopeOnly = new MetaSheetScope();
     expect(scopeOnly.resolvePatterns({ activeObjectId: '', activeTabId: null }, emptyClient)).toEqual({
-      '': { children: 0 },
+      '': { children: 0, sets: 0 },
+    });
+    expect(scopeOnly.resolvePatterns({ activeObjectId: '', activeTabId: 'Sheet1' }, emptyClient)).toEqual({
+      '': { children: 0, sets: { Sheet1: 0 } },
     });
     expect(
       scopeOnly.project({ activeObjectId: '', activeTabId: null }, emptyClient, new Set()).nodes,

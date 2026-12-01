@@ -21,7 +21,7 @@
     "@types/node": "^22.10.0",
     "esbuild": "^0.25.12",
     "puppeteer-core": "^23.11.1",
-    "webgme-engine": "2.32.1",
+    "webgme-engine": "github:webgme/webgme-engine#77c935e43c096a2fe6410186d8e095c7df6d8b16",
     "webgme-json-importer": "1.4.1",
     "@webgme-viz/app": "workspace:*",
     "@webgme-viz/part-browser": "workspace:*",
