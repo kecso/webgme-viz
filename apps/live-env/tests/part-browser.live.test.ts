@@ -25,11 +25,13 @@ describe('Part Browser on a live webgme server', () => {
         viz.partBrowser.definePartBrowserElement();
         const el = document.createElement('gme-part-browser') as HTMLElement & {
           attachVisualizer(v: unknown): void;
+          getPreviewCache(): { getStats(): { size: number; hits: number; misses: number; warmRuns: number } };
         };
         el.setAttribute('auto-wire', 'false');
         document.body.appendChild(el);
         el.attachVisualizer(visualizer);
         await sleep(100);
+        const statsAfterAttach = el.getPreviewCache().getStats();
 
         const rows = () => [...el.shadowRoot!.querySelectorAll<HTMLElement>('.pb-item')];
         const describeRows = () =>
@@ -47,10 +49,12 @@ describe('Part Browser on a live webgme server', () => {
         const gridIsGrid = el.shadowRoot!.querySelector('.pb-list')!.classList.contains('pb-grid');
         const gridCount = rows().length;
         (el.shadowRoot!.querySelector('button[aria-label="List view"]') as HTMLElement).click();
+        await sleep(50);
+        const statsAfterToggle = el.getPreviewCache().getStats();
 
         el.remove();
         visualizer.destroy();
-        return { list, listIsGrid, gridIsGrid, gridCount };
+        return { list, listIsGrid, gridIsGrid, gridCount, statsAfterAttach, statsAfterToggle };
       }),
     );
     // Component is abstract and Signal is a connection: both hidden by default
@@ -64,6 +68,12 @@ describe('Part Browser on a live webgme server', () => {
     expect(r.listIsGrid).toBe(false);
     expect(r.gridIsGrid).toBe(true);
     expect(r.gridCount).toBe(3);
+    // All META nodes were eagerly pre-warmed on attach, and toggling list/grid served 100% cache hits
+    expect(r.statsAfterAttach.warmRuns).toBeGreaterThanOrEqual(1);
+    expect(r.statsAfterAttach.size).toBeGreaterThanOrEqual(5);
+    expect(r.statsAfterAttach.hits).toBeGreaterThanOrEqual(3);
+    expect(r.statsAfterToggle.misses).toBe(r.statsAfterAttach.misses);
+    expect(r.statsAfterToggle.hits).toBeGreaterThan(r.statsAfterAttach.hits);
   });
 
   it('creates an instance on click, from the keyboard and by drag payload; the server stores them', async () => {

@@ -1,5 +1,5 @@
-import type { Point } from '@webgme-viz/diagram-core';
-import type { GmeClientLike } from './gme-client.js';
+import type { Point, PortChildInput, PortLayoutRules, SceneNode } from '@webgme-viz/diagram-core';
+import type { GmeClientLike, GmeNodeLike } from './gme-client.js';
 import type {
   FlavorActionDescriptor,
   FlavorActionSurface,
@@ -74,6 +74,44 @@ export function createPropertiesAction(
 
 export type PartBrowserMode = 'panel' | 'popup';
 
+/**
+ * Optional internal structure of a META prototype node (default ports, nested
+ * child elements, or template data) used when rendering part previews.
+ *
+ * Ports and nested structures are NOT extracted by default so simple parts
+ * incur zero extra work, while leaving the door open for DSMLs whose META
+ * nodes define default ports or composite internal structures.
+ */
+export interface PartPreviewStructure {
+  /** Prototype port children of the META node, solved through the shape port pipeline. */
+  readonly ports?: readonly PortChildInput[];
+  /** Optional port layout rules used when solving `ports`. */
+  readonly portLayoutRules?: PortLayoutRules;
+  /**
+   * Optional nested child elements inside the META prototype, exposed to shape
+   * templates via `ctx.children()` (`SceneNode.data.children`) and to `renderPreview`.
+   */
+  readonly children?: readonly SceneNode[];
+  /** Optional extra data merged into the preview `SceneNode.data` bag. */
+  readonly data?: Record<string, unknown>;
+  /**
+   * Optional explicit cache fingerprint for this structure. When omitted, the
+   * preview cache derives a stable fingerprint from `ports`, `children`, and `data`.
+   */
+  readonly cacheKey?: string;
+}
+
+/**
+ * Lightweight structural contract for a Part Browser SVG preview cache
+ * (`PartPreviewCache` in `@webgme-viz/part-browser`), keeping `@webgme-viz/visualizer`
+ * decoupled from `@webgme-viz/part-browser`.
+ */
+export interface PartPreviewCacheLike {
+  readonly size: number;
+  clear(): void;
+  invalidate(id?: string): void;
+}
+
 export interface PartBrowserItem {
   readonly id: string;
   readonly name: string;
@@ -93,6 +131,8 @@ export interface PartBrowserItem {
   readonly disabledReason?: string;
   /** Library namespace of the meta type (`''` / undefined for project types) */
   readonly namespace?: string;
+  /** Optional internal structure (prototype ports / nested children) carried directly on the item */
+  readonly structure?: PartPreviewStructure;
 }
 
 /** `PartBrowserConfig.libraryFilter` value showing every type (classic PartBrowser "ALL") */
@@ -139,7 +179,30 @@ export interface PartBrowserConfig {
    */
   readonly shapeResolver?: PartBrowserShapeResolverLike;
   /** Full control: return SVG markup for a part (sanitized), or `null` for the default rendering */
-  readonly renderPreview?: (item: PartBrowserItem) => string | null;
+  readonly renderPreview?: (
+    item: PartBrowserItem,
+    structure?: PartPreviewStructure | null,
+  ) => string | null;
+  /**
+   * Optional hook inspecting a META node (and client) to extract its internal structure
+   * (prototype ports, nested children, or template data) for preview rendering and caching.
+   * Omitted by default — only the part's own shape is rendered unless supplied.
+   */
+  readonly resolveStructure?: (
+    item: PartBrowserItem,
+    node: GmeNodeLike | null,
+    client: GmeClientLike | null,
+  ) => PartPreviewStructure | null | undefined;
+  /**
+   * Cache rendered SVG previews across re-renders and pre-warm them from all loaded META nodes
+   * when a project/client attaches (default `true`). Set `false` to disable caching.
+   */
+  readonly cachePreviews?: boolean;
+  /**
+   * Optional shared `PartPreviewCache` instance (e.g. pre-warmed right after project load or
+   * shared across multiple Part Browser widgets). When omitted, `<gme-part-browser>` owns its own cache.
+   */
+  readonly previewCache?: PartPreviewCacheLike;
   /** Optional custom context-driven resolver overriding automatic valid-children discovery */
   readonly resolveItems?: (
     ctx: ScopeContext,

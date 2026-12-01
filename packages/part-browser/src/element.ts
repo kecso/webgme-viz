@@ -19,11 +19,15 @@ import {
   resolvePartBrowserItems,
 } from './core.js';
 import {
-  DEFAULT_PREVIEW_NODE_SIZE,
-  getPreviewSize,
-  renderPartPreviewTree,
+  renderPartPreview,
   resolvePreviewShapeResolver,
+  type RenderedPartPreview,
 } from './preview.js';
+import {
+  PartPreviewCache,
+  type CachedPartPreview,
+  type WarmPartPreviewResult,
+} from './preview-cache.js';
 
 const BaseHTMLElement = (
   typeof HTMLElement !== 'undefined' ? HTMLElement : class {}
@@ -56,6 +60,11 @@ export class GmePartBrowserElement extends BaseHTMLElement {
   private subscribedResolver: ShapeResolver | null = null;
   private unsubShapeLoaded: (() => void) | null = null;
   private shapeRenderQueued = false;
+  private readonly ownedCache = new PartPreviewCache();
+  private readonly mountedSvgCache = new WeakMap<CachedPartPreview, SVGElement>();
+  private lastWarmedClient: GmeClientLike | null = null;
+  private lastWarmedSessionKey: string | null = null;
+  private warmedResolvers = new WeakSet<ShapeResolver>();
   private clickCreateCount = 0;
   private isOpen = false;
   private pendingWorldPos: Point | undefined;
@@ -290,9 +299,80 @@ export class GmePartBrowserElement extends BaseHTMLElement {
     this.unsubShapeLoaded?.();
     this.unsubShapeLoaded = null;
     this.subscribedResolver = null;
+    this.ownedCache.dispose();
+    this.lastWarmedClient = null;
+    this.lastWarmedSessionKey = null;
+    this.warmedResolvers = new WeakSet();
     if (this.keydownHandler) {
       window.removeEventListener('keydown', this.keydownHandler);
       this.keydownHandler = null;
+    }
+  }
+
+  private currentSessionKey(): string | null {
+    if (!this.workspace) return null;
+    const st = this.workspace.getState();
+    return `${st.projectId ?? ''}\0${st.branchName ?? ''}\0${st.commitHash ?? ''}`;
+  }
+
+  private resolveActiveCache(config: PartBrowserConfig = this.getEffectiveConfig()): PartPreviewCache {
+    return config.previewCache instanceof PartPreviewCache ? config.previewCache : this.ownedCache;
+  }
+
+  /** Returns the active `PartPreviewCache` (either `config.previewCache` or this element's own cache). */
+  getPreviewCache(): PartPreviewCache {
+    return this.resolveActiveCache();
+  }
+
+  /**
+   * Eagerly renders and caches SVG previews for every loaded META node on the attached client.
+   * Called automatically after project/branch load and editor attachment when `cachePreviews !== false`.
+   */
+  warmPreviews(): WarmPartPreviewResult {
+    const config = this.getEffectiveConfig();
+    if (!this.client || !this.previewsEnabled() || config.cachePreviews === false) {
+      return { total: 0, rendered: 0, hits: 0, failed: 0 };
+    }
+    const resolver = resolvePreviewShapeResolver(config);
+    this.watchShapeResolver(resolver);
+    const cache = this.resolveActiveCache(config);
+    const sessionKey = this.currentSessionKey();
+    const res = cache.warmFromClient(this.client, {
+      config,
+      context: this.getEffectiveContext(),
+      resolver,
+      sessionKey,
+    });
+    this.lastWarmedClient = this.client;
+    this.lastWarmedSessionKey = sessionKey;
+    this.warmedResolvers.add(resolver);
+    return res;
+  }
+
+  /** Invalidates a single part preview (or the entire cache when `id` is omitted) and re-renders if visible. */
+  invalidatePreviews(id?: string): void {
+    this.resolveActiveCache().invalidate(id);
+    if (id === undefined) {
+      this.warmedResolvers = new WeakSet();
+    }
+    if (this._mode === 'panel' || this.isOpen) {
+      this.render();
+    }
+  }
+
+  /** Pre-warms the cache once per `(client, sessionKey, resolver)` tuple without repeating work on unrelated updates. */
+  private maybeWarmPreviews(): void {
+    const config = this.getEffectiveConfig();
+    if (!this.client || !this.previewsEnabled() || config.cachePreviews === false) return;
+    const sessionKey = this.currentSessionKey();
+    const resolver = resolvePreviewShapeResolver(config);
+    const sessionChanged =
+      this.client !== this.lastWarmedClient || sessionKey !== this.lastWarmedSessionKey;
+    if (sessionChanged) {
+      this.warmedResolvers = new WeakSet();
+    }
+    if (sessionChanged || !this.warmedResolvers.has(resolver)) {
+      this.warmPreviews();
     }
   }
 
@@ -307,11 +387,18 @@ export class GmePartBrowserElement extends BaseHTMLElement {
         if (this.visualizer !== active.visualizer) {
           this.attachVisualizer(active.visualizer);
         } else {
-          this.render();
+          const c = ws.getClient();
+          if (c && c !== this.client) this.client = c;
+          this.maybeWarmPreviews();
+          if (this._mode === 'panel' || this.isOpen) this.render();
         }
       } else {
         const c = ws.getClient();
-        if (c !== this.client) this.setClient(c);
+        if (c !== this.client) {
+          this.setClient(c);
+        } else {
+          this.maybeWarmPreviews();
+        }
       }
     };
 
@@ -373,11 +460,20 @@ export class GmePartBrowserElement extends BaseHTMLElement {
 
   set config(value: PartBrowserConfig) {
     this._config = { ...value };
+    this.maybeWarmPreviews();
     this.render();
   }
 
   setClient(client: GmeClientLike | null): void {
     this.client = client;
+    if (!client) {
+      this.ownedCache.syncSession(null, null);
+      this.lastWarmedClient = null;
+      this.lastWarmedSessionKey = null;
+      this.warmedResolvers = new WeakSet();
+    } else {
+      this.maybeWarmPreviews();
+    }
     this.render();
   }
 
@@ -385,6 +481,7 @@ export class GmePartBrowserElement extends BaseHTMLElement {
     this.detachVisualizer();
     this.visualizer = visualizer;
     this.client = visualizer.getClient();
+    this.maybeWarmPreviews();
     this.unsubs.push(
       visualizer.engine.on('sceneChange', () => {
         if (this._mode === 'panel' || this.isOpen) this.render();
@@ -617,24 +714,49 @@ export class GmePartBrowserElement extends BaseHTMLElement {
     return swatch;
   }
 
+  private mountPreviewSvg(preview: RenderedPartPreview): SVGElement {
+    const svgEl = mountSvgVNode(preview.tree, document);
+    if (!svgEl.getAttribute('viewBox')) {
+      svgEl.setAttribute('viewBox', `0 0 ${preview.size.w} ${preview.size.h}`);
+    }
+    svgEl.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+    svgEl.removeAttribute('width');
+    svgEl.removeAttribute('height');
+    svgEl.setAttribute('aria-hidden', 'true');
+    return svgEl;
+  }
+
   /** The part drawn like an instance on the canvas, scaled into the thumbnail box; `null` on failure. */
   private createPreviewElement(
     item: PartBrowserItem,
     config: PartBrowserConfig,
     resolver: ShapeResolver,
   ): HTMLElement | null {
-    const tree = renderPartPreviewTree(item, config, resolver);
-    if (!tree) return null;
+    let svgEl: SVGElement;
+    if (config.cachePreviews !== false) {
+      const cache = this.resolveActiveCache(config);
+      const entry = cache.getOrRender(item, {
+        config,
+        resolver,
+        client: this.client,
+      });
+      if (!entry.preview) return null;
+      let templateEl = this.mountedSvgCache.get(entry);
+      if (!templateEl) {
+        templateEl = this.mountPreviewSvg(entry.preview);
+        this.mountedSvgCache.set(entry, templateEl);
+      }
+      svgEl = templateEl.cloneNode(true) as SVGElement;
+    } else {
+      const node = this.client?.getNode(item.id) ?? null;
+      const structure = config.resolveStructure?.(item, node, this.client) ?? item.structure ?? null;
+      const rendered = renderPartPreview(item, config, resolver, structure);
+      if (!rendered) return null;
+      svgEl = this.mountPreviewSvg(rendered);
+    }
     const box = document.createElement('div');
     box.className = 'pb-preview';
     box.dataset['preview'] = 'svg';
-    const svgEl = mountSvgVNode(tree, document);
-    const size = getPreviewSize(tree, config.previewNodeSize ?? DEFAULT_PREVIEW_NODE_SIZE);
-    if (!svgEl.getAttribute('viewBox')) svgEl.setAttribute('viewBox', `0 0 ${size.w} ${size.h}`);
-    svgEl.setAttribute('preserveAspectRatio', 'xMidYMid meet');
-    svgEl.removeAttribute('width');
-    svgEl.removeAttribute('height');
-    svgEl.setAttribute('aria-hidden', 'true');
     box.appendChild(svgEl);
     return box;
   }

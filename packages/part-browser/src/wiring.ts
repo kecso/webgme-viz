@@ -8,6 +8,7 @@ import type {
   WebGMEVisualizer,
 } from '@webgme-viz/visualizer';
 import { definePartBrowserElement, type GmePartBrowserElement } from './element.js';
+import type { WarmPartPreviewResult } from './preview-cache.js';
 
 export interface PartBrowserElementLike {
   mode: PartBrowserMode;
@@ -18,6 +19,8 @@ export interface PartBrowserElementLike {
   openPopup(options?: { worldPos?: Point }): Promise<PartBrowserItem | null>;
   close(selected?: PartBrowserItem | null): void;
   render(): void;
+  warmPreviews?(): WarmPartPreviewResult;
+  invalidatePreviews?(id?: string): void;
 }
 
 export interface WirePartBrowserOptions {
@@ -42,6 +45,8 @@ export interface WiredPartBrowser {
   attachCanvas(canvas: ModalHostLike): () => void;
   openPopup(options?: { worldPos?: Point }): Promise<PartBrowserItem | null>;
   refresh(): void;
+  warmPreviews(): WarmPartPreviewResult;
+  invalidatePreviews(id?: string): void;
   dispose(): void;
 }
 
@@ -124,6 +129,12 @@ export function wirePartBrowser(options: WirePartBrowserOptions = {}): WiredPart
     },
     refresh() {
       element!.render();
+    },
+    warmPreviews() {
+      return element!.warmPreviews?.() ?? { total: 0, rendered: 0, hits: 0, failed: 0 };
+    },
+    invalidatePreviews(id) {
+      element!.invalidatePreviews?.(id);
     },
     dispose() {
       for (const u of [...canvasUnsubs]) u();

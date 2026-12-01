@@ -50,6 +50,7 @@ export function resolveAllMetaConcepts(client: GmeClientLike): PartBrowserItem[]
     if (id === '' || node.getRegistry('isMetaDocItem') === true || node.isLibraryRoot?.()) continue;
     const namespace = node.getNamespace?.() ?? '';
     const shortName = String(node.getAttribute('name') ?? id);
+    const rawSvg = node.getRegistry('SVGIcon');
     items.push({
       id,
       name: namespace ? (node.getFullyQualifiedName?.() ?? `${namespace}.${shortName}`) : shortName,
@@ -62,6 +63,8 @@ export function resolveAllMetaConcepts(client: GmeClientLike): PartBrowserItem[]
       isConnection: Boolean(node.isConnection?.()),
       color: node.getRegistry('color') as string | undefined,
       borderColor: node.getRegistry('borderColor') as string | undefined,
+      textColor: node.getRegistry('textColor') as string | undefined,
+      svgIcon: typeof rawSvg === 'string' && rawSvg.trim() ? rawSvg : undefined,
     });
   }
   return items;

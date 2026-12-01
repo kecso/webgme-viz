@@ -7,7 +7,10 @@ import {
   type PartBrowserConfig,
   type PartBrowserItem,
   type PartBrowserMode,
+  type PartPreviewCacheLike,
+  type PartPreviewStructure,
   type GmeClientLike,
+  type GmeNodeLike,
   type ScopeContext,
 } from '@webgme-viz/visualizer';
 
@@ -19,10 +22,49 @@ export {
   type PartBrowserConfig,
   type PartBrowserItem,
   type PartBrowserMode,
+  type PartPreviewCacheLike,
+  type PartPreviewStructure,
 };
 
 function stringOrUndefined(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value : undefined;
+}
+
+/**
+ * Builds a `PartBrowserItem` descriptor from a META `GmeNodeLike`.
+ * Shared between valid-children resolution and eager META preview cache warming
+ * so signatures match identically on first paint.
+ */
+export function buildPartBrowserItemFromNode(
+  id: string,
+  metaNode: GmeNodeLike | null,
+  options: { readonly disabled?: boolean; readonly disabledReason?: string } = {},
+): PartBrowserItem {
+  const namespace = metaNode?.getNamespace?.() ?? '';
+  const shortName = String(metaNode?.getAttribute('name') ?? id.split('/').pop() ?? id);
+  const name = namespace ? (metaNode?.getFullyQualifiedName?.() ?? `${namespace}.${shortName}`) : shortName;
+  const isAbstract = Boolean(metaNode?.isAbstract?.() || metaNode?.getRegistry('isAbstract') === true);
+  const isConnection = Boolean(metaNode?.isConnection?.());
+  const kind = isConnection ? 'Connections' : 'Elements';
+  return {
+    id,
+    name,
+    namespace,
+    category: namespace ? `${namespace} · ${kind}` : kind,
+    color: metaNode?.getRegistry('color') as string | undefined,
+    borderColor: metaNode?.getRegistry('borderColor') as string | undefined,
+    textColor: metaNode?.getRegistry('textColor') as string | undefined,
+    svgIcon: stringOrUndefined(metaNode?.getRegistry('SVGIcon')),
+    isAbstract,
+    isConnection,
+    ...(options.disabled
+      ? {
+          disabled: true,
+          disabledReason:
+            options.disabledReason ?? `The maximum number of ${shortName} children is reached`,
+        }
+      : {}),
+  };
 }
 
 /**
@@ -70,27 +112,7 @@ export function resolvePartBrowserItems(
       if (seen.has(id)) continue;
       seen.add(id);
       const metaNode = client.getNode(id);
-      const namespace = metaNode?.getNamespace?.() ?? '';
-      const shortName = String(metaNode?.getAttribute('name') ?? id.split('/').pop() ?? id);
-      const name = namespace ? (metaNode?.getFullyQualifiedName?.() ?? `${namespace}.${shortName}`) : shortName;
-      const isAbstract = Boolean(metaNode?.isAbstract?.() || metaNode?.getRegistry('isAbstract') === true);
-      const isConnection = Boolean(metaNode?.isConnection?.());
-      const kind = isConnection ? 'Connections' : 'Elements';
-      raw.push({
-        id,
-        name,
-        namespace,
-        category: namespace ? `${namespace} · ${kind}` : kind,
-        color: metaNode?.getRegistry('color') as string | undefined,
-        borderColor: metaNode?.getRegistry('borderColor') as string | undefined,
-        textColor: metaNode?.getRegistry('textColor') as string | undefined,
-        svgIcon: stringOrUndefined(metaNode?.getRegistry('SVGIcon')),
-        isAbstract,
-        isConnection,
-        ...(saturatedIds.has(id)
-          ? { disabled: true, disabledReason: `The maximum number of ${shortName} children is reached` }
-          : {}),
-      });
+      raw.push(buildPartBrowserItemFromNode(id, metaNode, { disabled: saturatedIds.has(id) }));
     }
   }
 
