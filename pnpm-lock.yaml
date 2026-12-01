@@ -47,6 +47,9 @@ importers:
       '@webgme-viz/object-browser':
         specifier: workspace:*
         version: link:../../packages/object-browser
+      '@webgme-viz/project-manager':
+        specifier: workspace:*
+        version: link:../../packages/project-manager
       '@webgme-viz/property-editor':
         specifier: workspace:*
         version: link:../../packages/property-editor
@@ -151,6 +154,12 @@ importers:
       '@webgme-viz/diagram-core':
         specifier: workspace:*
         version: link:../diagram-core
+      '@webgme-viz/visualizer':
+        specifier: workspace:*
+        version: link:../visualizer
+
+  packages/project-manager:
+    dependencies:
       '@webgme-viz/visualizer':
         specifier: workspace:*
         version: link:../visualizer

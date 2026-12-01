@@ -13,6 +13,8 @@ export interface GmeWorkspaceState {
   readonly status: GmeConnectionStatus;
   readonly projectId: string | null;
   readonly branchName: string | null;
+  /** Commit being viewed read-only (classic `selectCommit`), or the branch head when known */
+  readonly commitHash: string | null;
   readonly activeObjectId: string | null;
   readonly activeEditorId: string | null;
   readonly selectionNodeIds: readonly string[];
@@ -92,6 +94,7 @@ export class GmeWorkspaceStore {
     status: 'disconnected',
     projectId: null,
     branchName: null,
+    commitHash: null,
     activeObjectId: null,
     activeEditorId: null,
     selectionNodeIds: [],
@@ -121,6 +124,28 @@ export class GmeWorkspaceStore {
     });
   }
 
+  /**
+   * Updates the open project / branch / commit of the current session without
+   * replacing the client (e.g. after an in-place `selectProject`, `selectBranch`
+   * or read-only `selectCommit` on a live WebGME client). `readOnly` is
+   * recomputed from the client unless given explicitly.
+   */
+  setSession(session: {
+    projectId?: string | null;
+    branchName?: string | null;
+    commitHash?: string | null;
+    readOnly?: boolean;
+  }): void {
+    const patch: { -readonly [K in keyof GmeWorkspaceState]?: GmeWorkspaceState[K] } = {};
+    if (session.projectId !== undefined) patch.projectId = session.projectId;
+    if (session.branchName !== undefined) patch.branchName = session.branchName;
+    if (session.commitHash !== undefined) patch.commitHash = session.commitHash;
+    patch.readOnly =
+      session.readOnly ??
+      Boolean(this.client?.isProjectReadOnly?.() || this.client?.isCommitReadOnly?.());
+    this.updateState(patch);
+  }
+
   async connect(
     connector: GmeClientConnector,
     options: GmeClientConnectOptions = {},
@@ -130,6 +155,7 @@ export class GmeWorkspaceStore {
       status: 'connecting',
       projectId: options.projectId ?? this.state.projectId,
       branchName: options.branchName ?? this.state.branchName,
+      commitHash: null,
       errorMessage: undefined,
     });
     try {

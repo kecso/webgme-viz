@@ -26,7 +26,7 @@ const BaseHTMLElement = (
  * W3C contexts (`GME_WORKSPACE_CONTEXT`, `GME_CLIENT_CONTEXT`,
  * `GME_TOOLBAR_REGISTRY_CONTEXT`) so nested components (`<gme-diagram-canvas>`,
  * `<gme-toolbar>`, `<gme-property-editor>`, `<gme-create-widget>`,
- * `<gme-object-browser>`) auto-wire with zero boilerplate.
+ * `<gme-object-browser>`, `<gme-project-manager>`) auto-wire with zero boilerplate.
  *
  * Multiple `<gme-app>` instances can coexist on the same page (e.g., comparing
  * two branches/projects side-by-side) with completely isolated clients, editors,
@@ -44,6 +44,7 @@ export class GmeAppElement extends BaseHTMLElement {
   private unsubWorkspace: (() => void) | null = null;
   private objectOpenHandler: ((ev: Event) => void) | null = null;
   private editorFocusHandler: ((ev: Event) => void) | null = null;
+  private reflectingSession = false;
 
   constructor() {
     super();
@@ -77,6 +78,7 @@ export class GmeAppElement extends BaseHTMLElement {
 
     this.unsubWorkspace?.();
     this.unsubWorkspace = this.workspace.subscribe((state) => {
+      this.reflectSessionAttributes(state);
       this.dispatchEvent(
         new CustomEvent<GmeWorkspaceState>('gme-workspace-change', {
           detail: state,
@@ -135,6 +137,7 @@ export class GmeAppElement extends BaseHTMLElement {
       this.workspace.setActiveObject(newVal);
       return;
     }
+    if (this.reflectingSession && (name === 'project' || name === 'branch')) return;
     if ((name === 'project' || name === 'branch' || name === 'server') && this._connector) {
       void this.connect();
     }
@@ -189,6 +192,25 @@ export class GmeAppElement extends BaseHTMLElement {
 
   async disconnect(): Promise<void> {
     await this.workspace.disconnect();
+  }
+
+  /**
+   * Mirrors in-place session switches (e.g. a `<gme-project-manager>` calling
+   * `selectProject` / `selectBranch` on the live client) into the `project` /
+   * `branch` attributes without triggering a connector reconnect.
+   */
+  private reflectSessionAttributes(state: GmeWorkspaceState): void {
+    this.reflectingSession = true;
+    try {
+      if (state.projectId && this.getAttribute('project') !== state.projectId) {
+        this.setAttribute('project', state.projectId);
+      }
+      if (state.branchName && this.getAttribute('branch') !== state.branchName) {
+        this.setAttribute('branch', state.branchName);
+      }
+    } finally {
+      this.reflectingSession = false;
+    }
   }
 
   private teardownProviders(): void {

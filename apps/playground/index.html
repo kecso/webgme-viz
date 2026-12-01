@@ -10,7 +10,7 @@
         margin: 0;
         height: 100vh;
         display: grid;
-        grid-template-rows: 46px auto 1fr;
+        grid-template-rows: 46px auto 1fr auto;
         grid-template-columns: auto 1fr auto;
         font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
         color: #1e293b;
@@ -116,6 +116,15 @@
       main.split .editor-pane gme-diagram-canvas[data-gme-active] {
         border-color: #2563eb;
       }
+      section.pm-dock {
+        grid-column: 1 / -1;
+        height: 300px;
+        border-top: 1px solid #cbd5e1;
+        background: #ffffff;
+        overflow: hidden;
+      }
+      section.pm-dock.popup-host { height: 0; border: none; overflow: visible; }
+      section.pm-dock gme-project-manager { height: 100%; }
     </style>
   </head>
   <body>
@@ -141,6 +150,13 @@
           <option value="popup">Popup</option>
         </select>
       </label>
+      <label>Projects
+        <select id="pm-mode-select">
+          <option value="popup">Popup</option>
+          <option value="panel">Docked Panel</option>
+        </select>
+      </label>
+      <button id="remote-commit-btn" type="button" title="Simulate another user committing to the open branch (watchers refresh the history)">+ Remote Commit</button>
       <label>Properties
         <select id="prop-mode-select">
           <option value="popup">Popup</option>
@@ -170,7 +186,8 @@
         <p class="hint">
           • All components below auto-wire via <strong>&lt;gme-app&gt;</strong> W3C Context Protocol.<br/>
           • Try <strong>Split View (2 Editors)</strong> and click between panes to watch Toolbar, Create Widget &amp; Properties follow focus.<br/>
-          • Click <strong>Project Map</strong> on the toolbar to browse the hierarchy.
+          • Click <strong>Project Map</strong> on the toolbar to browse the hierarchy.<br/>
+          • Click the <strong>project · branch</strong> toolbar button to manage projects, branches, tags &amp; history (viewing a commit makes the editors read-only).
         </p>
       </aside>
 
@@ -189,6 +206,10 @@
       <aside id="prop-dock" class="prop-dock popup-host">
         <gme-property-editor id="prop-editor" mode="popup"></gme-property-editor>
       </aside>
+
+      <section id="pm-dock" class="pm-dock popup-host">
+        <gme-project-manager id="project-manager" mode="popup"></gme-project-manager>
+      </section>
     </gme-app>
 
     <script type="module" src="/src/main.ts"></script>
