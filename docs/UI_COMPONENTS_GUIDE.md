@@ -127,18 +127,20 @@ const projectMap = wireObjectBrowser({
 
 ---
 
-## 4. Central Configurable Toolbar (`@webgme-viz/toolbar`)
+## 4. Central Configurable Toolbar & Footer (`@webgme-viz/toolbar`)
 
-A central toolbar architecture designed around two principles:
+A central toolbar + status-footer architecture designed around two principles:
 
 1. **Active components & hidden global function houses contribute freely**:
    - Multiple concurrent editors coordinate via `createMultiEditorToolbarCoordinator(registry)` so only the focused/active editor's flavor actions appear at a time.
-   - Hidden non-visual global function houses (Search Node, Plugin Executor, Routing/Layout controls, Export, Status) register via `createGlobalFunctionHouse(registry, sourceId, items)`.
+   - Hidden non-visual global function houses (Search Node, Plugin Executor, Routing/Layout controls, Export, Live Client Status, Undo/Redo) register via `createGlobalFunctionHouse(registry, sourceId, items)`.
    - Supported item kinds: `'button'`, `'dropdown'`, `'switch'`, `'badge'`, and `'search'`.
    - A flavor `'toolbar'` action becomes a **dropdown** when it defines `toolbarOptions(ctx, client)` and `toolbarValue(ctx, client)`. The selected value reaches `run()` as `payload`. The MetaEditor's **Sheet** picker works this way. The classic adapter renders these dropdowns only when the classic toolbar implements `addDropDownButton`.
+   - **Footer extension (`<gme-footer>`) & placement routing**: `<gme-footer>` (`GmeFooterElement`, extending `GmeToolbarElement`) shares the same `ToolbarRegistry` (`GME_TOOLBAR_REGISTRY_CONTEXT`) as an independent bottom DOM element. **Status badges (`kind: 'badge'`) route to `'footer'` by default**, while interactive controls default to `'toolbar'` (override via `placement: 'toolbar' | 'footer'` per item or source, or use `<gme-toolbar placement="all">` on a single-bar layout). Items with `align: 'end'` align to the right edge. When inside `<gme-app>`, `<gme-footer>` also provides an inline fly-up notification drawer bound to `GmeWorkspaceStore`.
 2. **Integrators—not components—control what is exposed**:
-   - Host applications centrally configure visibility and ordering via `registry.configure(ToolbarConfig)` or per-`<gme-toolbar>` `config` (`allowedIds`, `hiddenIds`, `allowedSources`, `hiddenSources`, `hiddenKinds`, `order`).
+   - Host applications centrally configure visibility and ordering via `registry.configure(ToolbarConfig)` or per-`<gme-toolbar>` / `<gme-footer>` `config` (`allowedIds`, `hiddenIds`, `allowedSources`, `hiddenSources`, `hiddenKinds`, `allowedPlacements`, `hiddenPlacements`, `order`).
 - **Modes**: `mode="inplace"` (docked bar) or `mode="popup"` (floating command bar).
+- **Wiring helpers**: `wireToolbar(...)` and `wireFooter(...)`.
 
 ```ts
 import {

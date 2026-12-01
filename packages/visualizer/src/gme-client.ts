@@ -127,6 +127,54 @@ export interface CreateNodeParams {
  */
 export type MoreNodesParams = { parentId: string } & Record<string, unknown>;
 
+export type GmeNetworkStatus =
+  | 'CONNECTED'
+  | 'DISCONNECTED'
+  | 'RECONNECTED'
+  | 'INCOMPATIBLE_CONNECTION'
+  | 'CONNECTION_ERROR'
+  | 'JWT_ABOUT_TO_EXPIRE'
+  | 'JWT_EXPIRED'
+  | 'UNCAUGHT_EXCEPTION'
+  | (string & {});
+
+export type GmeBranchStatus =
+  | 'SYNC'
+  | 'AHEAD_SYNC'
+  | 'AHEAD_NOT_SYNC'
+  | 'PULLING'
+  | 'MERGING'
+  | 'ERROR'
+  | (string & {});
+
+export type GmeNotificationSeverity = 'info' | 'success' | 'warning' | 'error';
+
+export interface GmeNotification {
+  readonly id: string;
+  readonly message: string;
+  readonly severity: GmeNotificationSeverity;
+  readonly timestamp: number;
+  readonly read?: boolean;
+  readonly source?: string;
+  readonly details?: Record<string, unknown>;
+}
+
+/** Event names emitted by `webgme-engine` browser `Client` (`src/client/constants.js`). */
+export const WEBGME_CLIENT_EVENTS = {
+  NETWORK_STATUS_CHANGED: 'NETWORK_STATUS_CHANGED',
+  BRANCH_STATUS_CHANGED: 'BRANCH_STATUS_CHANGED',
+  PROJECT_OPENED: 'PROJECT_OPENED',
+  PROJECT_CLOSED: 'PROJECT_CLOSED',
+  BRANCH_OPENED: 'BRANCH_OPENED',
+  BRANCH_CLOSED: 'BRANCH_CLOSED',
+  BRANCH_CHANGED: 'BRANCH_CHANGED',
+  NEW_COMMIT_STATE: 'NEW_COMMIT_STATE',
+  UNDO_AVAILABLE: 'UNDO_AVAILABLE',
+  REDO_AVAILABLE: 'REDO_AVAILABLE',
+  NOTIFICATION: 'NOTIFICATION',
+  CONNECTED_USERS_CHANGED: 'CONNECTED_USERS_CHANGED',
+} as const;
+
 /**
  * Minimal structural interface matching `webgme-engine` Client API.
  */
@@ -143,6 +191,28 @@ export interface GmeClientLike {
   isCommitReadOnly?(): boolean;
   startTransaction?(msg?: string): void;
   completeTransaction?(msg?: string, callback?: (err: unknown) => void): void;
+
+  // Live webgme-engine session / status / undo-redo / notification API (all optional)
+  addEventListener?(event: string, handler: (client: unknown, data: unknown) => void): void;
+  removeEventListener?(event: string, handler: (client: unknown, data: unknown) => void): void;
+  getActiveProjectId?(): string | null;
+  getActiveBranchName?(): string | null;
+  getActiveCommitHash?(): string | null;
+  getNetworkStatus?(): GmeNetworkStatus | null;
+  getBranchStatus?(): GmeBranchStatus | null;
+  getUserId?(): string | null | undefined;
+  canUndo?(branchName?: string): boolean;
+  canRedo?(branchName?: string): boolean;
+  undo?(branchName: string, callback?: (err: unknown) => void): void;
+  redo?(branchName: string, callback?: (err: unknown) => void): void;
+  forkCurrentBranch?(
+    newName: string | null | undefined,
+    commitHash: string | null | undefined,
+    callback?: (err: unknown, forkName?: string) => void,
+  ): void;
+  notifyUser?(
+    notification: string | { message: string; severity?: string; [k: string]: unknown },
+  ): void;
 
   // Standard WebGME mutation methods (optional for read-only mocks)
   setAttribute?(nodeId: string, name: string, value: unknown, msg?: string): void;

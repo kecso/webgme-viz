@@ -124,4 +124,106 @@ describe('<gme-app> and the connector on a live webgme server', () => {
     );
     expect(r).toEqual({ browser: true, manager: true });
   });
+
+  it('bridges live client status, undo/redo and notifications into <gme-toolbar> and <gme-footer>', async () => {
+    const r = await live.run((page) =>
+      page.evaluate(async () => {
+        const { fork, open, viz, waitFor, sleep } = window.live;
+        const seed = await open('guest+SignalFlow');
+        const projectId = await fork(seed, 'guest+SignalFlow', 'LiveFooter');
+        const gmeConfig = await (await fetch('/gmeConfig.json')).json();
+
+        viz.app.defineAppElement();
+        viz.toolbar.defineToolbarElement();
+        viz.toolbar.defineFooterElement();
+
+        const app = document.createElement('gme-app') as HTMLElement & {
+          connector: unknown;
+          workspace: {
+            getState(): {
+              status: string;
+              networkStatus: string | null;
+              branchStatus: string | null;
+              canUndo: boolean;
+              canRedo: boolean;
+              notifications: Array<{ message: string }>;
+            };
+            getClient(): {
+              setAttribute(id: string, k: string, v: unknown): void;
+              notifyUser(msg: string): void;
+            } | null;
+            undo(): Promise<void>;
+            redo(): Promise<void>;
+          };
+          disconnect(): Promise<void>;
+        };
+        app.setAttribute('project', projectId);
+        app.setAttribute('branch', 'master');
+
+        const toolbar = document.createElement('gme-toolbar');
+        const footer = document.createElement('gme-footer');
+        app.append(toolbar, footer);
+        document.body.appendChild(app);
+        app.connector = viz.app.createWebGmeBrowserConnector({ gmeConfig });
+
+        await waitFor(
+          () => app.workspace.getState().status === 'connected' && app.workspace.getState().networkStatus === 'CONNECTED',
+          'live client status bridge',
+          15000,
+        );
+        await sleep(100);
+
+        const footerText = () =>
+          [...(footer.shadowRoot?.querySelectorAll('[data-tb-id]') ?? [])].map((n) => ({
+            id: (n as HTMLElement).dataset['tbId'],
+            text: n.textContent,
+          }));
+        const toolbarIds = () =>
+          [...(toolbar.shadowRoot?.querySelectorAll('[data-tb-id]') ?? [])].map(
+            (n) => (n as HTMLElement).dataset['tbId'],
+          );
+
+        const initialFooter = footerText();
+        const initialToolbar = toolbarIds();
+
+        // Real edit enables undo, then undo enables redo, and notifyUser surfaces in footer
+        const client = app.workspace.getClient()!;
+        client.setAttribute('', 'name', 'LiveFooterRenamed');
+        await waitFor(() => app.workspace.getState().canUndo === true, 'undo available', 10000);
+        await app.workspace.undo();
+        await waitFor(() => app.workspace.getState().canRedo === true, 'redo available', 10000);
+        client.notifyUser('Hello from live server');
+        await waitFor(
+          () => app.workspace.getState().notifications.some((n) => n.message === 'Hello from live server'),
+          'notification delivered',
+          5000,
+        );
+        await sleep(50);
+
+        const afterEdit = {
+          state: {
+            networkStatus: app.workspace.getState().networkStatus,
+            branchStatus: app.workspace.getState().branchStatus,
+            canRedo: app.workspace.getState().canRedo,
+          },
+          footer: footerText(),
+        };
+
+        await app.disconnect();
+        app.remove();
+        return { initialFooter, initialToolbar, afterEdit };
+      }),
+    );
+
+    // Status badges go to <gme-footer>, Undo/Redo buttons stay on <gme-toolbar>
+    expect(r.initialToolbar).toEqual(expect.arrayContaining(['gme:undo', 'gme:redo']));
+    expect(r.initialToolbar).not.toContain('gme:status-network');
+    expect(r.initialFooter.map((x) => x.id)).toEqual(
+      expect.arrayContaining(['gme:status-network', 'gme:status-session']),
+    );
+    expect(r.initialFooter.find((x) => x.id === 'gme:status-network')?.text).toBe('Online');
+    expect(r.afterEdit.state.networkStatus).toBe('CONNECTED');
+    expect(r.afterEdit.state.canRedo).toBe(true);
+    expect(r.afterEdit.footer.some((x) => x.id === 'gme:status-notifications')).toBe(true);
+  });
 });

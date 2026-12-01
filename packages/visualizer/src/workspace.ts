@@ -4,7 +4,13 @@ import type {
   ToolbarRegistryLike,
 } from './component-contracts.js';
 import { createContextKey } from './context.js';
-import type { GmeClientLike } from './gme-client.js';
+import type {
+  GmeBranchStatus,
+  GmeClientLike,
+  GmeNetworkStatus,
+  GmeNotification,
+  GmeNotificationSeverity,
+} from './gme-client.js';
 import type { WebGMEVisualizer } from './visualizer.js';
 
 export type GmeConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'error';
@@ -21,6 +27,24 @@ export interface GmeWorkspaceState {
   readonly selectionEdgeIds: readonly string[];
   readonly readOnly: boolean;
   readonly errorMessage?: string;
+  /** Live `webgme-engine` socket state (`CONNECTED`, `DISCONNECTED`, `RECONNECTED`, ...) */
+  readonly networkStatus: GmeNetworkStatus | null;
+  /** Live `webgme-engine` branch sync state (`SYNC`, `AHEAD_SYNC`, `AHEAD_NOT_SYNC`, `PULLING`, `MERGING`, `ERROR`) */
+  readonly branchStatus: GmeBranchStatus | null;
+  /** Pending outgoing local commits reported by `BRANCH_STATUS_CHANGED` */
+  readonly commitQueueLength: number;
+  readonly canUndo: boolean;
+  readonly canRedo: boolean;
+  readonly userId: string | null;
+  /** Bounded list of recent session/client notifications (newest last) */
+  readonly notifications: readonly GmeNotification[];
+}
+
+export interface GmeNotificationInput {
+  readonly message: string;
+  readonly severity?: GmeNotificationSeverity;
+  readonly source?: string;
+  readonly details?: Record<string, unknown>;
 }
 
 export interface GmeWorkspaceEditorEntry {
@@ -61,22 +85,26 @@ export type GmeWorkspaceListener = (
   workspace: GmeWorkspaceStore,
 ) => void;
 
+const MAX_NOTIFICATIONS = 50;
+
 /**
  * Headless reactive Workspace Store owned by `<gme-app>` (and usable directly
  * in tests or non-DOM frameworks). Replaces classic `WebGMEGlobal.State` and
  * `ActivePanel` with a DOM-scoped, multi-app-safe coordinator:
  *
  * - Owns the `GmeClientLike` reference and optional connector lifecycle
+ * - Tracks live client network/branch sync status, undo/redo availability, and notifications
  * - Tracks multiple concurrent diagram editors & active editor focus
  * - Propagates registered component modal handlers (`property-editor`,
  *   `part-browser`, etc.) across every editor canvas in the workspace
- * - Exposes a scoped `ToolbarRegistryLike` for `<gme-toolbar>` and contributors
+ * - Exposes a scoped `ToolbarRegistryLike` for `<gme-toolbar>`, `<gme-footer>`, and contributors
  */
 export class GmeWorkspaceStore {
   private client: GmeClientLike | null = null;
   private activeDisconnect: (() => Promise<void> | void) | null = null;
   private toolbarRegistry: ToolbarRegistryLike | null = null;
   private toolbarBridge: GmeWorkspaceToolbarBridge | null = null;
+  private notificationSeq = 0;
 
   private readonly editors = new Map<
     string,
@@ -100,6 +128,13 @@ export class GmeWorkspaceStore {
     selectionNodeIds: [],
     selectionEdgeIds: [],
     readOnly: false,
+    networkStatus: null,
+    branchStatus: null,
+    commitQueueLength: 0,
+    canUndo: false,
+    canRedo: false,
+    userId: null,
+    notifications: [],
   };
 
   getState(): GmeWorkspaceState {
@@ -121,6 +156,118 @@ export class GmeWorkspaceStore {
       branchName: meta.branchName !== undefined ? meta.branchName : this.state.branchName,
       readOnly: Boolean(client?.isProjectReadOnly?.() || client?.isCommitReadOnly?.()),
       errorMessage: undefined,
+      ...(client
+        ? {}
+        : {
+            networkStatus: null,
+            branchStatus: null,
+            commitQueueLength: 0,
+            canUndo: false,
+            canRedo: false,
+            userId: null,
+          }),
+    });
+  }
+
+  /**
+   * Updates live client telemetry (network/branch status, undo/redo, userId, connection status)
+   * without replacing the client reference.
+   */
+  setClientStatus(
+    patch: Partial<
+      Pick<
+        GmeWorkspaceState,
+        | 'status'
+        | 'errorMessage'
+        | 'networkStatus'
+        | 'branchStatus'
+        | 'commitQueueLength'
+        | 'canUndo'
+        | 'canRedo'
+        | 'userId'
+        | 'readOnly'
+      >
+    >,
+  ): void {
+    this.updateState(patch);
+  }
+
+  /** Appends a notification to the bounded workspace queue and returns the created record. */
+  pushNotification(input: GmeNotificationInput): GmeNotification {
+    const note: GmeNotification = {
+      id: `note-${++this.notificationSeq}`,
+      message: input.message,
+      severity: input.severity ?? 'info',
+      timestamp: Date.now(),
+      read: false,
+      source: input.source,
+      details: input.details,
+    };
+    const next = [...this.state.notifications, note];
+    if (next.length > MAX_NOTIFICATIONS) {
+      next.splice(0, next.length - MAX_NOTIFICATIONS);
+    }
+    this.updateState({ notifications: next });
+    return note;
+  }
+
+  dismissNotification(id: string): void {
+    const next = this.state.notifications.filter((n) => n.id !== id);
+    if (next.length === this.state.notifications.length) return;
+    this.updateState({ notifications: next });
+  }
+
+  markNotificationsRead(): void {
+    if (!this.state.notifications.some((n) => !n.read)) return;
+    this.updateState({
+      notifications: this.state.notifications.map((n) => (n.read ? n : { ...n, read: true })),
+    });
+  }
+
+  clearNotifications(): void {
+    if (this.state.notifications.length === 0) return;
+    this.updateState({ notifications: [] });
+  }
+
+  /** Executes `client.undo` on the active branch when supported and available. */
+  async undo(): Promise<void> {
+    const branch = this.state.branchName ?? this.client?.getActiveBranchName?.() ?? null;
+    if (!this.client?.undo || !branch || !this.state.canUndo || this.state.readOnly) return;
+    await new Promise<void>((resolve, reject) => {
+      this.client!.undo!(branch, (err) => {
+        if (err) reject(err instanceof Error ? err : new Error(String(err)));
+        else resolve();
+      });
+    });
+  }
+
+  /** Executes `client.redo` on the active branch when supported and available. */
+  async redo(): Promise<void> {
+    const branch = this.state.branchName ?? this.client?.getActiveBranchName?.() ?? null;
+    if (!this.client?.redo || !branch || !this.state.canRedo || this.state.readOnly) return;
+    await new Promise<void>((resolve, reject) => {
+      this.client!.redo!(branch, (err) => {
+        if (err) reject(err instanceof Error ? err : new Error(String(err)));
+        else resolve();
+      });
+    });
+  }
+
+  /**
+   * Executes `client.forkCurrentBranch` (classic recovery when `branchStatus === 'AHEAD_NOT_SYNC'`).
+   * Resolves with the created fork branch name when provided by the client.
+   */
+  async forkCurrentBranch(
+    newName?: string | null,
+    commitHash?: string | null,
+  ): Promise<string | undefined> {
+    if (!this.client?.forkCurrentBranch) return undefined;
+    const targetHash = commitHash !== undefined ? commitHash : this.state.commitHash;
+    return new Promise<string | undefined>((resolve, reject) => {
+      this.client!.forkCurrentBranch!(newName ?? null, targetHash, (err, forkName) => {
+        if (err) reject(err instanceof Error ? err : new Error(String(err)));
+        else resolve(forkName);
+      });
     });
   }
 
@@ -187,6 +334,12 @@ export class GmeWorkspaceStore {
         status: 'disconnected',
         readOnly: false,
         errorMessage: undefined,
+        networkStatus: null,
+        branchStatus: null,
+        commitQueueLength: 0,
+        canUndo: false,
+        canRedo: false,
+        userId: null,
       });
     }
   }

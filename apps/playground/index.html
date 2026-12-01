@@ -10,7 +10,7 @@
         margin: 0;
         height: 100vh;
         display: grid;
-        grid-template-rows: 46px auto 1fr auto;
+        grid-template-rows: 46px auto 1fr auto auto;
         grid-template-columns: auto 1fr auto;
         font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
         color: #1e293b;
@@ -45,7 +45,8 @@
         font-weight: 600;
       }
       header .hidden { display: none; }
-      .toolbar-host {
+      .toolbar-host,
+      .footer-host {
         grid-column: 1 / -1;
       }
       aside.create-dock {
@@ -214,6 +215,10 @@
       </section>
 
       <gme-library-manager id="library-manager" mode="popup"></gme-library-manager>
+
+      <div class="footer-host">
+        <gme-footer id="main-footer"></gme-footer>
+      </div>
     </gme-app>
 
     <script type="module" src="/src/main.ts"></script>

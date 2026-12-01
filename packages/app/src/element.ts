@@ -13,10 +13,19 @@ import {
   type GmeClientLike,
   type GmeWorkspaceState,
 } from '@webgme-viz/visualizer';
+import { attachLiveClientBridge, attachWorkspaceStatusHouse } from './live-bridge.js';
 
 const BaseHTMLElement = (
   typeof HTMLElement !== 'undefined' ? HTMLElement : class {}
 ) as typeof HTMLElement;
+
+function isTextInputTarget(target: EventTarget | null): boolean {
+  if (!target || typeof HTMLElement === 'undefined' || !(target instanceof HTMLElement)) {
+    return false;
+  }
+  const tag = target.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+}
 
 /**
  * Declarative WebGME Application & Session Host (`<gme-app>`).
@@ -25,12 +34,17 @@ const BaseHTMLElement = (
  * page layout preserves layout tracks untouched. Provides isolated per-app
  * W3C contexts (`GME_WORKSPACE_CONTEXT`, `GME_CLIENT_CONTEXT`,
  * `GME_TOOLBAR_REGISTRY_CONTEXT`) so nested components (`<gme-diagram-canvas>`,
- * `<gme-toolbar>`, `<gme-property-editor>`, `<gme-part-browser>`,
+ * `<gme-toolbar>`, `<gme-footer>`, `<gme-property-editor>`, `<gme-part-browser>`,
  * `<gme-object-browser>`, `<gme-project-manager>`) auto-wire with zero boilerplate.
+ *
+ * Automatically bridges live `webgme-engine` client events (network status,
+ * branch sync status, project/branch switches, undo/redo, notifications) into
+ * `workspace` and publishes footer status badges + toolbar undo/redo buttons
+ * on `toolbarRegistry` (opt out via `status-bar="false"`).
  *
  * Multiple `<gme-app>` instances can coexist on the same page (e.g., comparing
  * two branches/projects side-by-side) with completely isolated clients, editors,
- * and toolbars.
+ * toolbars, and footers.
  */
 export class GmeAppElement extends BaseHTMLElement {
   static observedAttributes = ['project', 'branch', 'server', 'active-object'];
@@ -42,8 +56,12 @@ export class GmeAppElement extends BaseHTMLElement {
   private _onNavigate: ((nodeId: string, workspace: GmeWorkspaceStore) => void) | null = null;
   private providerUnsubs: Array<() => void> = [];
   private unsubWorkspace: (() => void) | null = null;
+  private unsubLiveBridge: (() => void) | null = null;
+  private bridgedClient: GmeClientLike | null = null;
+  private unsubStatusHouse: (() => void) | null = null;
   private objectOpenHandler: ((ev: Event) => void) | null = null;
   private editorFocusHandler: ((ev: Event) => void) | null = null;
+  private keydownHandler: ((ev: KeyboardEvent) => void) | null = null;
   private reflectingSession = false;
 
   constructor() {
@@ -52,6 +70,17 @@ export class GmeAppElement extends BaseHTMLElement {
     this.toolbarRegistry = new ToolbarRegistry();
     const coordinator = createMultiEditorToolbarCoordinator(this.toolbarRegistry);
     this.workspace.setToolbarRegistry(this.toolbarRegistry, coordinator);
+  }
+
+  private syncLiveClientBridge(): void {
+    const client = this.workspace.getClient();
+    if (client === this.bridgedClient) return;
+    this.unsubLiveBridge?.();
+    this.unsubLiveBridge = null;
+    this.bridgedClient = client;
+    if (client) {
+      this.unsubLiveBridge = attachLiveClientBridge(client, this.workspace);
+    }
   }
 
   connectedCallback(): void {
@@ -76,8 +105,17 @@ export class GmeAppElement extends BaseHTMLElement {
       ),
     ];
 
+    this.unsubStatusHouse?.();
+    this.unsubStatusHouse =
+      this.getAttribute('status-bar') === 'false'
+        ? null
+        : attachWorkspaceStatusHouse(this.workspace, this.toolbarRegistry);
+
+    this.syncLiveClientBridge();
+
     this.unsubWorkspace?.();
     this.unsubWorkspace = this.workspace.subscribe((state) => {
+      this.syncLiveClientBridge();
       this.reflectSessionAttributes(state);
       this.dispatchEvent(
         new CustomEvent<GmeWorkspaceState>('gme-workspace-change', {
@@ -107,6 +145,24 @@ export class GmeAppElement extends BaseHTMLElement {
     };
     this.addEventListener('gme-editor-focus', this.editorFocusHandler);
 
+    this.keydownHandler = (ev: KeyboardEvent) => {
+      if (!(ev.ctrlKey || ev.metaKey) || ev.altKey) return;
+      if (isTextInputTarget(ev.target)) return;
+      const key = ev.key.toLowerCase();
+      if (key === 'z' && !ev.shiftKey) {
+        if (this.workspace.getState().canUndo) {
+          ev.preventDefault();
+          void this.workspace.undo();
+        }
+      } else if (key === 'y' || (key === 'z' && ev.shiftKey)) {
+        if (this.workspace.getState().canRedo) {
+          ev.preventDefault();
+          void this.workspace.redo();
+        }
+      }
+    };
+    this.addEventListener('keydown', this.keydownHandler);
+
     const activeAttr = this.getAttribute('active-object');
     if (activeAttr !== null && this.workspace.getState().activeObjectId === null) {
       this.workspace.setActiveObject(activeAttr);
@@ -121,6 +177,11 @@ export class GmeAppElement extends BaseHTMLElement {
     this.teardownProviders();
     this.unsubWorkspace?.();
     this.unsubWorkspace = null;
+    this.unsubLiveBridge?.();
+    this.unsubLiveBridge = null;
+    this.bridgedClient = null;
+    this.unsubStatusHouse?.();
+    this.unsubStatusHouse = null;
     if (this.objectOpenHandler) {
       this.removeEventListener('gme-object-open', this.objectOpenHandler);
       this.objectOpenHandler = null;
@@ -128,6 +189,10 @@ export class GmeAppElement extends BaseHTMLElement {
     if (this.editorFocusHandler) {
       this.removeEventListener('gme-editor-focus', this.editorFocusHandler);
       this.editorFocusHandler = null;
+    }
+    if (this.keydownHandler) {
+      this.removeEventListener('keydown', this.keydownHandler);
+      this.keydownHandler = null;
     }
   }
 

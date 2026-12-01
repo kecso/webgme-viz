@@ -5,11 +5,18 @@ import {
   type ToolbarConfig,
   type ToolbarMode,
   type ToolbarRegistry,
+  type ToolbarSurfacePlacement,
 } from './core.js';
-import { defineToolbarElement, type GmeToolbarElement } from './element.js';
+import {
+  defineFooterElement,
+  defineToolbarElement,
+  type GmeFooterElement,
+  type GmeToolbarElement,
+} from './element.js';
 
 export interface ToolbarElementLike {
   mode: ToolbarMode;
+  placement?: ToolbarSurfacePlacement;
   registry: ToolbarRegistry;
   config: ToolbarConfig | undefined;
   open(): void;
@@ -23,6 +30,7 @@ export interface WireToolbarOptions {
   container?: { appendChild(node: unknown): unknown };
   registry?: ToolbarRegistry;
   mode?: ToolbarMode;
+  placement?: ToolbarSurfacePlacement;
   config?: ToolbarConfig;
 }
 
@@ -30,6 +38,7 @@ export interface WiredToolbar {
   readonly element: ToolbarElementLike;
   readonly registry: ToolbarRegistry;
   setMode(mode: ToolbarMode): void;
+  setPlacement(placement: ToolbarSurfacePlacement): void;
   setConfig(config: ToolbarConfig | undefined): void;
   open(): void;
   close(): void;
@@ -56,6 +65,9 @@ export function wireToolbar(options: WireToolbarOptions = {}): WiredToolbar {
 
   const registry = options.registry ?? getGlobalToolbarRegistry();
   element.mode = options.mode ?? 'inplace';
+  if (options.placement !== undefined) {
+    element.placement = options.placement;
+  }
   if (options.config) {
     element.config = options.config;
   }
@@ -66,6 +78,9 @@ export function wireToolbar(options: WireToolbarOptions = {}): WiredToolbar {
     registry,
     setMode(mode) {
       element!.mode = mode;
+    },
+    setPlacement(placement) {
+      element!.placement = placement;
     },
     setConfig(config) {
       element!.config = config;
@@ -83,6 +98,28 @@ export function wireToolbar(options: WireToolbarOptions = {}): WiredToolbar {
       element!.close();
     },
   };
+}
+
+/**
+ * Self-contained wiring helper for `<gme-footer>` (status bar extension of `<gme-toolbar>`).
+ * Connects `<gme-footer>` to the shared `ToolbarRegistry` with `placement: 'footer'` by default.
+ */
+export function wireFooter(options: WireToolbarOptions = {}): WiredToolbar {
+  let element = options.element;
+  if (!element) {
+    if (typeof document === 'undefined') {
+      throw new Error('wireFooter requires an `element` when running outside a DOM environment.');
+    }
+    defineFooterElement();
+    const el = document.createElement('gme-footer') as GmeFooterElement;
+    (options.container ?? document.body).appendChild(el);
+    element = el;
+  }
+  return wireToolbar({
+    ...options,
+    element,
+    placement: options.placement ?? 'footer',
+  });
 }
 
 export interface RegisterEditorOptions {

@@ -51,6 +51,7 @@ import {
 } from '@webgme-viz/svg-shapes';
 import {
   createGlobalFunctionHouse,
+  defineFooterElement,
   defineToolbarElement,
   type GmeToolbarElement,
 } from '@webgme-viz/toolbar';
@@ -78,6 +79,7 @@ definePropertyEditorElement();
 definePartBrowserElement();
 defineObjectBrowserElement();
 defineToolbarElement();
+defineFooterElement();
 defineProjectManagerElement();
 defineLibraryManagerElement();
 
@@ -2012,6 +2014,7 @@ const buildStatusItems = () => [
     text: statusBadgeText,
     tone: 'info' as const,
     group: 'status',
+    align: 'end' as const,
   },
 ];
 const statusHouse = createGlobalFunctionHouse(toolbarRegistry, 'global:status', buildStatusItems(), {

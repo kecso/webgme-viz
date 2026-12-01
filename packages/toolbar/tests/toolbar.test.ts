@@ -11,6 +11,8 @@ import {
   createGlobalFunctionHouse,
   createMultiEditorToolbarCoordinator,
   getGlobalToolbarRegistry,
+  resolveToolbarItemPlacement,
+  wireFooter,
   wireToolbar,
   type ToolbarElementLike,
 } from '../src/index.js';
@@ -283,5 +285,75 @@ describe('@webgme-viz/toolbar: Registry, Function Houses, Wiring & Multi-Editor 
     expect(reg.getVisibleItems()[0]).toMatchObject({ value: 'b' });
     binding.dispose();
     viz.destroy();
+  });
+
+  it('routes status badges to footer by default, respects explicit placement overrides, and wires <gme-footer>', () => {
+    expect(resolveToolbarItemPlacement({ kind: 'badge' })).toBe('footer');
+    expect(resolveToolbarItemPlacement({ kind: 'button' })).toBe('toolbar');
+    expect(resolveToolbarItemPlacement({ kind: 'badge', placement: 'toolbar' }, 'footer')).toBe('toolbar');
+    expect(resolveToolbarItemPlacement({ kind: 'button' }, 'footer')).toBe('footer');
+
+    const reg = new ToolbarRegistry();
+    reg.registerSource('src:mixed', [
+      { id: 'tb:run', kind: 'button', label: 'Run', onClick: () => {} },
+      { id: 'ft:status', kind: 'badge', text: 'Online', tone: 'success' },
+      { id: 'tb:pinned-badge', kind: 'badge', text: 'Beta', placement: 'toolbar' },
+      { id: 'ft:fork', kind: 'button', label: 'Fork', placement: 'footer', onClick: () => {} },
+    ]);
+    reg.registerSource(
+      'src:footer-only',
+      [{ id: 'ft:note', kind: 'button', label: 'Notes', align: 'end', onClick: () => {} }],
+      { placement: 'footer' },
+    );
+    reg.updateSource('src:footer-only', [
+      { id: 'ft:note', kind: 'button', label: 'Notes (1)', align: 'end', onClick: () => {} },
+    ]);
+
+    // Default getVisibleItems() returns both placements (backwards compatible)
+    expect(reg.getVisibleItems().map((i) => i.id)).toEqual([
+      'ft:note',
+      'tb:run',
+      'ft:status',
+      'tb:pinned-badge',
+      'ft:fork',
+    ]);
+
+    // Toolbar surface gets toolbar items (including explicitly pinned badge)
+    expect(reg.getVisibleItems({ allowedPlacements: ['toolbar'] }).map((i) => i.id)).toEqual([
+      'tb:run',
+      'tb:pinned-badge',
+    ]);
+
+    // Footer surface gets badges by default + footer-placed buttons
+    expect(reg.getVisibleItems({ allowedPlacements: ['footer'] }).map((i) => i.id)).toEqual([
+      'ft:note',
+      'ft:status',
+      'ft:fork',
+    ]);
+
+    // hiddenPlacements works too
+    expect(reg.getVisibleItems({ hiddenPlacements: ['footer'] }).map((i) => i.id)).toEqual([
+      'tb:run',
+      'tb:pinned-badge',
+    ]);
+
+    // wireFooter defaults placement to 'footer' and throws outside DOM when no element is given
+    expect(() => wireFooter()).toThrow();
+    const footerEl: ToolbarElementLike = {
+      mode: 'inplace',
+      placement: 'toolbar',
+      registry: new ToolbarRegistry(),
+      config: undefined,
+      open: vi.fn(),
+      close: vi.fn(),
+      toggle: vi.fn(),
+      render: vi.fn(),
+    };
+    const wiredFooter = wireFooter({ element: footerEl, registry: reg });
+    expect(footerEl.placement).toBe('footer');
+    expect(footerEl.registry).toBe(reg);
+    wiredFooter.setPlacement('all');
+    expect(footerEl.placement).toBe('all');
+    wiredFooter.dispose();
   });
 });

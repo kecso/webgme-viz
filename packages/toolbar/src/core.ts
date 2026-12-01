@@ -2,6 +2,12 @@ import type { WebGMEVisualizer } from '@webgme-viz/visualizer';
 
 export type ToolbarMode = 'inplace' | 'popup';
 
+export type ToolbarPlacement = 'toolbar' | 'footer';
+
+export type ToolbarSurfacePlacement = ToolbarPlacement | 'all';
+
+export type ToolbarAlignment = 'start' | 'end';
+
 export type ToolbarItemKind = 'button' | 'dropdown' | 'switch' | 'badge' | 'search';
 
 export type ToolbarBadgeTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger';
@@ -18,6 +24,13 @@ interface ToolbarItemBase {
   readonly title?: string;
   readonly group?: string;
   readonly disabled?: boolean;
+  /**
+   * Target bar surface: `'toolbar'` (top bar) or `'footer'` (bottom status bar).
+   * When omitted, `kind: 'badge'` defaults to `'footer'` and all other kinds default to `'toolbar'`.
+   */
+  readonly placement?: ToolbarPlacement;
+  /** Optional alignment within the bar (`'start'` left, `'end'` right). */
+  readonly align?: ToolbarAlignment;
   /** Optional contributor source ID (populated automatically by ToolbarRegistry) */
   readonly sourceId?: string;
 }
@@ -66,8 +79,21 @@ export type ToolbarItemDescriptor =
   | ToolbarSearchItem;
 
 /**
+ * Resolves the effective surface placement of a toolbar item:
+ * explicit `item.placement` > `sourcePlacement` > default (`'footer'` for `'badge'`, `'toolbar'` otherwise).
+ */
+export function resolveToolbarItemPlacement(
+  item: Pick<ToolbarItemDescriptor, 'kind' | 'placement'>,
+  sourcePlacement?: ToolbarPlacement,
+): ToolbarPlacement {
+  if (item.placement) return item.placement;
+  if (sourcePlacement) return sourcePlacement;
+  return item.kind === 'badge' ? 'footer' : 'toolbar';
+}
+
+/**
  * Integrator-level toolbar configuration. Components freely contribute functions
- * when active; the integrator decides which functions/sources/kinds to expose.
+ * when active; the integrator decides which functions/sources/kinds/placements to expose.
  */
 export interface ToolbarConfig {
   /** Whitelist of item IDs to include */
@@ -80,6 +106,10 @@ export interface ToolbarConfig {
   readonly hiddenSources?: readonly string[];
   /** Blacklist specific item kinds (e.g. `['badge']`) */
   readonly hiddenKinds?: readonly ToolbarItemKind[];
+  /** Whitelist of placements to render (e.g. `['toolbar']` or `['footer']`) */
+  readonly allowedPlacements?: readonly ToolbarPlacement[];
+  /** Blacklist of placements to hide */
+  readonly hiddenPlacements?: readonly ToolbarPlacement[];
   /** Optional explicit ordering of item IDs (unlisted items follow in source priority order) */
   readonly order?: readonly string[];
 }
@@ -88,6 +118,7 @@ interface RegisteredSource {
   readonly sourceId: string;
   priority: number;
   active: boolean;
+  placement?: ToolbarPlacement;
   items: ToolbarItemDescriptor[];
 }
 
@@ -96,16 +127,19 @@ export interface RegisterSourceOptions {
   readonly active?: boolean;
   /** Lower priority appears first on the toolbar (default `100`) */
   readonly priority?: number;
+  /** Optional default placement for items in this source that do not specify `item.placement` */
+  readonly placement?: ToolbarPlacement;
 }
 
 /**
  * Central Toolbar Registry with a global API:
  * - Any active component (e.g. ModelEditor, MetaEditor, ObjectBrowser) dedicates
- *   buttons, dropdowns, switches, badges, or search inputs to the toolbar.
+ *   buttons, dropdowns, switches, badges, or search inputs to the toolbar or footer.
+ * - Status badges (`kind: 'badge'`) route to `'footer'` (`<gme-footer>`) by default.
  * - Hidden non-visual "global function houses" (e.g. Search, Plugin Executor,
- *   Export) register permanently active global items.
+ *   Export, Live Client Status) register permanently active global items.
  * - Integrators configure visibility and ordering centrally via `configure(...)`
- *   (or per-`<gme-toolbar>` override), without components restricting themselves.
+ *   (or per-`<gme-toolbar>` / `<gme-footer>` override), without components restricting themselves.
  */
 export class ToolbarRegistry {
   private readonly sources = new Map<string, RegisteredSource>();
@@ -117,11 +151,17 @@ export class ToolbarRegistry {
     items: readonly ToolbarItemDescriptor[],
     options: RegisterSourceOptions = {},
   ): () => void {
+    const sourcePlacement = options.placement;
     this.sources.set(sourceId, {
       sourceId,
       priority: options.priority ?? 100,
       active: options.active ?? true,
-      items: items.map((item) => ({ ...item, sourceId })),
+      placement: sourcePlacement,
+      items: items.map((item) => ({
+        ...item,
+        sourceId,
+        placement: resolveToolbarItemPlacement(item, sourcePlacement),
+      })),
     });
     this.emit();
     return () => this.unregisterSource(sourceId);
@@ -133,7 +173,11 @@ export class ToolbarRegistry {
       this.registerSource(sourceId, items);
       return;
     }
-    existing.items = items.map((item) => ({ ...item, sourceId }));
+    existing.items = items.map((item) => ({
+      ...item,
+      sourceId,
+      placement: resolveToolbarItemPlacement(item, existing.placement),
+    }));
     this.emit();
   }
 
@@ -165,7 +209,7 @@ export class ToolbarRegistry {
 
   /**
    * Resolves all visible items from active contributors, filtered by registry
-   * config AND optional per-toolbar instance config override.
+   * config AND optional per-toolbar/footer instance config override.
    */
   getVisibleItems(instanceConfig?: ToolbarConfig): ToolbarItemDescriptor[] {
     const orderedSources = Array.from(this.sources.values())
@@ -178,6 +222,8 @@ export class ToolbarRegistry {
       const allowedSources = cfg.allowedSources ? new Set(cfg.allowedSources) : null;
       const hiddenSources = new Set(cfg.hiddenSources ?? []);
       const hiddenKinds = new Set(cfg.hiddenKinds ?? []);
+      const allowedPlacements = cfg.allowedPlacements ? new Set(cfg.allowedPlacements) : null;
+      const hiddenPlacements = new Set(cfg.hiddenPlacements ?? []);
 
       let filtered = items.filter((item) => {
         if (allowedIds && !allowedIds.has(item.id)) return false;
@@ -185,6 +231,9 @@ export class ToolbarRegistry {
         if (allowedSources && (!item.sourceId || !allowedSources.has(item.sourceId))) return false;
         if (item.sourceId && hiddenSources.has(item.sourceId)) return false;
         if (hiddenKinds.has(item.kind)) return false;
+        const placement = resolveToolbarItemPlacement(item);
+        if (allowedPlacements && !allowedPlacements.has(placement)) return false;
+        if (hiddenPlacements.has(placement)) return false;
         return true;
       });
 
@@ -253,6 +302,7 @@ export function createGlobalFunctionHouse(
   const dispose = registry.registerSource(sourceId, items, {
     active: options.active ?? true,
     priority: options.priority ?? 50,
+    placement: options.placement,
   });
   return {
     update: (nextItems) => registry.updateSource(sourceId, nextItems),

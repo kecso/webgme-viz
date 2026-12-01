@@ -1,6 +1,9 @@
 import {
   GME_TOOLBAR_REGISTRY_CONTEXT,
+  GME_WORKSPACE_CONTEXT,
   requestContext,
+  type GmeNotification,
+  type GmeWorkspaceStore,
 } from '@webgme-viz/visualizer';
 import {
   getGlobalToolbarRegistry,
@@ -8,6 +11,7 @@ import {
   type ToolbarItemDescriptor,
   type ToolbarMode,
   type ToolbarRegistry,
+  type ToolbarSurfacePlacement,
 } from './core.js';
 
 const BaseHTMLElement = (
@@ -22,22 +26,27 @@ const BaseHTMLElement = (
  * dropdowns, switches, badges, and search inputs — while the integrator controls
  * visibility and ordering centrally via `config` (`ToolbarConfig`).
  *
+ * Defaults to `placement="toolbar"` (rendering toolbar items while status badges
+ * route to `<gme-footer>` by default). Set `placement="all"` on a single-bar page
+ * without a footer, or `placement="footer"` to render footer items.
+ *
  * Configurable as EITHER:
  * - `mode="inplace"` — docked bar inside the host layout
  * - `mode="popup"` — floating command bar toggled on demand via `open()` / `toggle()` / `close()`
  */
 export class GmeToolbarElement extends BaseHTMLElement {
-  static observedAttributes = ['mode'];
+  static observedAttributes = ['mode', 'placement'];
 
   private _registry: ToolbarRegistry = getGlobalToolbarRegistry();
   private _mode: ToolbarMode = 'inplace';
+  protected _placement: ToolbarSurfacePlacement = 'toolbar';
   private _config: ToolbarConfig | undefined;
   private unsubRegistry: (() => void) | null = null;
   private isOpen = false;
   private keydownHandler: ((ev: KeyboardEvent) => void) | null = null;
 
-  private readonly wrapEl: HTMLDivElement;
-  private readonly barEl: HTMLDivElement;
+  protected readonly wrapEl: HTMLDivElement;
+  protected readonly barEl: HTMLDivElement;
 
   constructor() {
     super();
@@ -59,6 +68,7 @@ export class GmeToolbarElement extends BaseHTMLElement {
         }
         .tb-wrap {
           width: 100%;
+          position: relative;
         }
         :host([mode="popup"]) .tb-wrap {
           display: none;
@@ -88,6 +98,10 @@ export class GmeToolbarElement extends BaseHTMLElement {
           border-radius: 10px;
           padding: 10px 14px;
           box-shadow: 0 18px 40px rgba(15, 23, 42, 0.24);
+        }
+        .tb-spacer {
+          flex: 1 1 auto;
+          min-width: 8px;
         }
         .tb-sep {
           width: 1px;
@@ -222,6 +236,14 @@ export class GmeToolbarElement extends BaseHTMLElement {
     const attr = this.getAttribute('mode');
     if (attr === 'inplace' || attr === 'popup') this._mode = attr;
     else this.setAttribute('mode', this._mode);
+
+    const placementAttr = this.getAttribute('placement');
+    if (placementAttr === 'toolbar' || placementAttr === 'footer' || placementAttr === 'all') {
+      this._placement = placementAttr;
+    } else {
+      this.setAttribute('placement', this._placement);
+    }
+
     if (!this.explicitRegistry && this.getAttribute('auto-wire') !== 'false') {
       this.unsubContext?.();
       this.unsubContext = requestContext(
@@ -260,6 +282,9 @@ export class GmeToolbarElement extends BaseHTMLElement {
         this.wrapEl.classList.remove('open');
       }
       this.render();
+    } else if (name === 'placement' && (val === 'toolbar' || val === 'footer' || val === 'all')) {
+      this._placement = val;
+      this.render();
     }
   }
 
@@ -270,6 +295,16 @@ export class GmeToolbarElement extends BaseHTMLElement {
   set mode(value: ToolbarMode) {
     this._mode = value;
     this.setAttribute('mode', value);
+    this.render();
+  }
+
+  get placement(): ToolbarSurfacePlacement {
+    return this._placement;
+  }
+
+  set placement(value: ToolbarSurfacePlacement) {
+    this._placement = value;
+    this.setAttribute('placement', value);
     this.render();
   }
 
@@ -327,6 +362,15 @@ export class GmeToolbarElement extends BaseHTMLElement {
     this.unsubRegistry = this._registry.subscribe(() => this.render());
   }
 
+  protected getEffectiveInstanceConfig(): ToolbarConfig | undefined {
+    if (this._placement === 'all') return this._config;
+    if (this._config?.allowedPlacements) return this._config;
+    return {
+      ...this._config,
+      allowedPlacements: [this._placement],
+    };
+  }
+
   render(): void {
     const activeSearchId =
       this.shadowRoot?.activeElement instanceof HTMLInputElement
@@ -338,19 +382,33 @@ export class GmeToolbarElement extends BaseHTMLElement {
         : null;
 
     this.barEl.replaceChildren();
-    const items = this._registry.getVisibleItems(this._config);
-    let prevGroup: string | undefined;
+    const items = this._registry.getVisibleItems(this.getEffectiveInstanceConfig());
+    const startItems = items.filter((i) => i.align !== 'end');
+    const endItems = items.filter((i) => i.align === 'end');
 
-    items.forEach((item, idx) => {
-      const grp = item.group ?? item.sourceId;
-      if (idx > 0 && grp !== prevGroup) {
-        const sep = document.createElement('span');
-        sep.className = 'tb-sep';
-        this.barEl.appendChild(sep);
+    const appendGroup = (list: ToolbarItemDescriptor[]) => {
+      let prevGroup: string | undefined;
+      list.forEach((item, idx) => {
+        const grp = item.group ?? item.sourceId;
+        if (idx > 0 && grp !== prevGroup) {
+          const sep = document.createElement('span');
+          sep.className = 'tb-sep';
+          this.barEl.appendChild(sep);
+        }
+        prevGroup = grp;
+        this.barEl.appendChild(this.renderItem(item));
+      });
+    };
+
+    appendGroup(startItems);
+    if (endItems.length > 0) {
+      if (startItems.length > 0) {
+        const spacer = document.createElement('span');
+        spacer.className = 'tb-spacer';
+        this.barEl.appendChild(spacer);
       }
-      prevGroup = grp;
-      this.barEl.appendChild(this.renderItem(item));
-    });
+      appendGroup(endItems);
+    }
 
     if (this._mode === 'popup') {
       const closeBtn = document.createElement('button');
@@ -370,11 +428,12 @@ export class GmeToolbarElement extends BaseHTMLElement {
     }
   }
 
-  private renderItem(item: ToolbarItemDescriptor): HTMLElement {
+  protected renderItem(item: ToolbarItemDescriptor): HTMLElement {
     if (item.kind === 'button') {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'tb-btn';
+      btn.dataset['tbId'] = item.id;
       if (item.active) btn.classList.add('active');
       if (item.variant === 'primary') btn.classList.add('primary');
       if (item.variant === 'danger') btn.classList.add('danger');
@@ -388,6 +447,7 @@ export class GmeToolbarElement extends BaseHTMLElement {
         btn.appendChild(b);
       }
       btn.addEventListener('click', () => {
+        this.onItemAction(item);
         void item.onClick();
       });
       return btn;
@@ -396,6 +456,7 @@ export class GmeToolbarElement extends BaseHTMLElement {
     if (item.kind === 'dropdown') {
       const wrap = document.createElement('label');
       wrap.className = 'tb-dropdown-wrap';
+      wrap.dataset['tbId'] = item.id;
       if (item.title) wrap.title = item.title;
       if (item.label) wrap.append(document.createTextNode(`${item.label}:`));
       const sel = document.createElement('select');
@@ -418,6 +479,7 @@ export class GmeToolbarElement extends BaseHTMLElement {
     if (item.kind === 'switch') {
       const lbl = document.createElement('label');
       lbl.className = 'tb-switch';
+      lbl.dataset['tbId'] = item.id;
       if (item.title) lbl.title = item.title;
       const cb = document.createElement('input');
       cb.type = 'checkbox';
@@ -433,6 +495,7 @@ export class GmeToolbarElement extends BaseHTMLElement {
     if (item.kind === 'badge') {
       const span = document.createElement('span');
       span.className = `tb-badge ${item.tone ?? 'neutral'}`;
+      span.dataset['tbId'] = item.id;
       if (item.title) span.title = item.title;
       span.textContent = item.label ? `${item.label}: ${item.text}` : item.text;
       return span;
@@ -450,6 +513,9 @@ export class GmeToolbarElement extends BaseHTMLElement {
     inp.addEventListener('input', () => item.onInput(inp.value));
     return inp;
   }
+
+  /** Subclass hook fired when a toolbar/footer button is clicked. */
+  protected onItemAction(_item: ToolbarItemDescriptor): void {}
 }
 
 export function defineToolbarElement(tagName = 'gme-toolbar'): void {
@@ -459,3 +525,282 @@ export function defineToolbarElement(tagName = 'gme-toolbar'): void {
 }
 
 defineToolbarElement();
+
+/** Toolbar item ID that toggles the footer's built-in notification drawer when clicked. */
+export const FOOTER_NOTIFICATIONS_ITEM_ID = 'gme:status-notifications';
+
+/**
+ * Footer / Status Bar Web Component (`<gme-footer>`), built directly as an
+ * extension of `<gme-toolbar>` (`GmeToolbarElement`) sharing the same
+ * `ToolbarRegistry` (`GME_TOOLBAR_REGISTRY_CONTEXT`).
+ *
+ * - Renders items whose effective placement is `'footer'` (all `kind: 'badge'`
+ *   items route here by default, plus any buttons/controls with `placement: 'footer'`).
+ * - Placed as an independent DOM element in a bottom layout track separate from `<gme-toolbar>`.
+ * - Includes an optional fly-up notification drawer bound to `<gme-app>`'s
+ *   `GmeWorkspaceStore` when the user clicks the notifications indicator.
+ */
+export class GmeFooterElement extends GmeToolbarElement {
+  private workspace: GmeWorkspaceStore | null = null;
+  private unsubWsContext: (() => void) | null = null;
+  private unsubWsState: (() => void) | null = null;
+  private notificationsOpen = false;
+  private readonly drawerEl: HTMLDivElement;
+
+  constructor() {
+    super();
+    this._placement = 'footer';
+    this.barEl.setAttribute('role', 'contentinfo');
+    this.barEl.setAttribute('aria-label', 'WebGME Footer');
+
+    const extraStyle = document.createElement('style');
+    extraStyle.textContent = `
+      .tb-bar {
+        padding: 4px 12px;
+        gap: 6px;
+        background: #f1f5f9;
+        border-bottom: none;
+        border-top: 1px solid #cbd5e1;
+        min-height: 26px;
+        font-size: 11px;
+      }
+      .tb-sep {
+        height: 14px;
+        background: #cbd5e1;
+      }
+      .tb-btn {
+        padding: 2px 7px;
+        font-size: 10.5px;
+      }
+      .ft-drawer {
+        display: none;
+        position: absolute;
+        right: 12px;
+        bottom: calc(100% + 6px);
+        width: min(380px, 92vw);
+        max-height: 280px;
+        background: #ffffff;
+        border: 1px solid #cbd5e1;
+        border-radius: 8px;
+        box-shadow: 0 12px 30px rgba(15, 23, 42, 0.22);
+        z-index: 60;
+        flex-direction: column;
+        overflow: hidden;
+      }
+      .ft-drawer.open { display: flex; }
+      .ft-drawer-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 7px 10px;
+        background: #f8fafc;
+        border-bottom: 1px solid #e2e8f0;
+        font-size: 11px;
+        font-weight: 700;
+        color: #334155;
+      }
+      .ft-drawer-actions {
+        display: inline-flex;
+        gap: 6px;
+      }
+      .ft-drawer-actions button {
+        border: 1px solid #cbd5e1;
+        background: #ffffff;
+        color: #475569;
+        border-radius: 4px;
+        padding: 2px 6px;
+        font-size: 10px;
+        cursor: pointer;
+      }
+      .ft-drawer-list {
+        overflow-y: auto;
+        padding: 6px 8px;
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+      .ft-note {
+        display: flex;
+        align-items: flex-start;
+        gap: 7px;
+        padding: 6px 8px;
+        border-radius: 5px;
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        font-size: 11px;
+      }
+      .ft-note-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 999px;
+        margin-top: 4px;
+        flex-shrink: 0;
+        background: #64748b;
+      }
+      .ft-note.info .ft-note-dot { background: #2563eb; }
+      .ft-note.success .ft-note-dot { background: #16a34a; }
+      .ft-note.warning .ft-note-dot { background: #d97706; }
+      .ft-note.error .ft-note-dot { background: #dc2626; }
+      .ft-note-body { flex: 1; min-width: 0; }
+      .ft-note-msg { color: #0f172a; word-break: break-word; }
+      .ft-note-meta { font-size: 10px; color: #64748b; margin-top: 2px; }
+      .ft-note-dismiss {
+        border: none;
+        background: transparent;
+        color: #94a3b8;
+        cursor: pointer;
+        font-size: 13px;
+        line-height: 1;
+        padding: 0 2px;
+      }
+      .ft-note-dismiss:hover { color: #334155; }
+      .ft-empty {
+        padding: 14px 8px;
+        text-align: center;
+        color: #94a3b8;
+        font-size: 11px;
+      }
+    `;
+    this.shadowRoot?.appendChild(extraStyle);
+
+    this.drawerEl = document.createElement('div');
+    this.drawerEl.className = 'ft-drawer';
+    this.drawerEl.setAttribute('role', 'dialog');
+    this.drawerEl.setAttribute('aria-label', 'Notifications');
+    this.wrapEl.appendChild(this.drawerEl);
+  }
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+    if (this.getAttribute('auto-wire') !== 'false') {
+      this.unsubWsContext?.();
+      this.unsubWsContext = requestContext(
+        this,
+        GME_WORKSPACE_CONTEXT,
+        (ws) => this.bindWorkspace(ws),
+        true,
+      );
+    }
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this.unsubWsContext?.();
+    this.unsubWsContext = null;
+    this.unsubWsState?.();
+    this.unsubWsState = null;
+    this.workspace = null;
+  }
+
+  setWorkspace(ws: GmeWorkspaceStore | null): void {
+    this.bindWorkspace(ws);
+  }
+
+  openNotifications(): void {
+    this.notificationsOpen = true;
+    this.workspace?.markNotificationsRead();
+    this.renderNotifications();
+  }
+
+  closeNotifications(): void {
+    this.notificationsOpen = false;
+    this.drawerEl.classList.remove('open');
+  }
+
+  toggleNotifications(): void {
+    if (this.notificationsOpen) this.closeNotifications();
+    else this.openNotifications();
+  }
+
+  protected override onItemAction(item: ToolbarItemDescriptor): void {
+    if (item.id === FOOTER_NOTIFICATIONS_ITEM_ID) {
+      this.toggleNotifications();
+    }
+  }
+
+  private bindWorkspace(ws: GmeWorkspaceStore | null): void {
+    if (this.workspace === ws) return;
+    this.unsubWsState?.();
+    this.unsubWsState = null;
+    this.workspace = ws;
+    if (ws) {
+      this.unsubWsState = ws.subscribe(() => {
+        if (this.notificationsOpen) this.renderNotifications();
+      });
+    }
+    if (this.notificationsOpen) this.renderNotifications();
+  }
+
+  private renderNotifications(): void {
+    this.drawerEl.classList.toggle('open', this.notificationsOpen);
+    if (!this.notificationsOpen) return;
+    this.drawerEl.replaceChildren();
+
+    const notes: readonly GmeNotification[] = this.workspace?.getState().notifications ?? [];
+
+    const head = document.createElement('div');
+    head.className = 'ft-drawer-head';
+    const title = document.createElement('span');
+    title.textContent = `Notifications (${notes.length})`;
+    const actions = document.createElement('div');
+    actions.className = 'ft-drawer-actions';
+    if (notes.length > 0 && this.workspace) {
+      const clearBtn = document.createElement('button');
+      clearBtn.type = 'button';
+      clearBtn.textContent = 'Clear';
+      clearBtn.addEventListener('click', () => this.workspace?.clearNotifications());
+      actions.appendChild(clearBtn);
+    }
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.textContent = '×';
+    closeBtn.title = 'Close notifications';
+    closeBtn.addEventListener('click', () => this.closeNotifications());
+    actions.appendChild(closeBtn);
+    head.append(title, actions);
+    this.drawerEl.appendChild(head);
+
+    const list = document.createElement('div');
+    list.className = 'ft-drawer-list';
+    if (notes.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'ft-empty';
+      empty.textContent = 'No notifications.';
+      list.appendChild(empty);
+    } else {
+      for (const note of [...notes].reverse()) {
+        const row = document.createElement('div');
+        row.className = `ft-note ${note.severity}`;
+        const dot = document.createElement('span');
+        dot.className = 'ft-note-dot';
+        const body = document.createElement('div');
+        body.className = 'ft-note-body';
+        const msg = document.createElement('div');
+        msg.className = 'ft-note-msg';
+        msg.textContent = note.message;
+        const meta = document.createElement('div');
+        meta.className = 'ft-note-meta';
+        const time = new Date(note.timestamp).toLocaleTimeString();
+        meta.textContent = note.source ? `${note.source} · ${time}` : time;
+        body.append(msg, meta);
+        const dismiss = document.createElement('button');
+        dismiss.type = 'button';
+        dismiss.className = 'ft-note-dismiss';
+        dismiss.textContent = '×';
+        dismiss.title = 'Dismiss';
+        dismiss.addEventListener('click', () => this.workspace?.dismissNotification(note.id));
+        row.append(dot, body, dismiss);
+        list.appendChild(row);
+      }
+    }
+    this.drawerEl.appendChild(list);
+  }
+}
+
+export function defineFooterElement(tagName = 'gme-footer'): void {
+  if (typeof customElements !== 'undefined' && !customElements.get(tagName)) {
+    customElements.define(tagName, GmeFooterElement);
+  }
+}
+
+defineFooterElement();

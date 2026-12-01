@@ -400,9 +400,9 @@ The packages cover modeling and editing. These classic WebGME features are **not
 | Project / branch / commit selection, project creation, history, merge | Packaged as `<gme-project-manager>` ([UI Components Guide §5](UI_COMPONENTS_GUIDE.md#5-project-manager-webgme-vizproject-manager)). With a non-WebGME backend, implement `ProjectServiceLike` and set `manager.service`. |
 | Login / authentication | Handled by the webgme-engine server and session. The connector reuses the page's session. |
 | Libraries (add / update / rename / remove / view metamodel) | Packaged as `<gme-library-manager>` ([UI Components Guide §6](UI_COMPONENTS_GUIDE.md#6-library-manager-webgme-vizlibrary-manager)). |
-| Undo / redo | Not packaged. Wire the client's undo/redo into a global function house. Commit history is part of `<gme-project-manager>`. |
+| Live client events, status badges, fork recovery & notifications | Built into `<gme-app>` (`attachLiveClientBridge` + `attachWorkspaceStatusHouse`) and `<gme-footer>` (status badges route to `<gme-footer>` by default, with fly-up notification drawer and one-click `Fork Branch` recovery on `AHEAD_NOT_SYNC`). |
+| Undo / redo | Built into `<gme-app>` (`workspace.undo()` / `workspace.redo()`, `Ctrl+Z` / `Ctrl+Y`, and automatic toolbar Undo/Redo buttons when the client supports them). |
 | Plugin execution & results | Not packaged. The playground has a stub "Run Plugin" function house. |
-| Notifications / status / errors | Use `gme-workspace-change` (`status`, `errorMessage`) and a `badge` toolbar item. |
 | URL deep linking | Use `app.onNavigate` plus `active-object` / `project` / `branch` attributes. |
 | Aspects, constraints UI | Intentionally deferred (see roadmap). |
 | Canvas multi-selection | Roadmap. The property editor engine already supports multiple nodes. |
