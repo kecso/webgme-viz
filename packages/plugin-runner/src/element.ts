@@ -28,7 +28,8 @@ const BaseHTMLElement = (
 /**
  * Configurable WebGME Plugin Runner & Valid-Plugins Manager (`<gme-plugin-runner>`).
  *
- * - Adjusts automatically to the selected node (falling back to the context node when nothing is selected).
+ * - Targets the active node by default (`targetPolicy: 'active-node'`), or the selected node
+ *   falling back to the active node when configured (`targetPolicy: 'selection-or-active'`).
  * - Bundles executing valid plugins AND managing `validPlugins` (add/remove on the META concept
  *   or the instance, governed by `PluginRunnerConfig`) inside one toolbar-triggered component.
  * - Auto-wires to `<gme-app>` via W3C Context Protocol (`GME_WORKSPACE_CONTEXT` &

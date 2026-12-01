@@ -47,7 +47,8 @@ const MAX_RESULTS = 20;
 /**
  * Headless reactive controller for `@webgme-viz/plugin-runner`.
  *
- * - Adjusts dynamically to the selected node (falling back to the context node when nothing is selected).
+ * - Targets the active node by default (`targetPolicy: 'active-node'`), or the selected node
+ *   with fallback to the active node when configured (`targetPolicy: 'selection-or-active'`).
  * - Exposes valid plugins for the active target, metadata loading, config validation, execution, and results.
  * - Bundles management of `validPlugins` on either the META concept or the instance (configurable via `PluginRunnerConfig`).
  */

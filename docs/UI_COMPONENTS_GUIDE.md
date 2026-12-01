@@ -248,9 +248,10 @@ Covers classic WebGME library management (AddOrUpdateLibraryDialog and the tree-
 
 Standalone `<gme-plugin-runner>` component bundling plugin execution and `validPlugins` management directly into the toolbar:
 
-- **Selection-first targeting (`targetPolicy`)**: Defaults to `'selection-or-context'` — the toolbar's **Plugins** trigger (`Plugins [N]`), valid plugin list, and execution context automatically adjust to the currently selected node/edge and fall back to the context node (`activeObjectId`) when nothing is selected. Set `targetPolicy: 'context-only'` to stay pinned to the container context node.
+- **Active-node default with opt-in selection targeting (`targetPolicy`)**: Which toolbar elements are shown always follows the active node (`activeObjectId`), and every toolbar element (flavor actions via `toolbarTarget`, and `<gme-plugin-runner>` via `targetPolicy`) defaults to `'active-node'`. Set `targetPolicy: 'selection-or-active'` on `<gme-plugin-runner>` (or `toolbarTarget: 'selection-or-active'` on a flavor action) when you want that specific toolbar element to target the selected node/edge and fall back to the active node.
 - **Bundled valid-plugins management**: Users can add and remove `validPlugins` directly inside the toolbar's **Plugins** modal (**Manage Valid Plugins** tab), choosing whether to edit on the **META Concept** or the **Instance** (with one-click **Reset to inherited** when an instance has an override, and automatic read-only guards for library concepts).
 - **Configurable behavior (`PluginRunnerConfig`)**:
+  - `targetPolicy` (`'active-node'` default | `'selection-or-active'`): whether the plugin target stays on the active node or follows the selected node first.
   - `allowManageValidPlugins` (default `true`): enable/disable valid-plugin editing.
   - `manageTargetMode` (`'both'` default | `'concept'` | `'instance'`): restrict whether users can edit on the concept, the instance, or switch between both.
   - `defaultManageTarget` (`'concept'` | `'instance'`): default scope when `manageTargetMode: 'both'`.
@@ -265,7 +266,7 @@ const plugins = wirePluginRunner({
   visualizer,
   toolbarRegistry,
   config: {
-    targetPolicy: 'selection-or-context',
+    targetPolicy: 'active-node', // or 'selection-or-active'
     manageTargetMode: 'both', // or 'concept' | 'instance'
   },
 });

@@ -242,6 +242,15 @@ export interface FlavorActionDescriptor {
     target?: FlavorActionTarget,
   ) => boolean;
   /**
+   * Controls which node is passed to `resolveLabel`, `isEnabled`, and `run` when
+   * this action is rendered on the `'toolbar'` surface:
+   * - `'active-node'` (default): always targets the active context node (`ctx.activeObjectId`).
+   * - `'selection-or-active'`: targets the selected node/edge when present, falling back to `ctx.activeObjectId`.
+   *
+   * Note: which actions are visible on the toolbar (`getActions('toolbar')`) always follows the active node.
+   */
+  readonly toolbarTarget?: 'active-node' | 'selection-or-active';
+  /**
    * Turns a `'toolbar'` action into a dropdown selector (e.g. MetaEditor sheet
    * picker). The chosen value is passed to `run` as `payload`.
    */

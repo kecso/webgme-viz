@@ -321,10 +321,7 @@ export function bindVisualizerToToolbar(
   sourceId = 'visualizer:active-flavor',
   options: RegisterSourceOptions = { priority: 20 },
 ): { refresh: () => void; dispose: () => void } {
-  const resolveTargetOpts = (): { nodeId?: string; edgeId?: string } | undefined => {
-    const sel = visualizer.engine.getSelection();
-    if (sel.nodeIds[0] !== undefined) return { nodeId: sel.nodeIds[0] };
-    if (sel.edgeIds[0] !== undefined) return { edgeId: sel.edgeIds[0] };
+  const resolveActiveTargetOpts = (): { nodeId?: string } | undefined => {
     const activeObjectId = visualizer.getContext().activeObjectId;
     if (activeObjectId !== null && activeObjectId !== undefined) {
       return { nodeId: activeObjectId };
@@ -332,22 +329,38 @@ export function bindVisualizerToToolbar(
     return undefined;
   };
 
+  const resolveActionTargetOpts = (
+    toolbarTarget?: 'active-node' | 'selection-or-active',
+  ): { nodeId?: string; edgeId?: string } | undefined => {
+    if (toolbarTarget === 'selection-or-active') {
+      const sel = visualizer.engine.getSelection();
+      if (sel.nodeIds[0] !== undefined) return { nodeId: sel.nodeIds[0] };
+      if (sel.edgeIds[0] !== undefined) return { edgeId: sel.edgeIds[0] };
+    }
+    return resolveActiveTargetOpts();
+  };
+
   const buildItems = (): ToolbarItemDescriptor[] => {
     const ctx = visualizer.getContext();
     const client = visualizer.getClient();
-    const targetOpts = resolveTargetOpts();
-    return visualizer.getActions('toolbar', targetOpts).map((act): ToolbarItemDescriptor => {
+    const activeTargetOpts = resolveActiveTargetOpts();
+    // Which elements are shown on the toolbar always follows the active node
+    return visualizer.getActions('toolbar', activeTargetOpts).map((act): ToolbarItemDescriptor => {
+      const itemTargetOpts = resolveActionTargetOpts(act.toolbarTarget);
       if (act.toolbarOptions) {
         return {
           id: act.id,
           kind: 'dropdown',
-          label: visualizer.resolveActionLabel(act, targetOpts),
+          label: visualizer.resolveActionLabel(act, itemTargetOpts),
           group: act.group ?? 'flavor',
-          disabled: !visualizer.isActionEnabled(act, targetOpts),
+          disabled: !visualizer.isActionEnabled(act, itemTargetOpts),
           value: act.toolbarValue?.(ctx, client) ?? '',
           options: [...act.toolbarOptions(ctx, client)],
           onChange: async (value: string) => {
-            await visualizer.invokeAction(act.id, { ...resolveTargetOpts(), payload: value });
+            await visualizer.invokeAction(act.id, {
+              ...resolveActionTargetOpts(act.toolbarTarget),
+              payload: value,
+            });
             refresh();
           },
         };
@@ -355,12 +368,12 @@ export function bindVisualizerToToolbar(
       return {
         id: act.id,
         kind: 'button',
-        label: visualizer.resolveActionLabel(act, targetOpts),
+        label: visualizer.resolveActionLabel(act, itemTargetOpts),
         group: act.group ?? 'flavor',
         active: Boolean(act.isActive?.(ctx)),
-        disabled: !visualizer.isActionEnabled(act, targetOpts),
+        disabled: !visualizer.isActionEnabled(act, itemTargetOpts),
         onClick: async () => {
-          await visualizer.invokeAction(act.id, resolveTargetOpts());
+          await visualizer.invokeAction(act.id, resolveActionTargetOpts(act.toolbarTarget));
           refresh();
         },
       };

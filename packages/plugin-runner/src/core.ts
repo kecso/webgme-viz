@@ -4,7 +4,7 @@ export type PluginRunnerMode = 'panel' | 'popup';
 export type PluginRunnerTab = 'run' | 'manage' | 'results';
 export type PluginManageTarget = 'concept' | 'instance';
 export type PluginManageTargetMode = 'both' | 'concept' | 'instance';
-export type PluginTargetPolicy = 'selection-or-context' | 'context-only';
+export type PluginTargetPolicy = 'active-node' | 'selection-or-active';
 export type PluginExecutionSide = 'auto' | 'browser' | 'server';
 
 export interface PluginConfigField {
@@ -90,7 +90,7 @@ export interface PluginServiceLike {
  * scope policy, execution side preference, plugin whitelists/blacklists, and toolbar layout.
  */
 export interface PluginRunnerConfig {
-  /** Follow selected node first with fallback to context node (`'selection-or-context'`, default), or stay on context node (`'context-only'`). */
+  /** Target node for valid plugins and execution: `'active-node'` (default) always follows `activeObjectId`; `'selection-or-active'` targets the selected node/edge first with fallback to `activeObjectId`. */
   readonly targetPolicy?: PluginTargetPolicy;
   /** Allow users to add/remove `validPlugins` directly from the toolbar plugin menu (default `true`). */
   readonly allowManageValidPlugins?: boolean;
@@ -234,22 +234,22 @@ export function resolveConceptNodeId(nodeId: string, client: GmeClientLike | nul
 
 /**
  * Resolves the active plugin target node:
- * - `'selection-or-context'` (default): first selected node, else first selected edge, else context node (`activeObjectId`).
- * - `'context-only'`: always context node (`activeObjectId`), with selection passed along as `activeSelection`.
+ * - `'active-node'` (default): always targets the active context node (`activeObjectId`), passing selection as `activeSelection`.
+ * - `'selection-or-active'`: targets the first selected node/edge when present, falling back to `activeObjectId`.
  */
 export function resolvePluginTarget(
   input: PluginTargetInput,
   client: GmeClientLike | null,
   config: PluginRunnerConfig = {},
 ): PluginTargetInfo {
-  const policy = config.targetPolicy ?? 'selection-or-context';
+  const policy = config.targetPolicy ?? 'active-node';
   const contextId = input.activeObjectId ?? '';
 
   let targetNodeId = contextId;
   let source: 'selection' | 'context' = 'context';
   let activeSelection: readonly string[] = [...input.selectionNodeIds, ...input.selectionEdgeIds];
 
-  if (policy === 'selection-or-context') {
+  if (policy === 'selection-or-active') {
     if (input.selectionNodeIds.length > 0) {
       targetNodeId = input.selectionNodeIds[0]!;
       source = 'selection';

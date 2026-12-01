@@ -228,10 +228,23 @@ describe('@webgme-viz/plugin-runner: Core, Concept/Instance Management & Config 
     expect(resolveConceptNodeId('/meta/Block', client)).toBe('/meta/Block');
     expect(resolveConceptNodeId('/m/derived', client)).toBe('/meta/Block'); // walks base chain
 
-    // Selection node wins over context node
+    // Default policy ('active-node') always targets activeObjectId while passing selection as activeSelection
+    const defaultTarget = resolvePluginTarget(
+      { selectionNodeIds: ['/m/p1'], selectionEdgeIds: [], activeObjectId: '/m' },
+      client,
+    );
+    expect(defaultTarget).toMatchObject({
+      targetNodeId: '/m',
+      targetName: 'SystemModel',
+      source: 'context',
+      activeSelection: ['/m/p1'],
+    });
+
+    // Opt-in 'selection-or-active': selected node wins over active node
     const selTarget = resolvePluginTarget(
       { selectionNodeIds: ['/m/p1'], selectionEdgeIds: [], activeObjectId: '/m' },
       client,
+      { targetPolicy: 'selection-or-active' },
     );
     expect(selTarget).toMatchObject({
       targetNodeId: '/m/p1',
@@ -243,36 +256,27 @@ describe('@webgme-viz/plugin-runner: Core, Concept/Instance Management & Config 
       conceptReadOnly: false,
     });
 
-    // Edge selection wins when no node is selected
+    // Opt-in 'selection-or-active': edge selection wins when no node is selected
     const edgeTarget = resolvePluginTarget(
       { selectionNodeIds: [], selectionEdgeIds: ['/m/e1'], activeObjectId: '/m' },
       client,
+      { targetPolicy: 'selection-or-active' },
     );
     expect(edgeTarget).toMatchObject({ targetNodeId: '/m/e1', source: 'selection' });
 
-    // No selection -> falls back to context node
+    // Opt-in 'selection-or-active' with no selection -> falls back to active node
     const ctxTarget = resolvePluginTarget(
       { selectionNodeIds: [], selectionEdgeIds: [], activeObjectId: '/m' },
       client,
+      { targetPolicy: 'selection-or-active' },
     );
     expect(ctxTarget).toMatchObject({ targetNodeId: '/m', targetName: 'SystemModel', source: 'context' });
-
-    // context-only policy ignores selection for targetNodeId while preserving activeSelection
-    const ctxOnly = resolvePluginTarget(
-      { selectionNodeIds: ['/m/p1'], selectionEdgeIds: [], activeObjectId: '/m' },
-      client,
-      { targetPolicy: 'context-only' },
-    );
-    expect(ctxOnly).toMatchObject({
-      targetNodeId: '/m',
-      source: 'context',
-      activeSelection: ['/m/p1'],
-    });
 
     // Library concept is read-only, so manage target defaults to instance
     const libTarget = resolvePluginTarget(
       { selectionNodeIds: ['/m/libInst'], selectionEdgeIds: [], activeObjectId: '/m' },
       client,
+      { targetPolicy: 'selection-or-active' },
     );
     expect(libTarget.conceptReadOnly).toBe(true);
     expect(libTarget.conceptReadOnlyReason).toContain('library');
@@ -305,6 +309,7 @@ describe('@webgme-viz/plugin-runner: Core, Concept/Instance Management & Config 
     const target = resolvePluginTarget(
       { selectionNodeIds: ['/m/p1'], selectionEdgeIds: [], activeObjectId: '/m' },
       client,
+      { targetPolicy: 'selection-or-active' },
     );
     // Initially inherits Validator & CodeGen from /meta/Block
     expect(inspectValidPlugins(target, client)).toMatchObject({
@@ -499,16 +504,20 @@ describe('@webgme-viz/plugin-runner: Service, Controller & Wiring', () => {
     ctrl.setService(svc);
     await ctrl.refreshAvailablePlugins();
 
-    // Context node (/m) has ModelStats; selecting /m/p1 switches to Validator + CodeGen!
+    // Default policy ('active-node'): stays on active node (/m) even when /m/p1 is selected
+    ctrl.setTargetInput({ selectionNodeIds: ['/m/p1'], selectionEdgeIds: [], activeObjectId: '/m' });
+    expect(ctrl.getState().validInfo.effectivePlugins).toEqual(['ModelStats']);
+
+    // Opt-in 'selection-or-active': switches to /m/p1 when selected, falls back to /m when unselected
+    ctrl.setConfig({ targetPolicy: 'selection-or-active', showInlineRunButtons: true, maxInlineRunButtons: 2 });
     ctrl.setTargetInput({ selectionNodeIds: [], selectionEdgeIds: [], activeObjectId: '/m' });
     expect(ctrl.getState().validInfo.effectivePlugins).toEqual(['ModelStats']);
 
     ctrl.setTargetInput({ selectionNodeIds: ['/m/p1'], selectionEdgeIds: [], activeObjectId: '/m' });
     expect(ctrl.getState().validInfo.effectivePlugins).toEqual(['Validator', 'CodeGen']);
 
-    // Build toolbar items (adapts to selection & supports showInlineRunButtons)
+    // Build toolbar items (adapts to selection when configured & supports showInlineRunButtons)
     const openSpy = vi.fn();
-    ctrl.setConfig({ showInlineRunButtons: true, maxInlineRunButtons: 2 });
     const tbItems = ctrl.buildToolbarItems(openSpy);
     expect(tbItems.map((i) => i.id)).toEqual([
       'plugin-runner:open',
@@ -668,6 +677,7 @@ describe('@webgme-viz/plugin-runner: Service, Controller & Wiring', () => {
     const client = new FakePluginClient();
     seedHierarchy(client);
     ctrl.setClient(client);
+    ctrl.setConfig({ targetPolicy: 'selection-or-active' });
     ctrl.setTargetInput({ selectionNodeIds: ['/meta/Block'], selectionEdgeIds: [], activeObjectId: '' });
     expect(ctrl.toggleValidPlugin('Validator')).toBe(true); // removes Validator
     expect(ctrl.toggleValidPlugin('Validator')).toBe(true); // adds it back
@@ -675,10 +685,18 @@ describe('@webgme-viz/plugin-runner: Service, Controller & Wiring', () => {
 
     // Project read-only reason & no-concept reason
     client.readOnly = true;
-    const roTarget = resolvePluginTarget({ selectionNodeIds: ['/m/p1'], selectionEdgeIds: [], activeObjectId: '/m' }, client);
+    const roTarget = resolvePluginTarget(
+      { selectionNodeIds: ['/m/p1'], selectionEdgeIds: [], activeObjectId: '/m' },
+      client,
+      { targetPolicy: 'selection-or-active' },
+    );
     expect(roTarget.conceptReadOnlyReason).toContain('read-only');
     client.readOnly = false;
-    const noConcept = resolvePluginTarget({ selectionNodeIds: ['/unknown'], selectionEdgeIds: [], activeObjectId: '/m' }, client);
+    const noConcept = resolvePluginTarget(
+      { selectionNodeIds: ['/unknown'], selectionEdgeIds: [], activeObjectId: '/m' },
+      client,
+      { targetPolicy: 'selection-or-active' },
+    );
     expect(noConcept.conceptReadOnlyReason).toContain('No META concept');
     expect(resolveManageTargetNode(noConcept, 'concept', { manageTargetMode: 'concept' }).writable).toBe(false);
     expect(resolveManageTargetNode({ ...noConcept, instanceReadOnly: true }, 'instance', { manageTargetMode: 'instance' }).reason).toContain('read-only');

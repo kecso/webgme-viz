@@ -357,21 +357,37 @@ describe('@webgme-viz/toolbar: Registry, Function Houses, Wiring & Multi-Editor 
     wiredFooter.dispose();
   });
 
-  it('adjusts bindVisualizerToToolbar actions to the selected node or context node when nothing is selected', async () => {
+  it('keeps toolbar visibility on active node, defaults action targets to active node, and allows per-action selection-or-active opt-in', async () => {
     const client = new MinimalClient();
-    const seenTargets: Array<string | undefined> = [];
+    const defaultTargets: Array<string | undefined> = [];
+    const optInTargets: Array<string | undefined> = [];
+    const visibleTargets: Array<string | undefined> = [];
     const viz = new WebGMEVisualizer({
       client,
       flavor: {
-        ...makeFlavor('act:target', () => 'Act', () => {}, () => false),
+        ...makeFlavor('act:default', () => 'Act', () => {}, () => false),
         actions: [
           {
-            id: 'act:target',
-            label: 'Act',
-            resolveLabel: (ctx, _c, target) => `Target:${target?.nodeId ?? ctx.activeObjectId ?? ''}`,
+            id: 'act:default',
+            label: 'Default',
+            resolveLabel: (_ctx, _c, target) => `Def:${target?.nodeId ?? ''}`,
+            isVisible: (_ctx, _c, target) => {
+              visibleTargets.push(target?.nodeId);
+              return target?.nodeId === '/ctx';
+            },
             surfaces: ['toolbar'],
             run: ({ nodeId }) => {
-              seenTargets.push(nodeId);
+              defaultTargets.push(nodeId);
+            },
+          },
+          {
+            id: 'act:sel-opt-in',
+            label: 'SelOptIn',
+            toolbarTarget: 'selection-or-active',
+            resolveLabel: (_ctx, _c, target) => `Sel:${target?.nodeId ?? target?.edgeId ?? ''}`,
+            surfaces: ['toolbar'],
+            run: ({ nodeId, edgeId }) => {
+              optInTargets.push(nodeId ?? edgeId);
             },
           },
         ],
@@ -380,24 +396,33 @@ describe('@webgme-viz/toolbar: Registry, Function Houses, Wiring & Multi-Editor 
     });
     viz.engine.setScene(
       [{ id: '/ctx/n1', name: 'N1', displayName: 'N1', x: 0, y: 0, w: 10, h: 10, ports: [] }],
-      [],
+      [{ id: '/ctx/e1', kind: 'conn', src: { nodeId: '/ctx/n1' }, dst: { nodeId: '/ctx/n1' } }],
     );
 
     const reg = new ToolbarRegistry();
     const binding = bindVisualizerToToolbar(viz, reg);
 
-    // No selection -> targets context node '/ctx'
-    let item = reg.getVisibleItems()[0]!;
-    expect(item.label).toBe('Target:/ctx');
-    if (item.kind === 'button') await item.onClick();
+    // No selection -> both actions target active node '/ctx'
+    let items = reg.getVisibleItems();
+    expect(items.map((i) => i.label)).toEqual(['Def:/ctx', 'Sel:/ctx']);
+    for (const i of items) if (i.kind === 'button') await i.onClick();
 
-    // Select node '/ctx/n1' -> toolbar adjusts automatically to selected node
+    // Select node '/ctx/n1':
+    // - act:default STAYS visible (visibility follows active node '/ctx') and STILL targets '/ctx'
+    // - act:sel-opt-in switches to selected node '/ctx/n1'
     viz.engine.setSelection(['/ctx/n1'], []);
-    item = reg.getVisibleItems()[0]!;
-    expect(item.label).toBe('Target:/ctx/n1');
-    if (item.kind === 'button') await item.onClick();
+    items = reg.getVisibleItems();
+    expect(items.map((i) => i.label)).toEqual(['Def:/ctx', 'Sel:/ctx/n1']);
+    for (const i of items) if (i.kind === 'button') await i.onClick();
 
-    expect(seenTargets).toEqual(['/ctx', '/ctx/n1']);
+    // Select edge '/ctx/e1' -> opt-in action switches to edge
+    viz.engine.setSelection([], ['/ctx/e1']);
+    items = reg.getVisibleItems();
+    expect(items.map((i) => i.label)).toEqual(['Def:/ctx', 'Sel:/ctx/e1']);
+
+    expect(visibleTargets.every((id) => id === '/ctx')).toBe(true);
+    expect(defaultTargets).toEqual(['/ctx', '/ctx']);
+    expect(optInTargets).toEqual(['/ctx', '/ctx/n1']);
     binding.dispose();
     viz.destroy();
   });
