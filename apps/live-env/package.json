@@ -31,6 +31,7 @@
     "@webgme-viz/flavor-model": "workspace:*",
     "@webgme-viz/library-manager": "workspace:*",
     "@webgme-viz/object-browser": "workspace:*",
+    "@webgme-viz/plugin-runner": "workspace:*",
     "@webgme-viz/project-manager": "workspace:*",
     "@webgme-viz/property-editor": "workspace:*",
     "@webgme-viz/toolbar": "workspace:*",

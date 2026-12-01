@@ -172,6 +172,9 @@ export const WEBGME_CLIENT_EVENTS = {
   UNDO_AVAILABLE: 'UNDO_AVAILABLE',
   REDO_AVAILABLE: 'REDO_AVAILABLE',
   NOTIFICATION: 'NOTIFICATION',
+  PLUGIN_NOTIFICATION: 'PLUGIN_NOTIFICATION',
+  PLUGIN_INITIATED: 'PLUGIN_INITIATED',
+  PLUGIN_FINISHED: 'PLUGIN_FINISHED',
   CONNECTED_USERS_CHANGED: 'CONNECTED_USERS_CHANGED',
 } as const;
 
@@ -213,6 +216,26 @@ export interface GmeClientLike {
   notifyUser?(
     notification: string | { message: string; severity?: string; [k: string]: unknown },
   ): void;
+
+  // Live webgme-engine PluginManager API (all optional)
+  filterPlugins?(pluginIds: readonly string[], nodePath?: string): string[];
+  getCurrentPluginContext?(
+    pluginId?: string,
+    activeNodeId?: string,
+    activeSelectionIds?: readonly string[],
+  ): Record<string, unknown>;
+  runBrowserPlugin?(
+    pluginId: string,
+    context: Record<string, unknown>,
+    callback: (err: unknown, result?: unknown) => void,
+  ): void;
+  runServerPlugin?(
+    pluginId: string,
+    context: Record<string, unknown>,
+    callback: (err: unknown, result?: unknown) => void,
+  ): void;
+  abortPlugin?(executionId: string): void;
+  getRunningPlugins?(): Record<string, unknown>;
 
   // Standard WebGME mutation methods (optional for read-only mocks)
   setAttribute?(nodeId: string, name: string, value: unknown, msg?: string): void;

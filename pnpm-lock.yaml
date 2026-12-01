@@ -55,6 +55,9 @@ importers:
       '@webgme-viz/part-browser':
         specifier: workspace:*
         version: link:../../packages/part-browser
+      '@webgme-viz/plugin-runner':
+        specifier: workspace:*
+        version: link:../../packages/plugin-runner
       '@webgme-viz/project-manager':
         specifier: workspace:*
         version: link:../../packages/project-manager
@@ -106,6 +109,9 @@ importers:
       '@webgme-viz/part-browser':
         specifier: workspace:*
         version: link:../../packages/part-browser
+      '@webgme-viz/plugin-runner':
+        specifier: workspace:*
+        version: link:../../packages/plugin-runner
       '@webgme-viz/project-manager':
         specifier: workspace:*
         version: link:../../packages/project-manager
@@ -228,6 +234,12 @@ importers:
       '@webgme-viz/svg-shapes':
         specifier: workspace:*
         version: link:../svg-shapes
+      '@webgme-viz/visualizer':
+        specifier: workspace:*
+        version: link:../visualizer
+
+  packages/plugin-runner:
+    dependencies:
       '@webgme-viz/visualizer':
         specifier: workspace:*
         version: link:../visualizer

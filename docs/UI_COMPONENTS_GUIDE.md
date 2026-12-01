@@ -244,6 +244,35 @@ Covers classic WebGME library management (AddOrUpdateLibraryDialog and the tree-
 
 ---
 
+## 7. Plugin Runner & Valid-Plugins Manager (`@webgme-viz/plugin-runner`)
+
+Standalone `<gme-plugin-runner>` component bundling plugin execution and `validPlugins` management directly into the toolbar:
+
+- **Selection-first targeting (`targetPolicy`)**: Defaults to `'selection-or-context'` — the toolbar's **Plugins** trigger (`Plugins [N]`), valid plugin list, and execution context automatically adjust to the currently selected node/edge and fall back to the context node (`activeObjectId`) when nothing is selected. Set `targetPolicy: 'context-only'` to stay pinned to the container context node.
+- **Bundled valid-plugins management**: Users can add and remove `validPlugins` directly inside the toolbar's **Plugins** modal (**Manage Valid Plugins** tab), choosing whether to edit on the **META Concept** or the **Instance** (with one-click **Reset to inherited** when an instance has an override, and automatic read-only guards for library concepts).
+- **Configurable behavior (`PluginRunnerConfig`)**:
+  - `allowManageValidPlugins` (default `true`): enable/disable valid-plugin editing.
+  - `manageTargetMode` (`'both'` default | `'concept'` | `'instance'`): restrict whether users can edit on the concept, the instance, or switch between both.
+  - `defaultManageTarget` (`'concept'` | `'instance'`): default scope when `manageTargetMode: 'both'`.
+  - `defaultExecutionSide` (`'auto'` | `'browser'` | `'server'`), `allowedPluginIds`, `hiddenPluginIds`, `showInlineRunButtons`, `maxInlineRunButtons`, `toolbarButton`.
+- **Full execution UX**: Auto-loads `configStructure` forms (validation, dropdowns, numbers, booleans, sortable lists), executes via `createClientPluginService(client)` (wrapping live `runServerPlugin` / `runBrowserPlugin` + `/api/plugins`) or `InMemoryPluginService`, displays results/artifacts with clickable `gme-object-open` node navigation links, and publishes completion notifications to `<gme-app>` / `<gme-footer>`.
+
+```ts
+import { wirePluginRunner } from '@webgme-viz/plugin-runner';
+
+const plugins = wirePluginRunner({
+  mode: 'popup',
+  visualizer,
+  toolbarRegistry,
+  config: {
+    targetPolicy: 'selection-or-context',
+    manageTargetMode: 'both', // or 'concept' | 'instance'
+  },
+});
+```
+
+---
+
 ## Testing Against a Real Server
 
 All components are also exercised against a real `webgme-engine` server and the stock browser client (in-memory, no auth, no Docker): `pnpm test:live`, with `pnpm live:start|stop|status|reset|logs` for interactive use. Client-contract notes that custom clients and flavors should respect:

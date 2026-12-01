@@ -423,7 +423,14 @@ export class WebGMEVisualizer {
     target: FlavorActionTarget,
   ): boolean {
     if (!action.targetKinds || action.targetKinds.length === 0) return true;
-    const kind = target.edge?.kind ?? target.node?.metaType;
+    let kind = target.edge?.kind ?? target.node?.metaType;
+    if (kind === undefined && target.nodeId !== undefined) {
+      const gmeNode = this.options.client.getNode(target.nodeId);
+      const metaId = gmeNode?.getMetaTypeId?.() ?? gmeNode?.getBaseId?.();
+      const metaNode = metaId ? this.options.client.getNode(metaId) : null;
+      const metaName = metaNode?.getAttribute('name');
+      if (typeof metaName === 'string' && metaName) kind = metaName;
+    }
     return kind !== undefined && action.targetKinds.includes(kind);
   }
 

@@ -356,4 +356,49 @@ describe('@webgme-viz/toolbar: Registry, Function Houses, Wiring & Multi-Editor 
     expect(footerEl.placement).toBe('all');
     wiredFooter.dispose();
   });
+
+  it('adjusts bindVisualizerToToolbar actions to the selected node or context node when nothing is selected', async () => {
+    const client = new MinimalClient();
+    const seenTargets: Array<string | undefined> = [];
+    const viz = new WebGMEVisualizer({
+      client,
+      flavor: {
+        ...makeFlavor('act:target', () => 'Act', () => {}, () => false),
+        actions: [
+          {
+            id: 'act:target',
+            label: 'Act',
+            resolveLabel: (ctx, _c, target) => `Target:${target?.nodeId ?? ctx.activeObjectId ?? ''}`,
+            surfaces: ['toolbar'],
+            run: ({ nodeId }) => {
+              seenTargets.push(nodeId);
+            },
+          },
+        ],
+      },
+      initialContext: { activeObjectId: '/ctx', activeTabId: null },
+    });
+    viz.engine.setScene(
+      [{ id: '/ctx/n1', name: 'N1', displayName: 'N1', x: 0, y: 0, w: 10, h: 10, ports: [] }],
+      [],
+    );
+
+    const reg = new ToolbarRegistry();
+    const binding = bindVisualizerToToolbar(viz, reg);
+
+    // No selection -> targets context node '/ctx'
+    let item = reg.getVisibleItems()[0]!;
+    expect(item.label).toBe('Target:/ctx');
+    if (item.kind === 'button') await item.onClick();
+
+    // Select node '/ctx/n1' -> toolbar adjusts automatically to selected node
+    viz.engine.setSelection(['/ctx/n1'], []);
+    item = reg.getVisibleItems()[0]!;
+    expect(item.label).toBe('Target:/ctx/n1');
+    if (item.kind === 'button') await item.onClick();
+
+    expect(seenTargets).toEqual(['/ctx', '/ctx/n1']);
+    binding.dispose();
+    viz.destroy();
+  });
 });

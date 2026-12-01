@@ -14,6 +14,7 @@ export default defineConfig({
       '@webgme-viz/object-browser': resolve(__dirname, 'packages/object-browser/src/index.ts'),
       '@webgme-viz/toolbar': resolve(__dirname, 'packages/toolbar/src/index.ts'),
       '@webgme-viz/project-manager': resolve(__dirname, 'packages/project-manager/src/index.ts'),
+      '@webgme-viz/plugin-runner': resolve(__dirname, 'packages/plugin-runner/src/index.ts'),
       '@webgme-viz/library-manager': resolve(__dirname, 'packages/library-manager/src/index.ts'),
       '@webgme-viz/app': resolve(__dirname, 'packages/app/src/index.ts'),
       '@webgme-viz/flavor-model': resolve(__dirname, 'packages/flavor-model/src/index.ts'),

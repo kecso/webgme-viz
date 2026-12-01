@@ -321,21 +321,33 @@ export function bindVisualizerToToolbar(
   sourceId = 'visualizer:active-flavor',
   options: RegisterSourceOptions = { priority: 20 },
 ): { refresh: () => void; dispose: () => void } {
+  const resolveTargetOpts = (): { nodeId?: string; edgeId?: string } | undefined => {
+    const sel = visualizer.engine.getSelection();
+    if (sel.nodeIds[0] !== undefined) return { nodeId: sel.nodeIds[0] };
+    if (sel.edgeIds[0] !== undefined) return { edgeId: sel.edgeIds[0] };
+    const activeObjectId = visualizer.getContext().activeObjectId;
+    if (activeObjectId !== null && activeObjectId !== undefined) {
+      return { nodeId: activeObjectId };
+    }
+    return undefined;
+  };
+
   const buildItems = (): ToolbarItemDescriptor[] => {
     const ctx = visualizer.getContext();
     const client = visualizer.getClient();
-    return visualizer.getActions('toolbar').map((act): ToolbarItemDescriptor => {
+    const targetOpts = resolveTargetOpts();
+    return visualizer.getActions('toolbar', targetOpts).map((act): ToolbarItemDescriptor => {
       if (act.toolbarOptions) {
         return {
           id: act.id,
           kind: 'dropdown',
-          label: visualizer.resolveActionLabel(act),
+          label: visualizer.resolveActionLabel(act, targetOpts),
           group: act.group ?? 'flavor',
-          disabled: !visualizer.isActionEnabled(act),
+          disabled: !visualizer.isActionEnabled(act, targetOpts),
           value: act.toolbarValue?.(ctx, client) ?? '',
           options: [...act.toolbarOptions(ctx, client)],
           onChange: async (value: string) => {
-            await visualizer.invokeAction(act.id, { payload: value });
+            await visualizer.invokeAction(act.id, { ...resolveTargetOpts(), payload: value });
             refresh();
           },
         };
@@ -343,12 +355,12 @@ export function bindVisualizerToToolbar(
       return {
         id: act.id,
         kind: 'button',
-        label: visualizer.resolveActionLabel(act),
+        label: visualizer.resolveActionLabel(act, targetOpts),
         group: act.group ?? 'flavor',
         active: Boolean(act.isActive?.(ctx)),
-        disabled: !visualizer.isActionEnabled(act),
+        disabled: !visualizer.isActionEnabled(act, targetOpts),
         onClick: async () => {
-          await visualizer.invokeAction(act.id);
+          await visualizer.invokeAction(act.id, resolveTargetOpts());
           refresh();
         },
       };

@@ -26,6 +26,11 @@ import {
 } from '@webgme-viz/library-manager';
 import { defineObjectBrowserElement } from '@webgme-viz/object-browser';
 import {
+  InMemoryPluginService,
+  definePluginRunnerElement,
+  type GmePluginRunnerElement,
+} from '@webgme-viz/plugin-runner';
+import {
   InMemoryProjectService,
   defineProjectManagerElement,
   type GmeProjectManagerElement,
@@ -82,6 +87,7 @@ defineToolbarElement();
 defineFooterElement();
 defineProjectManagerElement();
 defineLibraryManagerElement();
+definePluginRunnerElement();
 
 const directiveEngine = new DirectiveSvgShapeEngine();
 
@@ -1913,42 +1919,76 @@ const searchHouse = createGlobalFunctionHouse(
   { priority: 40 },
 );
 
-const pluginHouse = createGlobalFunctionHouse(
-  toolbarRegistry,
-  'global:plugins',
-  [
-    {
-      id: 'global:run-plugin',
-      kind: 'button',
-      label: 'Run Check Plugin',
-      group: 'plugins',
-      title: 'Example hidden global plugin executor contribution',
-      onClick: async () => {
-        const v = getActiveVisualizer();
-        const nodes = v.engine.getNodes();
-        const edges = v.engine.getEdges();
-        await getActiveCanvas().openModal({
-          kind: 'plugin-report',
-          title: 'Plugin Execution Report (Demo)',
-          initialData: {
-            report: [
-              `Active editor: ${app.workspace.getState().activeEditorId ?? 'canvas'}`,
-              `Active flavor: ${v.getFlavor().id}`,
-              `Nodes in view: ${nodes.length}`,
-              `Edges in view: ${edges.length}`,
-              'Status: OK (contributed by hidden global:plugins house)',
-            ],
-          },
-          form: {
-            fields: [{ name: 'report', label: 'Plugin Output', type: 'readonly-list' }],
-            submitLabel: 'Close',
-          },
-        });
-      },
+const pluginRunnerEl = document.getElementById('plugin-runner') as GmePluginRunnerElement;
+client.setRegistry('/m', 'validPlugins', 'ModelValidator StatsReporter');
+client.setRegistry('/meta/Processor', 'validPlugins', 'ModelValidator CodeGenerator');
+pluginRunnerEl.service = new InMemoryPluginService([
+  {
+    metadata: {
+      id: 'ModelValidator',
+      name: 'Model Validator',
+      version: '1.0.0',
+      description: 'Checks diagram topology, naming, and connections on the target node.',
+      configStructure: [
+        { name: 'strict', displayName: 'Strict naming', valueType: 'boolean', value: true },
+        { name: 'maxDepth', displayName: 'Max depth', valueType: 'integer', value: 5, minValue: 1, maxValue: 20 },
+      ],
     },
-  ],
-  { priority: 50 },
-);
+    run: (req) => {
+      const v = getActiveVisualizer();
+      return {
+        success: true,
+        messages: [
+          {
+            severity: 'info',
+            message: `Validated ${req.activeNodeId || 'ROOT'} (${v.engine.getNodes().length} nodes, ${v.engine.getEdges().length} edges, strict=${String(req.pluginConfig?.['strict'] ?? true)})`,
+            activeNode: { id: req.activeNodeId, name: String(client.getNode(req.activeNodeId)?.getAttribute('name') ?? req.activeNodeId) },
+          },
+        ],
+      };
+    },
+  },
+  {
+    metadata: {
+      id: 'CodeGenerator',
+      name: 'Code Generator',
+      version: '2.1.0',
+      description: 'Generates target source artifact from the selected block or model.',
+      configStructure: [
+        { name: 'language', displayName: 'Target Language', valueType: 'string', value: 'TypeScript', valueItems: ['TypeScript', 'Rust', 'C++'] },
+        { name: 'emitTests', displayName: 'Emit unit tests', valueType: 'boolean', value: false },
+      ],
+    },
+    run: (req) => ({
+      success: true,
+      messages: [
+        {
+          severity: 'info',
+          message: `Generated ${String(req.pluginConfig?.['language'] ?? 'TypeScript')} bundle for ${req.activeNodeId || 'ROOT'}`,
+          activeNode: { id: req.activeNodeId },
+        },
+      ],
+      artifacts: ['demo_artifact_hash_0123456789abcdef'],
+    }),
+  },
+  {
+    metadata: {
+      id: 'StatsReporter',
+      name: 'Stats Reporter',
+      version: '1.0.0',
+      description: 'Summarizes active editor & selection metrics.',
+    },
+    run: (req) => ({
+      success: true,
+      messages: [
+        {
+          severity: 'info',
+          message: `Target ${req.activeNodeId || 'ROOT'} · selection: ${req.activeSelection.length} item(s)`,
+        },
+      ],
+    }),
+  },
+]);
 
 const selectionHouse = createGlobalFunctionHouse(
   toolbarRegistry,
@@ -2027,7 +2067,6 @@ function updateStatusHouse(): void {
 // Keep references live
 void navHouse;
 void searchHouse;
-void pluginHouse;
 void selectionHouse;
 
 visualizer.start();

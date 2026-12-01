@@ -11,6 +11,7 @@ import * as flavorMeta from '@webgme-viz/flavor-meta';
 import * as flavorModel from '@webgme-viz/flavor-model';
 import * as libraryManager from '@webgme-viz/library-manager';
 import * as objectBrowser from '@webgme-viz/object-browser';
+import * as pluginRunner from '@webgme-viz/plugin-runner';
 import * as projectManager from '@webgme-viz/project-manager';
 import * as propertyEditor from '@webgme-viz/property-editor';
 import * as toolbar from '@webgme-viz/toolbar';
@@ -132,6 +133,7 @@ export const live = {
     flavorModel,
     libraryManager,
     objectBrowser,
+    pluginRunner,
     projectManager,
     propertyEditor,
     toolbar,
