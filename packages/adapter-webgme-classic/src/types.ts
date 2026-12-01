@@ -39,6 +39,14 @@ export interface ClassicToolbarLike {
     placeholder?: string;
     textChangedFn: (oldVal: string, newVal: string) => void;
   }): ClassicToolbarItemHandle | void;
+  /** Dropdown selector (used for flavor actions with `toolbarOptions`, e.g. the MetaEditor sheet picker) */
+  addDropDownButton?(opts: {
+    title: string;
+    text?: string;
+    items: ReadonlyArray<{ value: string; label: string }>;
+    selectedValue?: string;
+    selectFn: (value: string) => void;
+  }): ClassicToolbarItemHandle | void;
 }
 
 export interface ClassicKeyboardListener {

@@ -172,6 +172,7 @@ export function renderMetaClassCardSvg(ctx: NodeRenderContext): SvgElementNode {
   const stroke = String(ctx.reg('borderColor') ?? ctx.borderColor ?? 'var(--gme-node-stroke, #334155)');
   const textColor = String(ctx.reg('textColor') ?? ctx.textColor ?? 'var(--gme-node-text, #0f172a)');
   const clipId = sanitizeClipId(`${ctx.id}_card`);
+  const isLibrary = Boolean(ctx.libraryNamespace);
 
   const attrStartY = headerH + sectionH;
   const aspectY = attrStartY + Math.max(1, attrs.length) * rowH;
@@ -202,7 +203,7 @@ export function renderMetaClassCardSvg(ctx: NodeRenderContext): SvgElementNode {
         width=${w - 1.5}
         height=${headerH - 1}
         rx="2"
-        fill="var(--gme-meta-header-fill, #dbeafe)"
+        fill=${isLibrary ? 'var(--gme-meta-library-header-fill, #ede9fe)' : 'var(--gme-meta-header-fill, #dbeafe)'}
       />
 
       <g clip-path="url(#${clipId})">
@@ -217,7 +218,17 @@ export function renderMetaClassCardSvg(ctx: NodeRenderContext): SvgElementNode {
         >${ctx.displayName}</text>
       </g>
 
-      <g class="gme-svg-action" data-gme-click="meta-header-abstract" cursor="pointer">
+      ${
+        isLibrary
+          ? svg`
+              <g key="badge:library" class="gme-meta-library-badge">
+                <title>${`Library concept (${ctx.libraryNamespace}) — read-only`}</title>
+                <rect x=${w - 30} y="6" width="24" height="16" rx="3" fill="#ddd6fe" stroke="#7c3aed" stroke-width="1" />
+                <text x=${w - 18} y="17" text-anchor="middle" font-size="8" font-weight="700" fill="#5b21b6">LIB</text>
+              </g>
+            `
+          : svg`
+      <g key="badge:abstract" class="gme-svg-action" data-gme-click="meta-header-abstract" cursor="pointer">
         <title>${ctx.isAbstract ? 'Abstract (click to make concrete)' : 'Concrete (click to mark abstract)'}</title>
         <rect
           x=${w - 22}
@@ -238,15 +249,23 @@ export function renderMetaClassCardSvg(ctx: NodeRenderContext): SvgElementNode {
           fill=${ctx.isAbstract ? '#b45309' : '#475569'}
         >${ctx.isAbstract ? 'A' : 'C'}</text>
       </g>
+            `
+      }
 
       <line x1="0" y1=${headerH} x2=${w} y2=${headerH} stroke="#94a3b8" stroke-width="1" />
       <text x="8" y=${headerH + 13} font-size="10" font-weight="700" fill="#475569">ATTRIBUTES</text>
 
-      <g class="gme-svg-action" data-gme-action="add-attribute" cursor="pointer">
-        <title>Add Attribute</title>
-        <rect x=${w - 22} y=${headerH + 2} width="16" height="14" rx="2" fill="#e2e8f0" />
-        <text x=${w - 14} y=${headerH + 13} text-anchor="middle" font-size="12" font-weight="700" fill="#1e293b">+</text>
-      </g>
+      ${
+        isLibrary
+          ? null
+          : svg`
+              <g key="action:add-attribute" class="gme-svg-action" data-gme-action="add-attribute" cursor="pointer">
+                <title>Add Attribute</title>
+                <rect x=${w - 22} y=${headerH + 2} width="16" height="14" rx="2" fill="#e2e8f0" />
+                <text x=${w - 14} y=${headerH + 13} text-anchor="middle" font-size="12" font-weight="700" fill="#1e293b">+</text>
+              </g>
+            `
+      }
 
       <g clip-path="url(#${clipId})">
         ${

@@ -19,6 +19,11 @@ import {
   type SceneNode,
 } from '@webgme-viz/diagram-core';
 import { DEFAULT_META_SHEET_ID, createMetaEditorFlavor } from '@webgme-viz/flavor-meta';
+import {
+  createClientLibraryService,
+  defineLibraryManagerElement,
+  type GmeLibraryManagerElement,
+} from '@webgme-viz/library-manager';
 import { defineObjectBrowserElement } from '@webgme-viz/object-browser';
 import {
   InMemoryProjectService,
@@ -73,6 +78,7 @@ defineCreateWidgetElement();
 defineObjectBrowserElement();
 defineToolbarElement();
 defineProjectManagerElement();
+defineLibraryManagerElement();
 
 const directiveEngine = new DirectiveSvgShapeEngine();
 
@@ -148,12 +154,66 @@ interface StoredMetaNode {
   name: string;
   baseId: string | null;
   isLibraryElement?: boolean;
+  isLibraryRoot?: boolean;
+  /** Library namespace for library roots and concepts */
+  namespace?: string;
+  parentId?: string;
   registry: Record<string, unknown>;
   attrs: Record<string, unknown>;
   sets: Record<string, string[]>;
   memberRegistries: Record<string, Record<string, Record<string, unknown>>>;
   ownMeta: GmeJsonMeta;
   mixins: string[];
+}
+
+interface LibraryConceptTemplate {
+  key: string;
+  name: string;
+  base?: string;
+  abstract?: boolean;
+  attributes?: Record<string, { type: string; default?: unknown; desc?: string }>;
+  children?: string[];
+  pointers?: Record<string, { targets: string[]; max: number }>;
+  sheet: string;
+  pos: { x: number; y: number };
+  color?: string;
+}
+
+interface LibraryTemplate {
+  sheets: Array<{ id: string; title: string }>;
+  concepts: LibraryConceptTemplate[];
+}
+
+/** Demo library contents keyed by template; selected from the add-library source. */
+const LIBRARY_TEMPLATES: Record<string, LibraryTemplate> = {
+  signal: {
+    sheets: [
+      { id: 'blocks', title: 'Blocks' },
+      { id: 'wiring', title: 'Wiring' },
+    ],
+    concepts: [
+      { key: 'Block', name: 'Block', abstract: true, sheet: 'blocks', pos: { x: 260, y: 40 }, attributes: { sampleTime: { type: 'float', default: 0.01, desc: 'Sample time [s]' } }, children: ['Port'] },
+      { key: 'Filter', name: 'Filter', base: 'Block', sheet: 'blocks', pos: { x: 80, y: 250 }, attributes: { cutoffHz: { type: 'float', default: 50 } } },
+      { key: 'Gain', name: 'Gain', base: 'Block', sheet: 'blocks', pos: { x: 440, y: 250 }, attributes: { k: { type: 'float', default: 1 } } },
+      { key: 'Port', name: 'Port', sheet: 'wiring', pos: { x: 80, y: 60 }, attributes: { direction: { type: 'string', default: 'in' } } },
+      { key: 'Wire', name: 'Wire', sheet: 'wiring', pos: { x: 400, y: 60 }, pointers: { src: { targets: ['Port'], max: 1 }, dst: { targets: ['Port'], max: 1 } }, color: '#ecfeff' },
+    ],
+  },
+  plant: {
+    sheets: [{ id: 'plant', title: 'Plant' }],
+    concepts: [
+      { key: 'Plant', name: 'Plant', sheet: 'plant', pos: { x: 240, y: 40 }, children: ['Valve', 'Pipe'], attributes: { location: { type: 'string', default: '' } } },
+      { key: 'Valve', name: 'Valve', sheet: 'plant', pos: { x: 60, y: 260 }, attributes: { opening: { type: 'integer', default: 0 } } },
+      { key: 'Pipe', name: 'Pipe', sheet: 'plant', pos: { x: 440, y: 260 }, attributes: { diameterMm: { type: 'integer', default: 50 } } },
+    ],
+  },
+};
+
+/** Which demo template a library source resolves to (seed name, blob hash or origin project). */
+function libraryTemplateFor(arg: unknown): string {
+  if (typeof arg === 'string') return /plant/i.test(arg) ? 'plant' : 'signal';
+  const projectId = (arg as { projectId?: string } | null)?.projectId ?? '';
+  return /Plant/.test(projectId) ? 'plant' : 'signal';
 }
 
 /**
@@ -185,6 +245,7 @@ class PlaygroundGmeClient implements GmeClientLike {
   constructor() {
     this.seedModel();
     this.seedMeta();
+    this.seedLibraries();
   }
 
   private putMeta(data: Partial<StoredMetaNode> & { id: string }): void {
@@ -193,6 +254,9 @@ class PlaygroundGmeClient implements GmeClientLike {
       name: data.name ?? data.id,
       baseId: data.baseId ?? null,
       isLibraryElement: data.isLibraryElement ?? false,
+      isLibraryRoot: data.isLibraryRoot ?? false,
+      namespace: data.namespace,
+      parentId: data.parentId,
       registry: data.registry ?? {},
       attrs: data.attrs ?? { name: data.name ?? data.id },
       sets: data.sets ?? {},
@@ -562,7 +626,7 @@ class PlaygroundGmeClient implements GmeClientLike {
       return {
         getId: () => d.id,
         getMetaTypeId: () => d.baseId,
-        getParentId: () => (d.id === '' ? null : ''),
+        getParentId: () => (d.id === '' ? null : (d.parentId ?? '')),
         getBaseId: () => d.baseId,
         getChildrenIds: () =>
           d.id === ''
@@ -586,11 +650,14 @@ class PlaygroundGmeClient implements GmeClientLike {
           d.memberRegistries[setName]?.[memberId]?.[regName],
         getOwnJsonMeta: () => d.ownMeta,
         getOwnMixinPaths: () => d.mixins,
-        isMetaNode: () => true,
+        isMetaNode: () => !d.isLibraryRoot && d.id !== '',
         isAbstract: () => Boolean(d.registry['isAbstract']),
         isConnection: () => Boolean(d.ownMeta.pointers?.['src'] && d.ownMeta.pointers?.['dst']),
-        isLibraryRoot: () => false,
+        isLibraryRoot: () => Boolean(d.isLibraryRoot),
         isLibraryElement: () => Boolean(d.isLibraryElement),
+        getNamespace: () => (d.isLibraryRoot ? '' : (d.namespace ?? '')),
+        getFullyQualifiedName: () => (d.namespace && !d.isLibraryRoot ? `${d.namespace}.${d.name}` : d.name),
+        getLibraryRootId: (name) => (d.id === '' ? (this.libraries.get(name)?.rootId ?? null) : null),
       };
     }
 
@@ -719,10 +786,177 @@ class PlaygroundGmeClient implements GmeClientLike {
     this.putMeta({
       id,
       name: `Type_${this.createdSeq - 1}`,
+      baseId: params.baseId && this.metaStore.has(params.baseId) ? params.baseId : null,
       registry: params.position ? { position: params.position } : {},
     });
     this.notifyAll();
     return id;
+  }
+
+  // ---- Classic webgme-engine library API (libraries.js + gmeServerRequests.js) ----
+
+  private libraries = new Map<
+    string,
+    { rootId: string; template: string; origin: { projectId?: string; branchName?: string; commitHash?: string } | null; revision: number }
+  >();
+  private librarySeq = 1;
+
+  getAllMetaNodes(): GmeNodeLike[] {
+    return Array.from(this.metaStore.values())
+      .filter((d) => d.id !== '' && !d.isLibraryRoot)
+      .map((d) => this.getNode(d.id)!)
+      .filter(Boolean);
+  }
+
+  getLibraryNames(): string[] {
+    return Array.from(this.libraries.keys()).sort();
+  }
+
+  getLibraryInfo(name: string): { projectId?: string; branchName?: string; commitHash?: string } | null {
+    return this.libraries.get(name)?.origin ?? null;
+  }
+
+  addLibrary(name: string, source: unknown, cb: (err: unknown) => void): void {
+    setTimeout(() => {
+      if (this.libraries.has(name)) {
+        cb(new Error(`Library "${name}" already exists.`));
+        return;
+      }
+      this.installLibrary(name, libraryTemplateFor(source), this.originOf(source), 1);
+      this.notifyAll();
+      cb(null);
+    }, 150);
+  }
+
+  updateLibrary(name: string, source: unknown, cb: (err: unknown) => void): void {
+    setTimeout(() => {
+      const lib = this.libraries.get(name);
+      if (!lib) {
+        cb(new Error(`Library "${name}" does not exist.`));
+        return;
+      }
+      const template = source ? libraryTemplateFor(source) : lib.template;
+      const origin = source
+        ? this.originOf(source)
+        : lib.origin && { ...lib.origin, commitHash: `#${Math.abs(this.hashString(`${name}:${Date.now()}`)).toString(16).padEnd(40, 'a')}` };
+      this.uninstallLibrary(name);
+      this.installLibrary(name, template, origin, lib.revision + 1);
+      this.notifyAll();
+      cb(null);
+    }, 150);
+  }
+
+  removeLibrary(name: string): void {
+    this.uninstallLibrary(name);
+    this.notifyAll();
+  }
+
+  renameLibrary(oldName: string, newName: string): void {
+    const lib = this.libraries.get(oldName);
+    if (!lib || this.libraries.has(newName)) throw new Error(`Cannot rename library "${oldName}" to "${newName}".`);
+    this.libraries.delete(oldName);
+    this.libraries.set(newName, lib);
+    for (const d of this.metaStore.values()) {
+      if (d.namespace === oldName) d.namespace = newName;
+    }
+    const root = this.metaStore.get(lib.rootId);
+    if (root) root.name = newName;
+    this.notifyAll();
+  }
+
+  private originOf(source: unknown): { projectId?: string; branchName?: string; commitHash?: string } | null {
+    if (!source || typeof source !== 'object') return null;
+    const s = source as { projectId?: string; branchName?: string; commitHash?: string };
+    return {
+      projectId: s.projectId,
+      branchName: s.branchName,
+      commitHash: s.commitHash ?? `#${Math.abs(this.hashString(`${s.projectId}:${s.branchName}`)).toString(16).padEnd(40, '0').slice(0, 40)}`,
+    };
+  }
+
+  private hashString(text: string): number {
+    let h = 2166136261;
+    for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+    return h;
+  }
+
+  private installLibrary(
+    name: string,
+    templateKey: string,
+    origin: { projectId?: string; branchName?: string; commitHash?: string } | null,
+    revision: number,
+  ): void {
+    const template = LIBRARY_TEMPLATES[templateKey] ?? LIBRARY_TEMPLATES['signal']!;
+    const rootId = `/L${this.librarySeq++}`;
+    const idOf = (key: string) => `${rootId}/${key}`;
+    const sets: Record<string, string[]> = {};
+    const memberRegistries: Record<string, Record<string, Record<string, unknown>>> = {};
+    for (const sh of template.sheets) {
+      sets[sh.id] = [];
+      memberRegistries[sh.id] = {};
+    }
+    for (const c of template.concepts) {
+      sets[c.sheet]!.push(idOf(c.key));
+      memberRegistries[c.sheet]![idOf(c.key)] = { position: c.pos };
+      const attributes: NonNullable<GmeJsonMeta['attributes']> = { ...(c.attributes ?? {}) };
+      if (revision > 1) attributes['revision'] = { type: 'integer', default: revision, desc: 'Added by library update' };
+      this.putMeta({
+        id: idOf(c.key),
+        name: c.name,
+        parentId: rootId,
+        namespace: name,
+        isLibraryElement: true,
+        baseId: c.base ? idOf(c.base) : '/meta/FCO',
+        registry: { ...(c.abstract ? { isAbstract: true } : {}), ...(c.color ? { color: c.color } : {}) },
+        ownMeta: {
+          attributes,
+          ...(c.children ? { children: { items: c.children.map((k) => ({ id: idOf(k), min: 0, max: -1 })) } } : {}),
+          ...(c.pointers
+            ? {
+                pointers: Object.fromEntries(
+                  Object.entries(c.pointers).map(([ptr, rule]) => [
+                    ptr,
+                    { min: 1, max: rule.max, items: rule.targets.map((k) => ({ id: idOf(k), min: 0, max: rule.max })) },
+                  ]),
+                ),
+              }
+            : {}),
+        },
+      });
+    }
+    this.putMeta({
+      id: rootId,
+      name,
+      isLibraryRoot: true,
+      registry: { MetaSheets: template.sheets.map((sh, idx) => ({ SetID: sh.id, title: sh.title, order: idx })) },
+      sets,
+      memberRegistries,
+    });
+    this.libraries.set(name, { rootId, template: templateKey, origin, revision });
+  }
+
+  private uninstallLibrary(name: string): void {
+    const lib = this.libraries.get(name);
+    if (!lib) return;
+    this.libraries.delete(name);
+    const removed = new Set([lib.rootId, ...Array.from(this.metaStore.values()).filter((d) => d.parentId === lib.rootId).map((d) => d.id)]);
+    for (const id of removed) this.metaStore.delete(id);
+    for (const node of this.metaStore.values()) {
+      if (node.baseId && removed.has(node.baseId)) node.baseId = '/meta/FCO';
+      node.mixins = node.mixins.filter((m) => !removed.has(m));
+      for (const setName of Object.keys(node.sets)) node.sets[setName] = node.sets[setName]!.filter((m) => !removed.has(m));
+      if (node.ownMeta.children?.items) node.ownMeta.children.items = node.ownMeta.children.items.filter((i) => !removed.has(i.id));
+      for (const [ptr, def] of Object.entries(node.ownMeta.pointers ?? {})) {
+        if (!def.items) continue;
+        def.items = def.items.filter((i) => !removed.has(i.id));
+        if (def.items.length === 0) delete node.ownMeta.pointers![ptr];
+      }
+    }
+  }
+
+  /** Preloads the demo SignalLib (imported from demo+MetaLibrary) so the playground starts with a library. */
+  seedLibraries(): void {
+    this.installLibrary('SignalLib', 'signal', { projectId: 'demo+MetaLibrary', branchName: 'master', commitHash: '#5ad0c1e2b3a4958677a8b9c0d1e2f30415263748' }, 1);
   }
 
   deleteNode(nodeId: string): void {
@@ -1348,6 +1582,19 @@ const modelActions: FlavorActionDescriptor[] = [
   },
 ];
 
+const libraryCreateItems = () =>
+  Array.from(client.metaStore.values())
+    .filter((n) => n.namespace && n.isLibraryElement && !n.registry['isAbstract'])
+    .map((n) => ({
+      id: n.id,
+      name: `${n.namespace}.${n.name}`,
+      namespace: n.namespace,
+      category: `${n.namespace} · Library`,
+      description: 'Library concept',
+      color: '#f5f3ff',
+      borderColor: '#7c3aed',
+    }));
+
 const modelFlavor: VisualizationFlavor = {
   id: 'model-editor',
   scope: modelScope,
@@ -1357,6 +1604,7 @@ const modelFlavor: VisualizationFlavor = {
   },
   createWidget: {
     resolveItems: () => [
+      ...libraryCreateItems(),
       {
         id: '/meta/Processor',
         name: 'Processor',
@@ -1399,14 +1647,17 @@ const metaFlavorWithCreate: VisualizationFlavor = {
     hideConnections: false,
     resolveItems: (_ctx, c) =>
       Array.from(client.metaStore.values())
-        .filter((n) => n.id !== '' && !n.isLibraryElement)
+        .filter((n) => n.id !== '' && !n.isLibraryRoot && (!n.isLibraryElement || n.namespace))
         .map((n) => ({
           id: n.id,
-          name: String(c.getNode(n.id)?.getAttribute('name') ?? n.name),
-          category: 'Meta Types',
-          description: 'Add existing meta node to active sheet',
-          color: '#eff6ff',
-          borderColor: '#1d4ed8',
+          name: String(c.getNode(n.id)?.getFullyQualifiedName?.() ?? n.name),
+          namespace: n.namespace ?? '',
+          category: n.namespace ? `${n.namespace} · Library` : 'Meta Types',
+          description: n.namespace
+            ? 'Library concept: show it on this sheet or derive a new meta type'
+            : 'Show on this sheet or derive a new meta type',
+          color: n.namespace ? '#f5f3ff' : '#eff6ff',
+          borderColor: n.namespace ? '#7c3aed' : '#1d4ed8',
         })),
   },
 };
@@ -1917,4 +2168,23 @@ document.getElementById('remote-commit-btn')!.addEventListener('click', () => {
   const session = projectService.getSession();
   if (!session.projectId || !session.branchName) return;
   projectService.commit(session.projectId, session.branchName, `Remote change #${remoteCommitSeq++}`, 'bob');
+});
+
+// ---- Library Manager (libraries of the open project, read-only metamodel viewer) ----
+// The mock client implements the classic library API, so <gme-library-manager> adapts it
+// automatically through <gme-app>. The server-project source lists the demo projects.
+const libraryManagerEl = document.getElementById('library-manager') as GmeLibraryManagerElement;
+libraryManagerEl.service = createClientLibraryService(client, {
+  seeds: ['SignalFlowSystem', 'PlantSeed'],
+  listSourceProjects: async () =>
+    (await projectService.listProjects()).map((p) => ({ id: p.id, branches: p.branches })),
+});
+
+// "Origin" on a library opens its source project's history in the Project Manager.
+app.addEventListener('gme-library-follow', (ev) => {
+  const origin = (ev as CustomEvent<{ origin: { projectId?: string } }>).detail.origin;
+  if (!origin.projectId) return;
+  libraryManagerEl.close();
+  projectManagerEl.controller.focusProject(origin.projectId);
+  projectManagerEl.openPopup('history');
 });

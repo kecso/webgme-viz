@@ -44,6 +44,9 @@ importers:
       '@webgme-viz/flavor-model':
         specifier: workspace:*
         version: link:../../packages/flavor-model
+      '@webgme-viz/library-manager':
+        specifier: workspace:*
+        version: link:../../packages/library-manager
       '@webgme-viz/object-browser':
         specifier: workspace:*
         version: link:../../packages/object-browser
@@ -145,6 +148,18 @@ importers:
       '@webgme-viz/svg-shapes':
         specifier: workspace:*
         version: link:../svg-shapes
+      '@webgme-viz/visualizer':
+        specifier: workspace:*
+        version: link:../visualizer
+
+  packages/library-manager:
+    dependencies:
+      '@webgme-viz/diagram-canvas':
+        specifier: workspace:*
+        version: link:../diagram-canvas
+      '@webgme-viz/flavor-meta':
+        specifier: workspace:*
+        version: link:../flavor-meta
       '@webgme-viz/visualizer':
         specifier: workspace:*
         version: link:../visualizer

@@ -85,7 +85,14 @@ export interface CreateWidgetItem {
   readonly isConnection?: boolean;
   readonly disabled?: boolean;
   readonly disabledReason?: string;
+  /** Library namespace of the meta type (`''` / undefined for project types) */
+  readonly namespace?: string;
 }
+
+/** `CreateWidgetConfig.libraryFilter` value showing every type (classic PartBrowser "ALL") */
+export const CREATE_WIDGET_ALL_NAMESPACES = '*';
+/** `CreateWidgetConfig.libraryFilter` value hiding library types (classic "Exclude Libraries") */
+export const CREATE_WIDGET_PROJECT_ONLY = '';
 
 export interface CreateWidgetConfig {
   /** Explicit whitelist of creatable type IDs */
@@ -96,6 +103,13 @@ export interface CreateWidgetConfig {
   readonly hideAbstract?: boolean;
   /** Hide connection meta types (default `true` for box creation) */
   readonly hideConnections?: boolean;
+  /**
+   * Initial library filter: `'*'` all types (default), `''` project types only,
+   * or a library namespace (classic PartBrowser library selector).
+   */
+  readonly libraryFilter?: string;
+  /** Show the library selector when the project has libraries (default `true`) */
+  readonly showLibrarySelector?: boolean;
   /** Optional custom context-driven resolver overriding automatic valid-children discovery */
   readonly resolveItems?: (
     ctx: ScopeContext,

@@ -32,6 +32,8 @@ export interface NodeRenderContext {
   readonly color?: string;
   readonly borderColor?: string;
   readonly textColor?: string;
+  /** Library namespace when the node is a (read-only) library element */
+  readonly libraryNamespace?: string;
   attr(name: string): unknown;
   reg(key: string): unknown;
   pointer(name: string): string | null;
@@ -193,6 +195,10 @@ export function createNodeRenderContextFromSceneNode(
     color: node.color,
     borderColor: node.borderColor,
     textColor: node.textColor,
+    libraryNamespace:
+      typeof data['libraryNamespace'] === 'string' && data['libraryNamespace']
+        ? (data['libraryNamespace'] as string)
+        : undefined,
     attr(name: string): unknown {
       if (name === 'name' && !(name in attrsObj)) return node.name;
       return attrsObj[name];

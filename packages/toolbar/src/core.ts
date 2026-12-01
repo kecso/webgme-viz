@@ -273,18 +273,36 @@ export function bindVisualizerToToolbar(
 ): { refresh: () => void; dispose: () => void } {
   const buildItems = (): ToolbarItemDescriptor[] => {
     const ctx = visualizer.getContext();
-    return visualizer.getActions('toolbar').map((act) => ({
-      id: act.id,
-      kind: 'button' as const,
-      label: visualizer.resolveActionLabel(act),
-      group: act.group ?? 'flavor',
-      active: Boolean(act.isActive?.(ctx)),
-      disabled: !visualizer.isActionEnabled(act),
-      onClick: async () => {
-        await visualizer.invokeAction(act.id);
-        refresh();
-      },
-    }));
+    const client = visualizer.getClient();
+    return visualizer.getActions('toolbar').map((act): ToolbarItemDescriptor => {
+      if (act.toolbarOptions) {
+        return {
+          id: act.id,
+          kind: 'dropdown',
+          label: visualizer.resolveActionLabel(act),
+          group: act.group ?? 'flavor',
+          disabled: !visualizer.isActionEnabled(act),
+          value: act.toolbarValue?.(ctx, client) ?? '',
+          options: [...act.toolbarOptions(ctx, client)],
+          onChange: async (value: string) => {
+            await visualizer.invokeAction(act.id, { payload: value });
+            refresh();
+          },
+        };
+      }
+      return {
+        id: act.id,
+        kind: 'button',
+        label: visualizer.resolveActionLabel(act),
+        group: act.group ?? 'flavor',
+        active: Boolean(act.isActive?.(ctx)),
+        disabled: !visualizer.isActionEnabled(act),
+        onClick: async () => {
+          await visualizer.invokeAction(act.id);
+          refresh();
+        },
+      };
+    });
   };
 
   const refresh = () => {

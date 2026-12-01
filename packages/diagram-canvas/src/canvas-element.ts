@@ -1934,9 +1934,9 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
       const fb = this.visualizer.evaluateDrop(payload, target);
       this.engine.clearExternalDropFeedback();
 
-      if (fb.actions.length === 1) {
+      if (fb.actions.length === 1 && fb.actions[0]!.meta?.['confirm'] !== true) {
         void this.visualizer.executeDrop(fb.actions[0]!, payload, target);
-      } else if (fb.actions.length > 1) {
+      } else if (fb.actions.length > 0) {
         const screenPt = this.getScreenPoint(ev);
         this.showActionMenu(
           screenPt,

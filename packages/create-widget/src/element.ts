@@ -10,7 +10,12 @@ import {
   type ScopeContext,
   type WebGMEVisualizer,
 } from '@webgme-viz/visualizer';
-import { resolveCreatableItems } from './core.js';
+import {
+  CREATE_WIDGET_ALL_NAMESPACES,
+  filterItemsByLibrary,
+  listLibraryNamespaces,
+  resolveCreatableItems,
+} from './core.js';
 
 const BaseHTMLElement = (
   typeof HTMLElement !== 'undefined' ? HTMLElement : class {}
@@ -36,6 +41,8 @@ export class GmeCreateWidgetElement extends BaseHTMLElement {
   private _mode: CreateWidgetMode = 'panel';
   private _config: CreateWidgetConfig = {};
   private query = '';
+  /** User-chosen library filter; `null` falls back to `config.libraryFilter` */
+  private libraryFilter: string | null = null;
   private isOpen = false;
   private pendingWorldPos: Point | undefined;
   private popupResolve: ((item: CreateWidgetItem | null) => void) | null = null;
@@ -124,6 +131,15 @@ export class GmeCreateWidgetElement extends BaseHTMLElement {
         .cw-search {
           padding: 8px 10px;
           border-bottom: 1px solid #e2e8f0;
+          background: #ffffff;
+        }
+        .cw-search .cw-library {
+          width: 100%;
+          margin-top: 6px;
+          font-size: 11px;
+          padding: 3px 6px;
+          border: 1px solid #cbd5e1;
+          border-radius: 4px;
           background: #ffffff;
         }
         .cw-search input {
@@ -408,6 +424,10 @@ export class GmeCreateWidgetElement extends BaseHTMLElement {
     }
   }
 
+  private currentLibraryFilter(): string {
+    return this.libraryFilter ?? this.getEffectiveConfig().libraryFilter ?? CREATE_WIDGET_ALL_NAMESPACES;
+  }
+
   render(): void {
     const prevSearchFocused = this.shadowRoot?.activeElement?.tagName === 'INPUT';
     this.panelEl.replaceChildren();
@@ -443,6 +463,37 @@ export class GmeCreateWidgetElement extends BaseHTMLElement {
     searchWrap.appendChild(searchInp);
     this.panelEl.appendChild(searchWrap);
 
+    const config = this.getEffectiveConfig();
+    const namespaces =
+      this.client && config.showLibrarySelector !== false
+        ? listLibraryNamespaces(
+            this.client,
+            resolveCreatableItems(this.client, this.getEffectiveContext(), config),
+          )
+        : [];
+    if (namespaces.length > 0) {
+      const libSel = document.createElement('select');
+      libSel.className = 'cw-library';
+      libSel.title = 'Filter by library';
+      const options: Array<[string, string]> = [
+        [CREATE_WIDGET_ALL_NAMESPACES, 'All (project + libraries)'],
+        ['', 'Project only (exclude libraries)'],
+        ...namespaces.map((ns): [string, string] => [ns, `Library: ${ns}`]),
+      ];
+      for (const [value, label] of options) {
+        const opt = document.createElement('option');
+        opt.value = value;
+        opt.textContent = label;
+        libSel.appendChild(opt);
+      }
+      libSel.value = this.currentLibraryFilter();
+      libSel.addEventListener('change', () => {
+        this.libraryFilter = libSel.value;
+        this.renderList(listEl);
+      });
+      searchWrap.appendChild(libSel);
+    }
+
     const listEl = document.createElement('div');
     listEl.className = 'cw-list';
     this.renderList(listEl);
@@ -463,10 +514,9 @@ export class GmeCreateWidgetElement extends BaseHTMLElement {
       return;
     }
 
-    const items = resolveCreatableItems(
-      this.client,
-      this.getEffectiveContext(),
-      this.getEffectiveConfig(),
+    const items = filterItemsByLibrary(
+      resolveCreatableItems(this.client, this.getEffectiveContext(), this.getEffectiveConfig()),
+      this.currentLibraryFilter(),
     );
     const q = this.query.trim().toLowerCase();
     const visible = q
