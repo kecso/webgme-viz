@@ -1,0 +1,24 @@
+{
+  "name": "@webgme-viz/sequence-editor",
+  "version": "0.1.0",
+  "description": "Dedicated WebGME Sequence Diagram Editor component (<gme-sequence-editor>) with declarative sets-based participants, deterministic lifeline/activation/fragment layout, and pure SVG rendering",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    }
+  },
+  "dependencies": {
+    "@webgme-viz/visualizer": "workspace:*"
+  },
+  "scripts": {
+    "build": "tsup src/index.ts --format esm,cjs --dts --sourcemap --clean",
+    "typecheck": "tsc --noEmit"
+  }
+}

@@ -1,0 +1,263 @@
+import {
+  TerritoryController,
+  type GmeClientLike,
+  type INodeScope,
+  type ScopeContext,
+  type WorkspaceEditorLike,
+  type WorkspaceEditorSelection,
+} from '@webgme-viz/visualizer';
+import { computeSequenceLayout } from './layout.js';
+import { GenericSequenceScope, type ISequenceScope } from './scope.js';
+import { renderSequenceSvg } from './svg.js';
+import type {
+  SequenceDiagramModel,
+  SequenceEditorState,
+  SequenceIntent,
+  SequenceLayoutOptions,
+  SequenceMessageKind,
+} from './types.js';
+
+export interface SequenceEditorControllerOptions {
+  readonly client: GmeClientLike;
+  readonly scope?: ISequenceScope;
+  readonly initialActiveObjectId?: string | null;
+  readonly layoutOptions?: SequenceLayoutOptions;
+}
+
+export type SequenceEditorListener = (state: SequenceEditorState) => void;
+
+/**
+ * Headless controller for `<gme-sequence-editor>`, implementing `WorkspaceEditorLike`.
+ * Owns a `TerritoryController` driven by `ISequenceScope`, maintains deterministic
+ * `SequenceLayout`, handles lifeline-to-lifeline message drafting, SVG export, and reveal.
+ */
+export class SequenceEditorController implements WorkspaceEditorLike {
+  public readonly kind = 'sequence-editor';
+
+  private readonly client: GmeClientLike;
+  private scope: ISequenceScope;
+  private readonly territory: TerritoryController;
+  private readonly layoutOptions?: SequenceLayoutOptions;
+  private activeObjectId: string | null;
+
+  private state: SequenceEditorState;
+  private readonly listeners = new Set<SequenceEditorListener>();
+  private readonly selectionListeners = new Set<(sel: WorkspaceEditorSelection) => void>();
+
+  constructor(options: SequenceEditorControllerOptions) {
+    this.client = options.client;
+    this.scope = options.scope ?? new GenericSequenceScope();
+    this.layoutOptions = options.layoutOptions;
+    this.activeObjectId = options.initialActiveObjectId ?? null;
+
+    const emptyModel: SequenceDiagramModel = { lifelines: [], messages: [] };
+    this.state = {
+      activeObjectId: this.activeObjectId,
+      readOnly: false,
+      model: emptyModel,
+      layout: computeSequenceLayout(emptyModel, this.layoutOptions),
+      selectionNodeIds: [],
+      hoveredNodeId: null,
+      draftFromLifelineId: null,
+      lastReveal: null,
+    };
+
+    const territoryAdapter: INodeScope = {
+      id: `sequence-editor:${this.scope.id}`,
+      resolvePatterns: (ctx: ScopeContext, cli: GmeClientLike) =>
+        this.scope.resolvePatterns(ctx, cli),
+      project: () => ({ nodes: [], edges: [] }),
+      applyIntent: () => {},
+    };
+
+    this.territory = new TerritoryController(
+      this.client,
+      territoryAdapter,
+      { activeObjectId: this.activeObjectId, activeTabId: null },
+      {
+        onBatchReady: (payload) => {
+          this.refreshModel(payload.loadedIds);
+        },
+      },
+    );
+  }
+
+  getClient(): GmeClientLike {
+    return this.client;
+  }
+
+  getActiveObjectId(): string | null {
+    return this.activeObjectId;
+  }
+
+  getState(): SequenceEditorState {
+    return this.state;
+  }
+
+  getSelection(): WorkspaceEditorSelection {
+    return { nodeIds: this.state.selectionNodeIds, edgeIds: [] };
+  }
+
+  start(): void {
+    this.territory.start();
+  }
+
+  destroy(): void {
+    this.territory.destroy();
+    this.listeners.clear();
+    this.selectionListeners.clear();
+  }
+
+  setScope(scope: ISequenceScope): void {
+    this.scope = scope;
+    this.territory.setScope({
+      id: `sequence-editor:${scope.id}`,
+      resolvePatterns: (ctx: ScopeContext, cli: GmeClientLike) => scope.resolvePatterns(ctx, cli),
+      project: () => ({ nodes: [], edges: [] }),
+      applyIntent: () => {},
+    });
+  }
+
+  setActiveObject(nodeId: string | null): void {
+    if (this.activeObjectId === nodeId) return;
+    this.activeObjectId = nodeId;
+    this.state = { ...this.state, activeObjectId: nodeId, draftFromLifelineId: null };
+    this.territory.setContext({ activeObjectId: nodeId });
+  }
+
+  setSelection(nodeIds: readonly string[]): void {
+    const next = [...nodeIds];
+    if (
+      next.length === this.state.selectionNodeIds.length &&
+      next.every((id, idx) => id === this.state.selectionNodeIds[idx])
+    ) {
+      return;
+    }
+    this.state = { ...this.state, selectionNodeIds: next };
+    this.emitSelection();
+    this.emitState();
+  }
+
+  onSelectionChange(listener: (sel: WorkspaceEditorSelection) => void): () => void {
+    this.selectionListeners.add(listener);
+    return () => this.selectionListeners.delete(listener);
+  }
+
+  subscribe(listener: SequenceEditorListener): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  startMessageDraft(fromLifelineId: string): void {
+    if (this.state.readOnly) return;
+    this.state = { ...this.state, draftFromLifelineId: fromLifelineId };
+    this.emitState();
+  }
+
+  cancelMessageDraft(): void {
+    if (this.state.draftFromLifelineId === null) return;
+    this.state = { ...this.state, draftFromLifelineId: null };
+    this.emitState();
+  }
+
+  async finishMessageDraft(
+    toLifelineId: string,
+    label: string,
+    kind: SequenceMessageKind = 'sync',
+  ): Promise<void> {
+    const fromId = this.state.draftFromLifelineId;
+    if (!fromId || this.state.readOnly) return;
+    const msgs = this.state.model.messages;
+    const lastOrder = msgs.length > 0 ? msgs[msgs.length - 1]!.order : 0;
+    this.state = { ...this.state, draftFromLifelineId: null };
+    this.emitState();
+    await this.dispatchIntent({
+      type: 'addMessage',
+      fromLifelineId: fromId,
+      toLifelineId,
+      label,
+      kind,
+      afterOrder: lastOrder,
+    });
+  }
+
+  async dispatchIntent(intent: SequenceIntent): Promise<void> {
+    if (this.state.readOnly) return;
+    await this.scope.applyIntent(
+      intent,
+      { activeObjectId: this.activeObjectId, activeTabId: null },
+      this.client,
+    );
+  }
+
+  revealNode(nodeId: string): void {
+    const pl = this.state.layout.lifelines.find(
+      (l) => l.lifeline.nodeId === nodeId || l.lifeline.id === nodeId,
+    );
+    const pm = !pl
+      ? this.state.layout.messages.find(
+          (m) => m.message.nodeId === nodeId || m.message.id === nodeId,
+        )
+      : undefined;
+    const pf = !pl && !pm
+      ? this.state.layout.fragments.find(
+          (f) => f.fragment.nodeId === nodeId || f.fragment.id === nodeId,
+        )
+      : undefined;
+    const reveal = pl
+      ? { nodeId, x: pl.x, y: pl.headerY }
+      : pm
+        ? { nodeId, x: pm.labelX, y: pm.y }
+        : pf
+          ? { nodeId, x: pf.x, y: pf.y }
+          : null;
+
+    this.state = {
+      ...this.state,
+      selectionNodeIds: [nodeId],
+      lastReveal: reveal,
+    };
+    this.emitSelection();
+    this.emitState();
+  }
+
+  setHoveredNode(nodeId: string | null): void {
+    if (this.state.hoveredNodeId === nodeId) return;
+    this.state = { ...this.state, hoveredNodeId: nodeId };
+    this.emitState();
+  }
+
+  exportSvg(): string {
+    return renderSequenceSvg(this.state.layout, {
+      selectedNodeIds: this.state.selectionNodeIds,
+      hoveredNodeId: this.state.hoveredNodeId,
+      draftFromLifelineId: this.state.draftFromLifelineId,
+    });
+  }
+
+  private refreshModel(loadedIds: ReadonlySet<string>): void {
+    const model = this.scope.project(
+      { activeObjectId: this.activeObjectId, activeTabId: null },
+      this.client,
+      loadedIds,
+    );
+    const layout = computeSequenceLayout(model, this.layoutOptions);
+    this.state = {
+      ...this.state,
+      activeObjectId: this.activeObjectId,
+      readOnly: Boolean(model.readOnly),
+      model,
+      layout,
+    };
+    this.emitState();
+  }
+
+  private emitState(): void {
+    for (const l of this.listeners) l(this.state);
+  }
+
+  private emitSelection(): void {
+    const sel: WorkspaceEditorSelection = { nodeIds: this.state.selectionNodeIds, edgeIds: [] };
+    for (const l of this.selectionListeners) l(sel);
+  }
+}

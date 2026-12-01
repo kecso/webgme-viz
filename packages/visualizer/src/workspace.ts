@@ -25,6 +25,7 @@ export interface GmeWorkspaceState {
   readonly activeEditorId: string | null;
   readonly selectionNodeIds: readonly string[];
   readonly selectionEdgeIds: readonly string[];
+  readonly hoveredNodeId: string | null;
   readonly readOnly: boolean;
   readonly errorMessage?: string;
   /** Live `webgme-engine` socket state (`CONNECTED`, `DISCONNECTED`, `RECONNECTED`, ...) */
@@ -47,9 +48,34 @@ export interface GmeNotificationInput {
   readonly details?: Record<string, unknown>;
 }
 
+export interface WorkspaceEditorSelection {
+  readonly nodeIds: readonly string[];
+  readonly edgeIds?: readonly string[];
+}
+
+export interface WorkspaceEditorLike {
+  readonly kind?: string;
+  getClient?(): GmeClientLike | null;
+  getActiveObjectId?(): string | null;
+  setActiveObject?(nodeId: string | null): void;
+  getSelection(): WorkspaceEditorSelection;
+  setSelection?(nodeIds: readonly string[], edgeIds?: readonly string[]): void;
+  onSelectionChange(listener: (selection: WorkspaceEditorSelection) => void): () => void;
+  revealNode?(nodeId: string): void;
+  setHoveredNode?(nodeId: string | null): void;
+}
+
+function isWebGmeVisualizer(
+  candidate: WebGMEVisualizer | WorkspaceEditorLike,
+): candidate is WebGMEVisualizer {
+  const v = candidate as Partial<WebGMEVisualizer>;
+  return Boolean(v && typeof v.setContext === 'function' && v.engine !== undefined);
+}
+
 export interface GmeWorkspaceEditorEntry {
   readonly editorId: string;
-  readonly visualizer: WebGMEVisualizer;
+  readonly visualizer?: WebGMEVisualizer;
+  readonly editor?: WorkspaceEditorLike;
   readonly canvas?: ModalHostLike;
 }
 
@@ -127,6 +153,7 @@ export class GmeWorkspaceStore {
     activeEditorId: null,
     selectionNodeIds: [],
     selectionEdgeIds: [],
+    hoveredNodeId: null,
     readOnly: false,
     networkStatus: null,
     branchStatus: null,
@@ -332,6 +359,7 @@ export class GmeWorkspaceStore {
       this.client = null;
       this.updateState({
         status: 'disconnected',
+        hoveredNodeId: null,
         readOnly: false,
         errorMessage: undefined,
         networkStatus: null,
@@ -357,6 +385,7 @@ export class GmeWorkspaceStore {
     this.toolbarBridge = bridge ?? null;
     if (this.toolbarBridge) {
       for (const [id, rec] of this.editors) {
+        if (!rec.entry.visualizer) continue;
         rec.unsubToolbar = this.toolbarBridge.registerEditor(id, rec.entry.visualizer, {
           activate: id === this.state.activeEditorId,
         });
@@ -367,18 +396,25 @@ export class GmeWorkspaceStore {
 
   registerEditor(
     editorId: string,
-    visualizer: WebGMEVisualizer,
+    editor: WebGMEVisualizer | WorkspaceEditorLike,
     options: { canvas?: ModalHostLike; activate?: boolean } = {},
   ): () => void {
     if (this.editors.has(editorId)) {
       this.unregisterEditor(editorId);
     }
 
-    const entry: GmeWorkspaceEditorEntry = {
-      editorId,
-      visualizer,
-      canvas: options.canvas,
-    };
+    const isViz = isWebGmeVisualizer(editor);
+    const entry: GmeWorkspaceEditorEntry = isViz
+      ? {
+          editorId,
+          visualizer: editor,
+          canvas: options.canvas,
+        }
+      : {
+          editorId,
+          editor,
+          canvas: options.canvas,
+        };
 
     const modalUnsubs = new Map<string, () => void>();
     if (options.canvas) {
@@ -388,24 +424,34 @@ export class GmeWorkspaceStore {
     }
 
     const shouldActivate = options.activate ?? this.state.activeEditorId === null;
-    const unsubToolbar = this.toolbarBridge?.registerEditor(editorId, visualizer, {
-      activate: shouldActivate,
-    });
+    const unsubToolbar = isViz
+      ? this.toolbarBridge?.registerEditor(editorId, editor, {
+          activate: shouldActivate,
+        })
+      : undefined;
 
-    const unsubSelection = visualizer.engine.on('selectionChange', () => {
-      if (this.state.activeEditorId !== editorId) return;
-      const sel = visualizer.engine.getSelection();
-      this.updateState({
-        selectionNodeIds: [...sel.nodeIds],
-        selectionEdgeIds: [...sel.edgeIds],
-      });
-    });
+    const unsubSelection = isViz
+      ? editor.engine.on('selectionChange', () => {
+          if (this.state.activeEditorId !== editorId) return;
+          const sel = editor.engine.getSelection();
+          this.updateState({
+            selectionNodeIds: [...sel.nodeIds],
+            selectionEdgeIds: [...sel.edgeIds],
+          });
+        })
+      : editor.onSelectionChange((sel) => {
+          if (this.state.activeEditorId !== editorId) return;
+          this.updateState({
+            selectionNodeIds: [...sel.nodeIds],
+            selectionEdgeIds: [...(sel.edgeIds ?? [])],
+          });
+        });
 
     this.editors.set(editorId, { entry, unsubSelection, unsubToolbar, modalUnsubs });
 
-    // Adopt client from visualizer if workspace does not have one yet
+    // Adopt client from editor if workspace does not have one yet
     if (!this.client) {
-      this.client = visualizer.getClient();
+      this.client = isViz ? editor.getClient() : (editor.getClient?.() ?? null);
     }
 
     if (shouldActivate) {
@@ -437,15 +483,23 @@ export class GmeWorkspaceStore {
   setActiveEditor(editorId: string | null): void {
     if (editorId !== null && !this.editors.has(editorId)) return;
     const rec = editorId ? this.editors.get(editorId) : undefined;
-    const sel = rec ? rec.entry.visualizer.engine.getSelection() : { nodeIds: [], edgeIds: [] };
-    const activeObjectId = rec ? rec.entry.visualizer.getContext().activeObjectId : this.state.activeObjectId;
+    const sel = rec?.entry.visualizer
+      ? rec.entry.visualizer.engine.getSelection()
+      : rec?.entry.editor
+        ? rec.entry.editor.getSelection()
+        : { nodeIds: [], edgeIds: [] };
+    const activeObjectId = rec?.entry.visualizer
+      ? rec.entry.visualizer.getContext().activeObjectId
+      : rec?.entry.editor?.getActiveObjectId
+        ? rec.entry.editor.getActiveObjectId()
+        : this.state.activeObjectId;
 
-    this.toolbarBridge?.setActiveEditor(editorId);
+    this.toolbarBridge?.setActiveEditor(rec?.entry.visualizer ? editorId : null);
     this.updateState({
       activeEditorId: editorId,
       activeObjectId,
       selectionNodeIds: [...sel.nodeIds],
-      selectionEdgeIds: [...sel.edgeIds],
+      selectionEdgeIds: [...(sel.edgeIds ?? [])],
       status: this.client ? 'connected' : this.state.status,
       readOnly: Boolean(this.client?.isProjectReadOnly?.() || this.client?.isCommitReadOnly?.()),
     });
@@ -463,15 +517,17 @@ export class GmeWorkspaceStore {
   setActiveObject(nodeId: string | null, opts: { editorId?: string } = {}): void {
     const targetId = opts.editorId ?? this.state.activeEditorId;
     const rec = targetId ? this.editors.get(targetId) : undefined;
-    if (rec) {
+    if (rec?.entry.visualizer) {
       rec.entry.visualizer.setContext({ activeObjectId: nodeId });
+    } else if (rec?.entry.editor?.setActiveObject) {
+      rec.entry.editor.setActiveObject(nodeId);
     }
     this.updateState({ activeObjectId: nodeId });
   }
 
   setSelection(nodeIds: readonly string[], edgeIds: readonly string[] = []): void {
     const active = this.getActiveEditor();
-    if (active) {
+    if (active?.visualizer) {
       active.visualizer.engine.setSelection([...nodeIds], [...edgeIds]);
       // Mirror what the engine actually accepted (unknown ids are dropped).
       const sel = active.visualizer.engine.getSelection();
@@ -481,10 +537,53 @@ export class GmeWorkspaceStore {
       });
       return;
     }
+    if (active?.editor?.setSelection) {
+      active.editor.setSelection([...nodeIds], [...edgeIds]);
+      const sel = active.editor.getSelection();
+      this.updateState({
+        selectionNodeIds: [...sel.nodeIds],
+        selectionEdgeIds: [...(sel.edgeIds ?? [])],
+      });
+      return;
+    }
     this.updateState({
       selectionNodeIds: [...nodeIds],
       selectionEdgeIds: [...edgeIds],
     });
+  }
+
+  /**
+   * Coordinates cross-editor reveal (e.g. clicking a node on canvas reveals its
+   * source span in a text editor or sequence participant).
+   */
+  revealNode(nodeId: string, opts: { editorId?: string; excludeEditorId?: string } = {}): void {
+    if (opts.editorId) {
+      const rec = this.editors.get(opts.editorId);
+      if (rec?.entry.editor?.revealNode) {
+        rec.entry.editor.revealNode(nodeId);
+      } else if (rec?.entry.visualizer) {
+        rec.entry.visualizer.engine.setSelection([nodeId], []);
+      }
+      return;
+    }
+
+    for (const [id, rec] of this.editors) {
+      if (opts.excludeEditorId && id === opts.excludeEditorId) continue;
+      if (rec.entry.editor?.revealNode) {
+        rec.entry.editor.revealNode(nodeId);
+      } else if (rec.entry.visualizer) {
+        rec.entry.visualizer.engine.setSelection([nodeId], []);
+      }
+    }
+  }
+
+  /** Broadcasts a transient hovered-node highlight across all workspace editors. */
+  setHoveredNode(nodeId: string | null): void {
+    if (this.state.hoveredNodeId === nodeId) return;
+    for (const rec of this.editors.values()) {
+      rec.entry.editor?.setHoveredNode?.(nodeId);
+    }
+    this.updateState({ hoveredNodeId: nodeId });
   }
 
   /**

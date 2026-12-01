@@ -34,6 +34,8 @@
     "@webgme-viz/plugin-runner": "workspace:*",
     "@webgme-viz/project-manager": "workspace:*",
     "@webgme-viz/property-editor": "workspace:*",
+    "@webgme-viz/sequence-editor": "workspace:*",
+    "@webgme-viz/text-editor": "workspace:*",
     "@webgme-viz/toolbar": "workspace:*",
     "@webgme-viz/tree": "workspace:*",
     "@webgme-viz/visualizer": "workspace:*"

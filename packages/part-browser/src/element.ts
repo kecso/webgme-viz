@@ -383,7 +383,7 @@ export class GmePartBrowserElement extends BaseHTMLElement {
 
     const syncFromWorkspace = () => {
       const active = ws.getActiveEditor();
-      if (active) {
+      if (active?.visualizer) {
         if (this.visualizer !== active.visualizer) {
           this.attachVisualizer(active.visualizer);
         } else {

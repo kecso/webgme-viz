@@ -14,6 +14,8 @@ import * as objectBrowser from '@webgme-viz/object-browser';
 import * as pluginRunner from '@webgme-viz/plugin-runner';
 import * as projectManager from '@webgme-viz/project-manager';
 import * as propertyEditor from '@webgme-viz/property-editor';
+import * as sequenceEditor from '@webgme-viz/sequence-editor';
+import * as textEditor from '@webgme-viz/text-editor';
 import * as toolbar from '@webgme-viz/toolbar';
 import * as tree from '@webgme-viz/tree';
 import * as visualizer from '@webgme-viz/visualizer';
@@ -137,6 +139,8 @@ export const live = {
     pluginRunner,
     projectManager,
     propertyEditor,
+    sequenceEditor,
+    textEditor,
     toolbar,
     tree,
     visualizer,

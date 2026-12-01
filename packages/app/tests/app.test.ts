@@ -16,6 +16,8 @@ import {
   type ModalHostLike,
   type RegisteredModalHandler,
   type VisualizationFlavor,
+  type WorkspaceEditorLike,
+  type WorkspaceEditorSelection,
 } from '@webgme-viz/visualizer';
 import {
   createStaticClientConnector,
@@ -399,5 +401,131 @@ describe('@webgme-viz/app: W3C Context Protocol, GmeWorkspaceStore & Connectors'
     failConnect = false;
     failSelect = true;
     await expect(connector.connect({ projectId: 'guest+Fail' })).rejects.toThrow('proj-err');
+  });
+});
+
+describe('GmeWorkspaceStore non-visualizer editors and reveal/hover sync', () => {
+  it('registers WorkspaceEditorLike doubles, switches active editors, and coordinates reveal/hover', () => {
+    const client = {
+      getProjectId: () => 'guest+Workspace',
+      getActiveBranchName: () => 'master',
+      getNode: () => null,
+      addUI: () => 'ui-1',
+      removeUI: () => {},
+      updateTerritory: () => {},
+    } as unknown as GmeClientLike;
+
+    const canvasRoot = {
+      setContext: vi.fn(),
+    };
+    const viz = new WebGMEVisualizer({
+      client,
+      flavor: {
+        id: 'diagram',
+        displayName: 'Diagram',
+      } as VisualizationFlavor,
+    });
+    const engineSelectSpy = vi.spyOn(viz.engine, 'setSelection');
+    viz.setContext({ activeObjectId: '/root' });
+    void canvasRoot;
+
+    let customActiveId: string | null = '/doc';
+    let customSel: WorkspaceEditorSelection = { nodeIds: ['/a'], edgeIds: ['/e1'] };
+    const selListeners = new Set<(sel: WorkspaceEditorSelection) => void>();
+    const revealCalls: string[] = [];
+    const hoverCalls: Array<string | null> = [];
+
+    const textLike: WorkspaceEditorLike = {
+      kind: 'text',
+      getClient: () => client,
+      getActiveObjectId: () => customActiveId,
+      setActiveObject: (nodeId) => {
+        customActiveId = nodeId;
+      },
+      getSelection: () => customSel,
+      setSelection: (nodeIds, edgeIds) => {
+        customSel = { nodeIds: [...nodeIds], edgeIds: [...(edgeIds ?? [])] };
+      },
+      onSelectionChange: (fn) => {
+        selListeners.add(fn);
+        return () => selListeners.delete(fn);
+      },
+      revealNode: (nodeId) => revealCalls.push(nodeId),
+      setHoveredNode: (nodeId) => hoverCalls.push(nodeId),
+    };
+
+    const minimalLike: WorkspaceEditorLike = {
+      getSelection: () => ({ nodeIds: ['/minimal'] }),
+      onSelectionChange: () => () => {},
+    };
+
+    const ws = new GmeWorkspaceStore();
+    const bridge = createMultiEditorToolbarCoordinator(new ToolbarRegistry());
+    const bridgeSetActive = vi.spyOn(bridge, 'setActiveEditor');
+    ws.setToolbarRegistry(null, bridge);
+
+    const unsubViz = ws.registerEditor('diagram', viz, { activate: true });
+    ws.registerEditor('text', textLike, { activate: false });
+    ws.registerEditor('minimal', minimalLike, { activate: false });
+
+    // Trigger toolbar re-wiring with mixed visualizer + WorkspaceEditorLike entries
+    ws.setToolbarRegistry(new ToolbarRegistry(), bridge);
+
+    // Selection emitted while inactive is ignored
+    for (const fn of selListeners) fn({ nodeIds: ['/ignored'] });
+    expect(ws.getState().activeEditorId).toBe('diagram');
+
+    // Switch active editor to WorkspaceEditorLike
+    ws.setActiveEditor('text');
+    expect(bridgeSetActive).toHaveBeenLastCalledWith(null);
+    expect(ws.getState().activeEditorId).toBe('text');
+    expect(ws.getState().activeObjectId).toBe('/doc');
+    expect(ws.getState().selectionNodeIds).toEqual(['/a']);
+    expect(ws.getState().selectionEdgeIds).toEqual(['/e1']);
+
+    // Active editor emits selection
+    for (const fn of selListeners) fn({ nodeIds: ['/b'] });
+    expect(ws.getState().selectionNodeIds).toEqual(['/b']);
+    expect(ws.getState().selectionEdgeIds).toEqual([]);
+
+    // Workspace drives setActiveObject & setSelection on WorkspaceEditorLike
+    ws.setActiveObject('/doc2');
+    expect(customActiveId).toBe('/doc2');
+    expect(ws.getState().activeObjectId).toBe('/doc2');
+
+    ws.setSelection(['/c'], ['/e2']);
+    expect(ws.getState().selectionNodeIds).toEqual(['/c']);
+    expect(ws.getState().selectionEdgeIds).toEqual(['/e2']);
+
+    // Minimal editor fallback without setSelection/getActiveObjectId
+    ws.setActiveEditor('minimal');
+    expect(ws.getState().activeObjectId).toBe('/doc2');
+    expect(ws.getState().selectionNodeIds).toEqual(['/minimal']);
+    ws.setSelection(['/m2']);
+    expect(ws.getState().selectionNodeIds).toEqual(['/m2']);
+    ws.setSelection(['/m3'], ['/me']);
+    expect(ws.getState().selectionEdgeIds).toEqual(['/me']);
+
+    // Targeted revealNode for both WorkspaceEditorLike and WebGMEVisualizer
+    ws.revealNode('/target-1', { editorId: 'text' });
+    expect(revealCalls).toEqual(['/target-1']);
+    ws.revealNode('/target-2', { editorId: 'diagram' });
+    expect(engineSelectSpy).toHaveBeenCalledWith(['/target-2'], []);
+
+    // Broadcast revealNode with excludeEditorId
+    ws.revealNode('/target-3', { excludeEditorId: 'diagram' });
+    expect(revealCalls).toEqual(['/target-1', '/target-3']);
+    ws.revealNode('/target-4', { excludeEditorId: 'text' });
+    expect(engineSelectSpy).toHaveBeenCalledWith(['/target-4'], []);
+
+    // Hovered node sync (dedupes repeat calls)
+    ws.setHoveredNode('/hover-1');
+    ws.setHoveredNode('/hover-1');
+    expect(hoverCalls).toEqual(['/hover-1']);
+    expect(ws.getState().hoveredNodeId).toBe('/hover-1');
+    ws.setHoveredNode(null);
+    expect(hoverCalls).toEqual(['/hover-1', null]);
+
+    unsubViz();
   });
 });

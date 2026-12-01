@@ -467,7 +467,7 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
 
     const syncFromWorkspace = () => {
       const active = ws.getActiveEditor();
-      if (active) {
+      if (active?.visualizer) {
         if (this.visualizer !== active.visualizer) {
           this.attachVisualizer(active.visualizer, {
             followSelection: this._mode === 'panel',
@@ -477,8 +477,21 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
           this.render();
         }
       } else {
+        if (this.visualizer) {
+          this.detachVisualizer();
+        }
         const c = ws.getClient();
         if (c !== this.client) this.setClient(c);
+        if (this._mode === 'panel') {
+          const wsState = ws.getState();
+          const ids =
+            wsState.selectionNodeIds.length > 0
+              ? [...wsState.selectionNodeIds]
+              : wsState.activeObjectId !== null
+                ? [wsState.activeObjectId]
+                : [];
+          this.setNodeIds(ids);
+        }
       }
     };
 

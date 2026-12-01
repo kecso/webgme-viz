@@ -64,6 +64,12 @@ importers:
       '@webgme-viz/property-editor':
         specifier: workspace:*
         version: link:../../packages/property-editor
+      '@webgme-viz/sequence-editor':
+        specifier: workspace:*
+        version: link:../../packages/sequence-editor
+      '@webgme-viz/text-editor':
+        specifier: workspace:*
+        version: link:../../packages/text-editor
       '@webgme-viz/toolbar':
         specifier: workspace:*
         version: link:../../packages/toolbar
@@ -271,6 +277,12 @@ importers:
         specifier: workspace:*
         version: link:../diagram-core
 
+  packages/sequence-editor:
+    dependencies:
+      '@webgme-viz/visualizer':
+        specifier: workspace:*
+        version: link:../visualizer
+
   packages/shape-engine-ejs:
     dependencies:
       '@webgme-viz/svg-shapes':
@@ -282,6 +294,12 @@ importers:
       '@webgme-viz/diagram-core':
         specifier: workspace:*
         version: link:../diagram-core
+
+  packages/text-editor:
+    dependencies:
+      '@webgme-viz/visualizer':
+        specifier: workspace:*
+        version: link:../visualizer
 
   packages/toolbar:
     dependencies:

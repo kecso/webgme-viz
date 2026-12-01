@@ -1,0 +1,393 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  GmeWorkspaceStore,
+  TERRITORY_EVENT_COMPLETE,
+  TERRITORY_EVENT_LOAD,
+  type GmeClientLike,
+  type GmeNodeLike,
+  type TerritoryEvent,
+  type TerritoryPatterns,
+} from '@webgme-viz/visualizer';
+import {
+  TextEditorController,
+  countDecorationsBySeverity,
+  createAttributeTextProvider,
+  createMonacoTextEditorAdapter,
+  findNodeAtPosition,
+  findSpanForNode,
+  isPositionInReadOnlyRange,
+  mergeDecorations,
+  type ITextDocumentProvider,
+  type MonacoCodeEditorLike,
+  type MonacoLike,
+  type MonacoModelDeltaDecoration,
+  type TextEditorBackendAdapter,
+  type TextNodeSpan,
+} from '../src/index.js';
+
+interface NodeRecord {
+  id: string;
+  name: string;
+  attrs: Record<string, unknown>;
+}
+
+function createTextMockClient(initialReadOnly = false) {
+  const nodes = new Map<string, NodeRecord>();
+  const loaded = new Set<string>();
+  const callbacks = new Map<string, (events: TerritoryEvent[]) => void>();
+  let nextUi = 1;
+  let ro = initialReadOnly;
+
+  const wrap = (d: NodeRecord): GmeNodeLike => ({
+    getId: () => d.id,
+    getParentId: () => (d.id === '' ? null : ''),
+    getChildrenIds: () => [],
+    getAttribute: (k) => (k === 'name' ? d.name : d.attrs[k]),
+    getRegistry: () => undefined,
+  });
+
+  const client: GmeClientLike & {
+    put(id: string, name: string, attrs?: Record<string, unknown>): void;
+    setReadOnly(next: boolean): void;
+  } = {
+    put(id, name, attrs = {}) {
+      nodes.set(id, { id, name, attrs: { name, ...attrs } });
+    },
+    setReadOnly(next) {
+      ro = next;
+    },
+    addUI: (_ctx, cb) => {
+      const id = `tu_${nextUi++}`;
+      callbacks.set(id, cb);
+      return id;
+    },
+    removeUI: (id) => {
+      callbacks.delete(id);
+    },
+    updateTerritory: (id, patterns: TerritoryPatterns) => {
+      const cb = callbacks.get(id);
+      if (!cb) return;
+      const events: TerritoryEvent[] = [];
+      for (const nodeId of Object.keys(patterns)) {
+        if (nodes.has(nodeId)) {
+          loaded.add(nodeId);
+          events.push({ eid: nodeId, etype: TERRITORY_EVENT_LOAD });
+        }
+      }
+      events.push({ eid: null, etype: TERRITORY_EVENT_COMPLETE });
+      cb(events);
+    },
+    getNode: (id) => (loaded.has(id) && nodes.has(id) ? wrap(nodes.get(id)!) : null),
+    isProjectReadOnly: () => ro,
+    setAttribute: (id, k, v) => {
+      const d = nodes.get(id);
+      if (!d) return;
+      d.attrs[k] = v;
+      if (k === 'name') d.name = String(v);
+    },
+  };
+  return client;
+}
+
+describe('@webgme-viz/text-editor: spans, providers, Monaco adapter & Workspace sync', () => {
+  it('resolves tightest nested span, read-only ranges, and decoration counts/merges', () => {
+    const spans: TextNodeSpan[] = [
+      { nodeId: '/pkg', startLine: 1, startCol: 1, endLine: 10, endCol: 2, label: 'Pkg' },
+      { nodeId: '/pkg/part', startLine: 3, startCol: 3, endLine: 5, endCol: 4, label: 'Part' },
+      { nodeId: '/pkg/part/port', startLine: 4, startCol: 5, endLine: 4, endCol: 22, label: 'Port' },
+    ];
+    expect(findNodeAtPosition(spans, 4, 10)?.nodeId).toBe('/pkg/part/port');
+    expect(findNodeAtPosition(spans, 3, 4)?.nodeId).toBe('/pkg/part');
+    expect(findNodeAtPosition(spans, 2, 1)?.nodeId).toBe('/pkg');
+    expect(findNodeAtPosition(spans, 1, 0)).toBeNull();
+    expect(findNodeAtPosition(spans, 3, 1)?.nodeId).toBe('/pkg');
+    expect(findNodeAtPosition(spans, 5, 5)?.nodeId).toBe('/pkg');
+    expect(findNodeAtPosition(spans, 10, 5)).toBeNull();
+    expect(findNodeAtPosition(spans, 99, 1)).toBeNull();
+
+    expect(findSpanForNode(spans, '/pkg/part')?.startLine).toBe(3);
+    expect(findSpanForNode(spans, '/missing')).toBeNull();
+    expect(findSpanForNode(spans, null)).toBeNull();
+
+    const ro = [{ startLine: 1, endLine: 2, label: 'Locked Header' }];
+    expect(isPositionInReadOnlyRange(ro, 1)).toBe(true);
+    expect(isPositionInReadOnlyRange(ro, 2)).toBe(true);
+    expect(isPositionInReadOnlyRange(ro, 3)).toBe(false);
+
+    const merged = mergeDecorations(
+      [
+        {
+          id: 'd1',
+          startLine: 2,
+          startCol: 1,
+          endLine: 2,
+          endCol: 8,
+          severity: 'added',
+        },
+        {
+          id: 'd2',
+          startLine: 4,
+          startCol: 5,
+          endLine: 4,
+          endCol: 12,
+          severity: 'warning',
+        },
+      ],
+      [
+        {
+          id: 'd2',
+          startLine: 4,
+          startCol: 5,
+          endLine: 4,
+          endCol: 12,
+          severity: 'conflicted',
+        },
+      ],
+    );
+    expect(merged).toHaveLength(2);
+    const counts = countDecorationsBySeverity(merged);
+    expect(counts.added).toBe(1);
+    expect(counts.conflicted).toBe(1);
+    expect(counts.warning).toBe(0);
+  });
+
+  it('edits WebGME string attributes via TextEditorController + createAttributeTextProvider & syncs workspace', async () => {
+    const client = createTextMockClient();
+    client.put('/doc1', 'controller.sysml', { code: 'part def Rover {\n  attribute mass = 2;\n}' });
+    client.put('/doc2', 'empty.sysml', {});
+
+    const provider = createAttributeTextProvider({ attributeName: 'code', language: 'sysml' });
+    expect(provider.resolvePatterns(null, client)).toEqual({});
+    expect(provider.project('/unloaded', client, new Set()).text).toBe('');
+
+    const ctrl = new TextEditorController({
+      client,
+      provider,
+      initialActiveObjectId: '/doc1',
+    });
+    const states: string[] = [];
+    const unsubState = ctrl.subscribe((s) => states.push(`${s.dirty}:${s.text.length}`));
+
+    const ws = new GmeWorkspaceStore();
+    ws.setClient(client);
+    const unreg = ws.registerEditor('text-1', ctrl, { activate: true });
+
+    ctrl.start();
+    await Promise.resolve();
+    expect(ctrl.getState().filePath).toBe('controller.sysml');
+    expect(ctrl.getState().language).toBe('sysml');
+    expect(ctrl.getState().text).toContain('Rover');
+    expect(ws.getState().activeObjectId).toBe('/doc1');
+
+    // Cursor inside span selects node -> syncs GmeWorkspaceStore.selectionNodeIds
+    ctrl.handleCursorMove(2, 5);
+    expect(ws.getState().selectionNodeIds).toEqual(['/doc1']);
+    ctrl.handleCursorMove(99, 1); // outside all spans keeps existing selection
+
+    // Draft, revert, draft again, commit
+    ctrl.setDraftText('part def Rover2 {}');
+    expect(ctrl.getState().dirty).toBe(true);
+    ctrl.revert();
+    expect(ctrl.getState().dirty).toBe(false);
+    expect(ctrl.getState().text).toContain('Rover {');
+
+    ctrl.setDraftText('part def UpdatedRover {}');
+    ctrl.setDraftText('part def UpdatedRover {}'); // no-op repeat
+    expect(await ctrl.commit()).toBe(true);
+    expect(client.getNode('/doc1')?.getAttribute('code')).toBe('part def UpdatedRover {}');
+    expect(ctrl.getState().dirty).toBe(false);
+
+    // Reveal & hover coordination via GmeWorkspaceStore
+    ws.revealNode('/doc1');
+    expect(ctrl.getState().lastReveal?.nodeId).toBe('/doc1');
+    ws.revealNode('/unknown');
+    expect(ctrl.getSelection().nodeIds).toEqual(['/unknown']);
+    ws.setHoveredNode('/doc1');
+    ws.setHoveredNode('/doc1');
+    expect(ctrl.getState().hoveredNodeId).toBe('/doc1');
+
+    // Diagnostics & active object switch
+    ctrl.setDiagnostics([
+      {
+        id: 'lint-1',
+        nodeId: '/doc1',
+        startLine: 1,
+        startCol: 1,
+        endLine: 1,
+        endCol: 10,
+        severity: 'error',
+        hoverMessage: 'Check error',
+      },
+    ]);
+    expect(ctrl.getState().decorations).toHaveLength(1);
+
+    ws.setActiveObject('/doc2');
+    await Promise.resolve();
+    expect(ctrl.getState().activeObjectId).toBe('/doc2');
+    expect(ctrl.getState().text).toBe('');
+
+    // Commit failure captures errorMessage cleanly
+    const failingProvider: ITextDocumentProvider = {
+      id: 'fail',
+      resolvePatterns: () => ({ '/doc1': { children: 0 } }),
+      project: () => ({
+        text: 'x',
+        language: 'txt',
+        spans: [{ nodeId: '/doc1', startLine: 1, startCol: 1, endLine: 1, endCol: 2 }],
+      }),
+      applyEdit: () => {
+        throw new Error('save rejected');
+      },
+    };
+    ctrl.setProvider(failingProvider);
+    await Promise.resolve();
+    expect(await ctrl.commit()).toBe(false);
+    expect(ctrl.getState().errorMessage).toBe('save rejected');
+
+    // Read-only blocks edits
+    client.setReadOnly(true);
+    const roProvider = createAttributeTextProvider({ attributeName: 'code', readOnly: true });
+    ctrl.setProvider(roProvider);
+    await Promise.resolve();
+    ctrl.setDraftText('blocked');
+    expect(ctrl.getState().readOnly).toBe(true);
+    expect(await ctrl.commit()).toBe(false);
+
+    unreg();
+    unsubState();
+    ctrl.destroy();
+    ws.dispose();
+    expect(states.length).toBeGreaterThan(2);
+  });
+
+  it('wires Monaco adapter decorations, readOnlyRanges, cursor, reveal, and disposal cleanly', async () => {
+    const client = createTextMockClient();
+    client.put('/s1', 'spec.sysml', {
+      code: '// package header\npart def Engine {\n  attribute hp = 120;\n}',
+    });
+
+    let modelValue = '';
+    let languageSet = '';
+    let contentCb: (() => void) | null = null;
+    let cursorCb: ((ev: { position: { lineNumber: number; column: number } }) => void) | null =
+      null;
+    const optionsLog: Record<string, unknown>[] = [];
+    const decorationLog: MonacoModelDeltaDecoration[][] = [];
+    const revealed: unknown[] = [];
+    const cursorPosLog: unknown[] = [];
+    const mockModel = {
+      getValue: () => modelValue,
+      setValue: (v: string) => {
+        modelValue = v;
+      },
+    };
+
+    const mockEditor: MonacoCodeEditorLike = {
+      getValue: () => modelValue,
+      setValue: (v) => {
+        modelValue = v;
+      },
+      getModel: () => mockModel,
+      updateOptions: (opts) => optionsLog.push(opts),
+      deltaDecorations: (_old, next) => {
+        decorationLog.push(next);
+        return next.map((_, i) => `dec-${i}`);
+      },
+      revealRangeInCenter: (r) => revealed.push(r),
+      setPosition: (p) => cursorPosLog.push(p),
+      onDidChangeModelContent: (cb) => {
+        contentCb = cb;
+        return { dispose: vi.fn() };
+      },
+      onDidChangeCursorPosition: (cb) => {
+        cursorCb = cb;
+        return { dispose: vi.fn() };
+      },
+      dispose: vi.fn(),
+    };
+
+    const mockMonaco: MonacoLike = {
+      editor: {
+        create: () => mockEditor,
+        setModelLanguage: (_m, lang) => {
+          languageSet = lang;
+        },
+      },
+    };
+
+    const adapter = createMonacoTextEditorAdapter(mockMonaco, {} as HTMLElement, {
+      theme: 'vs-dark',
+      fontSize: 14,
+      minimap: true,
+    });
+
+    const cslProvider: ITextDocumentProvider = {
+      id: 'sysml-slice',
+      resolvePatterns: (id) => (id ? { [id]: { children: 0 } } : {}),
+      project: () => ({
+        text: '// package header\npart def Engine {\n  attribute hp = 120;\n}',
+        language: 'sysmlv2',
+        spans: [
+          { nodeId: '/engine', startLine: 2, startCol: 1, endLine: 4, endCol: 2 },
+          { nodeId: '/engine/hp', startLine: 3, startCol: 3, endLine: 3, endCol: 22 },
+        ],
+        readOnlyRanges: [{ startLine: 1, endLine: 1, label: 'Context header' }],
+        decorations: [
+          {
+            id: 'c-1',
+            nodeId: '/engine/hp',
+            startLine: 3,
+            startCol: 3,
+            endLine: 3,
+            endCol: 22,
+            severity: 'conflicted',
+            gutterBadge: '!',
+            hoverMessage: 'Concurrent redefinition conflict',
+            invisibleToTextDiff: true,
+          },
+        ],
+      }),
+    };
+
+    const ctrl = new TextEditorController({
+      client,
+      provider: cslProvider,
+      initialActiveObjectId: '/s1',
+    });
+    ctrl.attachBackend(adapter);
+    ctrl.start();
+    await Promise.resolve();
+
+    expect(languageSet).toBe('sysmlv2');
+    expect(modelValue).toContain('Engine');
+    expect(decorationLog.some((batch) => batch.some((d) => d.options.className === 'gme-text-readonly-slice'))).toBe(true);
+    expect(decorationLog.some((batch) => batch.some((d) => d.options.glyphMarginClassName === 'gme-text-glyph-conflicted'))).toBe(true);
+
+    // Move cursor into readOnly line 1 and into inner span line 3
+    cursorCb?.({ position: { lineNumber: 1, column: 3 } });
+    expect(optionsLog.some((o) => o['readOnly'] === true)).toBe(true);
+    cursorCb?.({ position: { lineNumber: 3, column: 8 } });
+    expect(ctrl.getSelection().nodeIds).toEqual(['/engine/hp']);
+
+    // Simulate user edit inside Monaco
+    modelValue = 'part def Edited {}';
+    contentCb?.();
+    expect(ctrl.getState().dirty).toBe(true);
+    expect(ctrl.getState().text).toBe('part def Edited {}');
+
+    // Reveal node calls Monaco revealRangeInCenter + setPosition
+    ctrl.revealNode('/engine');
+    expect(revealed).toHaveLength(1);
+    expect(cursorPosLog.at(-1)).toEqual({ lineNumber: 2, column: 1 });
+
+    // Custom dummy backend listener cleanup check
+    const unsubDummy: TextEditorBackendAdapter = adapter;
+    const u1 = unsubDummy.onDidChangeContent(() => {});
+    const u2 = unsubDummy.onDidChangeCursorPosition(() => {});
+    u1();
+    u2();
+
+    ctrl.destroy();
+    expect(mockEditor.dispose).toHaveBeenCalled();
+  });
+});

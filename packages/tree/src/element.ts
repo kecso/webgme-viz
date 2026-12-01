@@ -405,7 +405,7 @@ export class GmeTreeElement<
 
     const syncFromWorkspace = () => {
       const active = ws.getActiveEditor();
-      if (active) {
+      if (active?.visualizer) {
         if (this.visualizer !== active.visualizer) {
           this.attachVisualizer(active.visualizer);
         } else if (this._mode === 'panel' || this.isOpen) {
