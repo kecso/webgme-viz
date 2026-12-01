@@ -1,0 +1,10 @@
+{
+  "children": [
+    {
+      "id": "@name:Pipeline",
+      "children": [
+        { "id": "@name:gain", "attributes": { "k": 2 } }
+      ]
+    }
+  ]
+}

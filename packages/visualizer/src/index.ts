@@ -1,4 +1,5 @@
 export * from './gme-client.js';
+export * from './meta-rules.js';
 export * from './scope.js';
 export * from './action-spec.js';
 export * from './component-contracts.js';

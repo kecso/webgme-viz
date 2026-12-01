@@ -1,0 +1,23 @@
+{
+  "registry": {
+    "MetaSheets": [
+      { "SetID": "MetaAspectSet_blocks", "title": "Blocks", "order": 1 }
+    ]
+  },
+  "children": [
+    {
+      "id": "@name:Filter",
+      "attributes": { "name": "Filter" },
+      "pointers": { "base": "@meta:Component" },
+      "attribute_meta": { "cutoffHz": { "type": "float" } },
+      "registry": { "color": "#fef9c3" }
+    }
+  ],
+  "sets": {
+    "MetaAspectSet": ["@name:Filter"],
+    "MetaAspectSet_blocks": ["@name:Filter"]
+  },
+  "member_registry": {
+    "MetaAspectSet_blocks": { "@name:Filter": { "position": { "x": 480, "y": 400 } } }
+  }
+}

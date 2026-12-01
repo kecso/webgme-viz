@@ -14,7 +14,13 @@
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "test:watch": "vitest",
-    "dev:playground": "pnpm --filter @webgme-viz/playground dev"
+    "dev:playground": "pnpm --filter @webgme-viz/playground dev",
+    "live:start": "pnpm --filter @webgme-viz/live-env start",
+    "live:stop": "pnpm --filter @webgme-viz/live-env stop",
+    "live:status": "pnpm --filter @webgme-viz/live-env status",
+    "live:reset": "pnpm --filter @webgme-viz/live-env reset",
+    "live:logs": "pnpm --filter @webgme-viz/live-env logs",
+    "test:live": "pnpm --filter @webgme-viz/live-env test"
   },
   "devDependencies": {
     "@vitest/coverage-v8": "^3.2.7",
@@ -22,6 +28,17 @@
     "typescript": "^5.8.2",
     "vite": "^6.2.0",
     "vitest": "^3.0.9"
+  },
+  "pnpm": {
+    "packageExtensions": {
+      "webgme-json-importer": {
+        "peerDependenciesMeta": {
+          "webgme": {
+            "optional": true
+          }
+        }
+      }
+    }
   },
   "engines": {
     "node": ">=20.0.0"

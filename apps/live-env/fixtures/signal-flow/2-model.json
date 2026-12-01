@@ -1,0 +1,58 @@
+{
+  "children": [
+    {
+      "id": "@name:Pipeline",
+      "attributes": { "name": "Pipeline" },
+      "pointers": { "base": "@meta:System" },
+      "registry": { "position": { "x": 40, "y": 40 } },
+      "children": [
+        {
+          "id": "@name:src",
+          "attributes": { "name": "src", "label": "Sensor" },
+          "pointers": { "base": "@meta:Source" },
+          "registry": { "position": { "x": 60, "y": 120 } },
+          "children": [
+            { "id": "@guid:aaaaaaaa-0000-4000-8000-000000000001", "attributes": { "name": "out", "direction": "out" }, "pointers": { "base": "@meta:Port" } }
+          ]
+        },
+        {
+          "id": "@name:gain",
+          "attributes": { "name": "gain", "label": "Amplifier", "k": 1 },
+          "pointers": { "base": "@meta:Gain" },
+          "registry": { "position": { "x": 320, "y": 120 } },
+          "children": [
+            { "id": "@guid:aaaaaaaa-0000-4000-8000-000000000002", "attributes": { "name": "in", "direction": "in" }, "pointers": { "base": "@meta:Port" } },
+            { "id": "@guid:aaaaaaaa-0000-4000-8000-000000000003", "attributes": { "name": "out", "direction": "out" }, "pointers": { "base": "@meta:Port" } }
+          ]
+        },
+        {
+          "id": "@name:sink",
+          "attributes": { "name": "sink", "label": "Logger" },
+          "pointers": { "base": "@meta:Sink" },
+          "registry": { "position": { "x": 580, "y": 120 } },
+          "children": [
+            { "id": "@guid:aaaaaaaa-0000-4000-8000-000000000004", "attributes": { "name": "in", "direction": "in" }, "pointers": { "base": "@meta:Port" } }
+          ]
+        },
+        {
+          "id": "@name:s2g",
+          "attributes": { "name": "s2g" },
+          "pointers": {
+            "base": "@meta:Signal",
+            "src": "@guid:aaaaaaaa-0000-4000-8000-000000000001",
+            "dst": "@guid:aaaaaaaa-0000-4000-8000-000000000002"
+          }
+        },
+        {
+          "id": "@name:g2k",
+          "attributes": { "name": "g2k" },
+          "pointers": {
+            "base": "@meta:Signal",
+            "src": "@guid:aaaaaaaa-0000-4000-8000-000000000003",
+            "dst": "@guid:aaaaaaaa-0000-4000-8000-000000000004"
+          }
+        }
+      ]
+    }
+  ]
+}

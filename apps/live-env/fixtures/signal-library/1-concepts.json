@@ -1,0 +1,49 @@
+{
+  "registry": {
+    "MetaSheets": [
+      { "SetID": "MetaAspectSet_quantities", "title": "Quantities", "order": 1 },
+      { "SetID": "MetaAspectSet_devices", "title": "Devices", "order": 2 }
+    ]
+  },
+  "children": [
+    {
+      "id": "@name:Quantity",
+      "attributes": { "name": "Quantity" },
+      "pointers": { "base": "@meta:FCO" },
+      "registry": { "isAbstract": true },
+      "attribute_meta": { "unit": { "type": "string" } }
+    },
+    { "id": "@name:Voltage", "attributes": { "name": "Voltage" }, "pointers": { "base": "@meta:Quantity" } },
+    { "id": "@name:Current", "attributes": { "name": "Current" }, "pointers": { "base": "@meta:Quantity" } },
+    { "id": "@name:Power", "attributes": { "name": "Power" }, "pointers": { "base": "@meta:Quantity" } },
+    {
+      "id": "@name:Probe",
+      "attributes": { "name": "Probe" },
+      "pointers": { "base": "@meta:FCO" },
+      "attribute_meta": { "channel": { "type": "integer" } }
+    },
+    {
+      "id": "@name:Meter",
+      "attributes": { "name": "Meter" },
+      "pointers": { "base": "@meta:FCO" },
+      "children_meta": { "@meta:Probe": { "min": 0, "max": -1 }, "min": -1, "max": -1 }
+    }
+  ],
+  "sets": {
+    "MetaAspectSet": ["@name:Quantity", "@name:Voltage", "@name:Current", "@name:Power", "@name:Probe", "@name:Meter"],
+    "MetaAspectSet_quantities": ["@name:Quantity", "@name:Voltage", "@name:Current", "@name:Power"],
+    "MetaAspectSet_devices": ["@name:Meter", "@name:Probe"]
+  },
+  "member_registry": {
+    "MetaAspectSet_quantities": {
+      "@name:Quantity": { "position": { "x": 260, "y": 40 } },
+      "@name:Voltage": { "position": { "x": 60, "y": 240 } },
+      "@name:Current": { "position": { "x": 260, "y": 240 } },
+      "@name:Power": { "position": { "x": 460, "y": 240 } }
+    },
+    "MetaAspectSet_devices": {
+      "@name:Meter": { "position": { "x": 80, "y": 60 } },
+      "@name:Probe": { "position": { "x": 360, "y": 60 } }
+    }
+  }
+}

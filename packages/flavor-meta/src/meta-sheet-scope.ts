@@ -30,7 +30,9 @@ import type {
   ScopeProjection,
   TerritoryPatterns,
 } from '@webgme-viz/visualizer';
+import { getMetaRuleItems } from '@webgme-viz/visualizer';
 import { wouldCreateCycle } from './consistency.js';
+import { addPointerRuleTarget, removePointerRuleTarget } from './pointer-rules.js';
 
 export type MetaRelationKind = 'containment' | 'pointer' | 'set' | 'inheritance' | 'mixin';
 
@@ -440,7 +442,7 @@ export class MetaSheetScope implements INodeScope {
 
       // 3. Containment
       if (isVisible('containment')) {
-        for (const childItem of ownMeta.children?.items ?? []) {
+        for (const childItem of getMetaRuleItems(ownMeta.children)) {
           if (!memberSet.has(childItem.id)) continue;
           edges.push({
             id: encodeMetaEdgeId('containment', id, childItem.id),
@@ -465,7 +467,7 @@ export class MetaSheetScope implements INodeScope {
         const kind: MetaRelationKind = isSet ? 'set' : 'pointer';
         if (!isVisible(kind)) continue;
 
-        for (const item of ptrRule.items ?? []) {
+        for (const item of getMetaRuleItems(ptrRule)) {
           if (!memberSet.has(item.id)) continue;
           edges.push({
             id: encodeMetaEdgeId(kind, id, item.id, ptrName),
@@ -511,7 +513,7 @@ export class MetaSheetScope implements INodeScope {
         if (intent.moves.length === 0) return;
         withTransaction(client, 'Move MetaSheet nodes', () => {
           for (const m of intent.moves) {
-            client.setMemberRegistry?.(rootId, activeSheetId, m.id, 'position', {
+            client.setMemberRegistry?.(rootId, m.id, activeSheetId, 'position', {
               x: Math.round(m.x),
               y: Math.round(m.y),
             });
@@ -543,12 +545,12 @@ export class MetaSheetScope implements INodeScope {
         } else if (kind === 'pointer') {
           const ptrName = intent.connectionTypeId || 'ptr';
           withTransaction(client, `Add pointer meta '${ptrName}'`, () => {
-            client.setPointerMetaTarget?.(srcId, ptrName, dstId, -1, 1);
+            addPointerRuleTarget(client, srcId, ptrName, dstId, 'pointer');
           });
         } else if (kind === 'set') {
           const setName = intent.connectionTypeId || 'set';
           withTransaction(client, `Add set meta '${setName}'`, () => {
-            client.setPointerMetaTarget?.(srcId, setName, dstId, -1, -1);
+            addPointerRuleTarget(client, srcId, setName, dstId, 'set');
           });
         }
         break;
@@ -571,7 +573,7 @@ export class MetaSheetScope implements INodeScope {
             } else if (parsed.kind === 'containment') {
               client.delChildMeta?.(parsed.srcId, parsed.dstId);
             } else if ((parsed.kind === 'pointer' || parsed.kind === 'set') && parsed.relName) {
-              client.delPointerMetaTarget?.(parsed.srcId, parsed.relName, parsed.dstId);
+              removePointerRuleTarget(client, parsed.srcId, parsed.relName, parsed.dstId);
             }
           }
         });
@@ -784,11 +786,11 @@ export class MetaSheetScope implements INodeScope {
 
     const placeOnSheet = (id: string, pos: Point) => {
       client.addMember?.(rootId, id, activeSheetId);
-      client.setMemberRegistry?.(rootId, activeSheetId, id, 'position', pos);
+      client.setMemberRegistry?.(rootId, id, activeSheetId, 'position', pos);
       const alreadyMeta = metaSet.has(id) || Boolean(client.getNode(id)?.isMetaNode?.());
       if (activeSheetId !== DEFAULT_META_SHEET_ID && !alreadyMeta) {
         client.addMember?.(rootId, id, DEFAULT_META_SHEET_ID);
-        client.setMemberRegistry?.(rootId, DEFAULT_META_SHEET_ID, id, 'position', pos);
+        client.setMemberRegistry?.(rootId, id, DEFAULT_META_SHEET_ID, 'position', pos);
       }
     };
 
@@ -800,10 +802,10 @@ export class MetaSheetScope implements INodeScope {
         if (!newId) return;
         client.setAttribute?.(newId, 'name', `${baseName}_instance`);
         client.addMember?.(rootId, newId, activeSheetId);
-        client.setMemberRegistry?.(rootId, activeSheetId, newId, 'position', basePos);
+        client.setMemberRegistry?.(rootId, newId, activeSheetId, 'position', basePos);
         if (activeSheetId !== DEFAULT_META_SHEET_ID) {
           client.addMember?.(rootId, newId, DEFAULT_META_SHEET_ID);
-          client.setMemberRegistry?.(rootId, DEFAULT_META_SHEET_ID, newId, 'position', basePos);
+          client.setMemberRegistry?.(rootId, newId, DEFAULT_META_SHEET_ID, 'position', basePos);
         }
       });
       return;

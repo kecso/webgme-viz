@@ -333,7 +333,7 @@ describe('@webgme-viz/app: W3C Context Protocol, GmeWorkspaceStore & Connectors'
     class FakeNativeClient extends MinimalClient implements WebGmeNativeClientLike {
       constructor(public cfg?: Record<string, unknown>) {
         super();
-        log.push(`ctor:${String(cfg?.['server'] ?? '')}`);
+        log.push(`ctor:${String(cfg?.['serverUrl'] ?? '')}:${JSON.stringify(cfg?.['server'] ?? null)}`);
       }
       connectToDatabase(cb: (err: unknown) => void): void {
         log.push('connect');
@@ -358,7 +358,41 @@ describe('@webgme-viz/app: W3C Context Protocol, GmeWorkspaceStore & Connectors'
     expect(res.projectId).toBe('guest+Test');
     expect(res.branchName).toBe('main');
     await res.disconnect?.();
-    expect(log).toEqual(['ctor:https://gme.example.com', 'connect', 'select:guest+Test@main', 'disconnect']);
+    expect(log).toEqual([
+      'ctor:https://gme.example.com:{"protocol":"https","host":"gme.example.com","port":443}',
+      'connect',
+      'select:guest+Test@main',
+      'disconnect',
+    ]);
+
+    // Explicit port + pre-existing server config object is merged; http default port
+    const merged = createWebGmeBrowserConnector({
+      ClientCtor: FakeNativeClient,
+      gmeConfig: { server: { port: 1, keep: true } },
+    });
+    log.length = 0;
+    await merged.connect({ serverUrl: 'http://localhost:8888' });
+    await merged.connect({ serverUrl: 'http://gme.test' });
+    expect(log.filter((l) => l.startsWith('ctor'))).toEqual([
+      'ctor:http://localhost:8888:{"port":8888,"keep":true,"protocol":"http","host":"localhost"}',
+      'ctor:http://gme.test:{"port":80,"keep":true,"protocol":"http","host":"gme.test"}',
+    ]);
+
+    // The stock browser Client only talks to the page origin: cross-origin serverUrl is rejected
+    const g = globalThis as Record<string, unknown>;
+    g['GME'] = { classes: { Client: FakeNativeClient } };
+    g['location'] = { origin: 'http://localhost:8888' };
+    try {
+      await expect(
+        createWebGmeBrowserConnector().connect({ serverUrl: 'http://other.example:9999', projectId: 'p' }),
+      ).rejects.toThrow(/connects to the page origin \(http:\/\/localhost:8888\)/);
+      await expect(
+        createWebGmeBrowserConnector().connect({ serverUrl: 'http://localhost:8888', projectId: 'p' }),
+      ).resolves.toMatchObject({ projectId: 'p' });
+    } finally {
+      delete g['GME'];
+      delete g['location'];
+    }
 
     failConnect = true;
     await expect(connector.connect({})).rejects.toThrow('db-err');

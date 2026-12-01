@@ -30,6 +30,7 @@ A compact, framework-agnostic, **pure-SVG visualization engine** refreshing WebG
 - [`packages/library-manager`](packages/library-manager) (`@webgme-viz/library-manager`): Standalone `<gme-library-manager>` for project libraries. It adds libraries from a `.webgmex` file, a project URL, a server project/branch/commit or a seed; lists them (including nested libraries) with origin and concepts; updates, refreshes from the origin branch, renames the namespace and removes them; and opens a read-only metamodel viewer popup, using the MetaEditor flavor scoped to the library root. Includes a classic client adapter and `wireLibraryManager()`.
 - [`packages/project-manager`](packages/project-manager) (`@webgme-viz/project-manager`): Standalone `<gme-project-manager>` covering classic project management: projects (search, open, create blank / from seed / snapshot / duplicate / `.webgmex` import, delete, rename/transfer, info), branches and tags, a swim-lane commit history graph (view commit read-only, branch/tag/reset/squash from a commit), merge with conflict resolution, and export. Includes `panel`/`popup` modes, a promise-based `ProjectServiceLike` with a classic WebGME client adapter and an in-memory service, and `wireProjectManager()`.
 - [`packages/app`](packages/app) (`@webgme-viz/app`): Declarative `<gme-app>` session & workspace context provider (W3C Context Protocol, `GmeWorkspaceStore`, static & live WebGME client connectors, multi-editor & multi-app isolation).
+- [`apps/live-env`](apps/live-env) (`@webgme-viz/live-env`): Live test environment: a real `webgme-engine` server (in-memory storage, no auth, no Docker) preloaded from JSON fixtures (`webgme-json-importer`), a headless-Chrome harness running the stock webgme client with every package, CLI (`pnpm live:start|stop|status|reset|logs`) and the live integration suite (`pnpm test:live`).
 - [`apps/playground`](apps/playground): Interactive browser sandbox demonstrating declarative `<gme-app>` composition, Split View (2 concurrent editors), and pick-and-choose standalone UI components.
 
 ## Documentation
@@ -37,6 +38,7 @@ A compact, framework-agnostic, **pure-SVG visualization engine** refreshing WebG
 - [`docs/BUILDING_A_WEBGME_APP.md`](docs/BUILDING_A_WEBGME_APP.md): **Start here.** Architecture overview and step-by-step guide for composing `<gme-app>`, editors, flavors, and UI components into a fully functioning WebGME client UI (layers, context protocol, events, multi-editor/multi-app patterns, classic embedding, and integrator-owned gaps).
 - [`docs/HOW_TO_BUILD_A_FLAVOR.md`](docs/HOW_TO_BUILD_A_FLAVOR.md): Step-by-step tutorial for authoring a custom WebGME flavor (scope, shapes, structured schema-form actions, SVG action/click links, context menus, and testing).
 - [`docs/UI_COMPONENTS_GUIDE.md`](docs/UI_COMPONENTS_GUIDE.md): Configurable standalone Web Components (`<gme-property-editor>`, `<gme-create-widget>`, `<gme-object-browser>`, `<gme-toolbar>` + `ToolbarRegistry` & global function houses, `<gme-project-manager>` with a coverage table against classic WebGME, `<gme-library-manager>`, library-aware part browser, MetaEditor sheet dropdown and drop chooser) and canvas multi-selection roadmap note.
+- [`docs/LIVE_TEST_ENVIRONMENT.md`](docs/LIVE_TEST_ENVIRONMENT.md): Testing against a real webgme server: commands, JSON fixture format and authoring rules, writing live specs, agent workflow, and the client-contract bugs this environment found and fixed.
 - [`docs/SVG_PORTS_AND_SHAPES_GUIDE.md`](docs/SVG_PORTS_AND_SHAPES_GUIDE.md): Reference for Tier 1/2/3 dynamic SVG shapes, fixed/dynamic ports, `PortLayoutRules`, and overflow policies.
 - [`docs/CUSTOM_ROUTER_GUIDE.md`](docs/CUSTOM_ROUTER_GUIDE.md): Reference for writing custom JS/WASM `IRouteEngine` & `ILayoutEngine` plugins and Worker bridges.
 - [`docs/ROUTER_BENCHMARK.md`](docs/ROUTER_BENCHMARK.md): Empirical router benchmark & default selection (`OrthogonalVisibilityRouter` + Miklós Maróti / `webgme/autorouter` block equal-spacing).
@@ -52,4 +54,5 @@ pnpm test:coverage   # Enforces >= 90% lines & >= 90% branches via v8 coverage
 pnpm build
 pnpm typecheck
 pnpm dev:playground
+pnpm test:live       # live suite against a real webgme server (needs Chrome; see docs/LIVE_TEST_ENVIRONMENT.md)
 ```

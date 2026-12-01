@@ -158,8 +158,8 @@ class InMemoryGmeClient implements GmeClientLike {
 
   setMemberRegistry(
     nodeId: string,
-    setName: string,
     memberId: string,
+    setName: string,
     regName: string,
     value: unknown,
   ): void {
@@ -208,9 +208,10 @@ class InMemoryGmeClient implements GmeClientLike {
     for (const id of nodeIds) this.deleteNode(id);
   };
 
-  copyMoreNodes(params: Record<string, unknown>, parentId: string): Record<string, string> {
+  copyMoreNodes(params: { parentId: string } & Record<string, unknown>): Record<string, string> {
     const result: Record<string, string> = {};
-    for (const [srcId, cfg] of Object.entries(params)) {
+    const { parentId, ...sources } = params;
+    for (const [srcId, cfg] of Object.entries(sources)) {
       const orig = this.nodes.get(srcId);
       const copyId = `${parentId}/copy_${this.createdSeq++}`;
       const pos = ((cfg as { registry?: { position?: { x: number; y: number } } })?.registry?.position) ?? {
@@ -230,9 +231,10 @@ class InMemoryGmeClient implements GmeClientLike {
     return result;
   }
 
-  moveMoreNodes(params: Record<string, unknown>, parentId: string): Record<string, string> {
+  moveMoreNodes(params: { parentId: string } & Record<string, unknown>): Record<string, string> {
     const result: Record<string, string> = {};
-    for (const [srcId, cfg] of Object.entries(params)) {
+    const { parentId, ...sources } = params;
+    for (const [srcId, cfg] of Object.entries(sources)) {
       const node = this.nodes.get(srcId);
       if (node) {
         node.parentId = parentId;

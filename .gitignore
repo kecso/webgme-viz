@@ -5,3 +5,6 @@ coverage/
 *.tsbuildinfo
 .DS_Store
 *.log
+
+# live test environment runtime data (logs, blob storage, built harness)
+.live/

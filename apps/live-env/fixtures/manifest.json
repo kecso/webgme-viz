@@ -1,0 +1,33 @@
+{
+  "importer": { "package": "webgme-json-importer" },
+  "projects": [
+    {
+      "name": "SignalLibrary",
+      "seed": "EmptyProject",
+      "kind": "Library",
+      "description": "Reusable quantities and devices; imported as a library by specs",
+      "states": ["signal-library/1-concepts.json"]
+    },
+    {
+      "name": "SignalFlow",
+      "seed": "EmptyProject",
+      "kind": "SignalFlow",
+      "description": "Metamodel on two sheets, a Pipeline model, history, tags and a dev branch",
+      "states": [
+        "signal-flow/1-metamodel.json",
+        "signal-flow/2-model.json",
+        "signal-flow/3-tuning.json"
+      ],
+      "tags": { "v1": 1, "v2": 2 },
+      "branches": [
+        { "name": "dev", "fromIndex": 1, "states": ["signal-flow/4-dev-filter.json"] }
+      ]
+    },
+    {
+      "name": "Scratch",
+      "seed": "EmptyProject",
+      "kind": "Scratch",
+      "description": "Bare EmptyProject copy (FCO only)"
+    }
+  ]
+}

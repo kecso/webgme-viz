@@ -76,20 +76,13 @@ export interface GmeNodeLike {
   getLibraryRootId?(name: string): string | null;
 }
 
+import type { GmeMetaRule } from './meta-rules.js';
+
 export interface GmeJsonMeta {
-  children?: {
-    min?: number;
-    max?: number;
-    items?: Array<{ id: string; min?: number; max?: number }>;
-  };
-  pointers?: Record<
-    string,
-    {
-      min?: number;
-      max?: number;
-      items?: Array<{ id: string; min?: number; max?: number }>;
-    }
-  >;
+  /** Containment rule. NOTE: read targets with `getMetaRuleItems` (real format = parallel arrays). */
+  children?: GmeMetaRule;
+  /** Pointer / set rules by name (same shape as `children`). */
+  pointers?: Record<string, GmeMetaRule>;
   attributes?: Record<
     string,
     {
@@ -119,6 +112,13 @@ export interface CreateNodeParams {
 }
 
 /**
+ * Parameters of `client.copyMoreNodes` / `client.moveMoreNodes`: the container
+ * under `parentId`, plus one entry per source node path (value = per-node overrides
+ * such as `{ registry: { position } }`).
+ */
+export type MoreNodesParams = { parentId: string } & Record<string, unknown>;
+
+/**
  * Minimal structural interface matching `webgme-engine` Client API.
  */
 export interface GmeClientLike {
@@ -142,10 +142,15 @@ export interface GmeClientLike {
   delRegistry?(nodeId: string, name: string, msg?: string): void;
   setPointer?(nodeId: string, name: string, targetId: string, msg?: string): void;
   delPointer?(nodeId: string, name: string, msg?: string): void;
+  /**
+   * NOTE: unlike `GmeNodeLike.getMemberRegistry(setName, memberId, regName)`, the
+   * real webgme client takes the member BEFORE the set name here:
+   * `client.setMemberRegistry(path, memberPath, setId, regName, value, msg)`.
+   */
   setMemberRegistry?(
     nodeId: string,
-    setName: string,
     memberId: string,
+    setName: string,
     regName: string,
     value: unknown,
     msg?: string,
@@ -158,16 +163,9 @@ export interface GmeClientLike {
   createNode?(params: CreateNodeParams, msg?: string): string | null;
   deleteNode?(nodeId: string, msg?: string): void;
   deleteNodes?(nodeIds: string[], msg?: string): void;
-  copyMoreNodes?(
-    params: Record<string, unknown>,
-    parentId: string,
-    msg?: string,
-  ): Record<string, string> | void;
-  moveMoreNodes?(
-    params: Record<string, unknown>,
-    parentId: string,
-    msg?: string,
-  ): Record<string, string> | void;
+  /** `params.parentId` is the target container; every other key is a source node path. */
+  copyMoreNodes?(params: MoreNodesParams, msg?: string): Record<string, string> | void;
+  moveMoreNodes?(params: MoreNodesParams, msg?: string): Record<string, string> | void;
   getValidConnectionTypes?(srcId: string, dstId: string, containerId?: string): string[];
 
   // Meta-rule mutation methods (used by MetaEditorFlavor)
@@ -179,6 +177,16 @@ export interface GmeClientLike {
     targetId: string,
     min?: number,
     max?: number,
+    msg?: string,
+  ): void;
+  /**
+   * Creates / extends a pointer or set rule including its RULE-LEVEL limits (`max: 1` makes it a
+   * pointer). Prefer it over `setPointerMetaTarget` when the rule may not exist yet.
+   */
+  setPointerMeta?(
+    nodeId: string,
+    name: string,
+    rule: { min?: number; max?: number; items?: Array<{ id: string; min?: number; max?: number }> },
     msg?: string,
   ): void;
   delPointerMetaTarget?(nodeId: string, name: string, targetId: string, msg?: string): void;

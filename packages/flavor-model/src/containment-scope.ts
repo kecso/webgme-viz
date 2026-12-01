@@ -27,10 +27,12 @@ import type {
   GmeClientLike,
   GmeNodeLike,
   INodeScope,
+  MoreNodesParams,
   ScopeContext,
   ScopeProjection,
   TerritoryPatterns,
 } from '@webgme-viz/visualizer';
+import { resolveValidConnectionTypes } from './connection-types.js';
 
 export const ALL_ASPECT_ID = 'All';
 
@@ -491,7 +493,7 @@ export class ContainmentScope implements INodeScope {
           for (const m of intent.moves) {
             const pos = { x: Math.round(m.x), y: Math.round(m.y) };
             if (isAspect && activeId && client.setMemberRegistry) {
-              client.setMemberRegistry(activeId, ctx.activeTabId!, m.id, 'position', pos);
+              client.setMemberRegistry(activeId, m.id, ctx.activeTabId!, 'position', pos);
             } else {
               client.setRegistry?.(m.id, 'position', pos);
             }
@@ -608,7 +610,7 @@ export class ContainmentScope implements INodeScope {
     const dstId = target.portId ?? target.nodeId;
     if (srcId === dstId) return [];
 
-    const typeIds = client.getValidConnectionTypes?.(srcId, dstId, ctx.activeObjectId) ?? [];
+    const typeIds = resolveValidConnectionTypes(client, srcId, dstId, ctx.activeObjectId);
     return typeIds.map((metaId) => {
       const metaNode = client.getNode(metaId);
       const label = String(metaNode?.getAttribute('name') ?? metaId);
@@ -767,24 +769,24 @@ export class ContainmentScope implements INodeScope {
         });
       });
     } else if (action.effect === 'DRAG_COPY') {
-      const params: Record<string, unknown> = {};
+      const params: MoreNodesParams = { parentId: activeId };
       payload.items.forEach((id, idx) => {
         params[id] = {
           registry: { position: { x: basePos.x + idx * 24, y: basePos.y + idx * 24 } },
         };
       });
       withTransaction(client, 'Copy dropped nodes', () => {
-        client.copyMoreNodes?.(params, activeId);
+        client.copyMoreNodes?.(params);
       });
     } else if (action.effect === 'DRAG_MOVE') {
-      const params: Record<string, unknown> = {};
+      const params: MoreNodesParams = { parentId: activeId };
       payload.items.forEach((id, idx) => {
         params[id] = {
           registry: { position: { x: basePos.x + idx * 24, y: basePos.y + idx * 24 } },
         };
       });
       withTransaction(client, 'Move dropped nodes', () => {
-        client.moveMoreNodes?.(params, activeId);
+        client.moveMoreNodes?.(params);
       });
     } else if (action.effect === 'DRAG_CREATE_POINTER' && target.kind === 'node') {
       const ptrName = String(action.meta?.['pointerName'] ?? 'ref');
@@ -853,7 +855,7 @@ export class ContainmentScope implements INodeScope {
     offset: Point = { x: 30, y: 30 },
   ): string[] {
     if (!this.clipboard || !ctx.activeObjectId || this.isReadOnly(ctx, client)) return [];
-    const params: Record<string, unknown> = {};
+    const params: MoreNodesParams = { parentId: ctx.activeObjectId };
     for (const id of this.clipboard.nodeIds) {
       const orig = readPosition(client.getNode(id)?.getRegistry('position'), 60, 60);
       params[id] = {
@@ -862,7 +864,7 @@ export class ContainmentScope implements INodeScope {
     }
     let createdMap: Record<string, string> | undefined;
     withTransaction(client, 'Paste selection', () => {
-      const res = client.copyMoreNodes?.(params, ctx.activeObjectId!);
+      const res = client.copyMoreNodes?.(params);
       if (res) createdMap = res;
     });
     return createdMap ? Object.values(createdMap) : [];

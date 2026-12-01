@@ -75,8 +75,8 @@ class MockClassicClient implements GmeClientLike {
   deleteNodes(ids: string[]): void {
     this.deleted.push(...ids);
   }
-  copyMoreNodes(params: Record<string, unknown>, parentId: string): Record<string, string> {
-    this.copied.push({ params, parentId });
+  copyMoreNodes(params: { parentId: string } & Record<string, unknown>): Record<string, string> {
+    this.copied.push({ params, parentId: params.parentId });
     return { '/root/n1': '/root/n1_copy' };
   }
 }
