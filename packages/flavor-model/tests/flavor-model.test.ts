@@ -9,6 +9,7 @@ import {
   type TerritoryEvent,
   type TerritoryPatterns,
 } from '@webgme-viz/visualizer';
+import { createDefaultShapeResolver } from '@webgme-viz/svg-shapes';
 import { ALL_ASPECT_ID, ContainmentScope, createModelEditorFlavor } from '../src/index.js';
 
 interface MutableNodeData {
@@ -903,10 +904,17 @@ describe('@webgme-viz/flavor-model: ContainmentScope & ModelEditorFlavor', () =>
     expect(viz.getFlavor().propertyEditor).toEqual({ hiddenGroups: ['meta'] });
     const customFlavor = createModelEditorFlavor({
       propertyEditor: { hiddenGroups: ['meta', 'pointers'] },
-      createWidget: { hideAbstract: false },
+      partBrowser: { hideAbstract: false },
     });
     expect(customFlavor.propertyEditor).toEqual({ hiddenGroups: ['meta', 'pointers'] });
-    expect(customFlavor.createWidget).toEqual({ hideAbstract: false });
+    expect(customFlavor.partBrowser).toEqual({
+      hideAbstract: false,
+      shapeResolver: customFlavor.scope.shapeResolver,
+    });
+    const ownResolver = createDefaultShapeResolver({ mode: 'model-first' });
+    expect(createModelEditorFlavor({ partBrowser: { shapeResolver: ownResolver } }).partBrowser?.shapeResolver).toBe(
+      ownResolver,
+    );
 
     viz.destroy();
   });

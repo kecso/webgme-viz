@@ -3,7 +3,7 @@
  * Context Protocol (`context-request` bubbling event).
  *
  * Allows any descendant component (`<gme-diagram-canvas>`, `<gme-toolbar>`,
- * `<gme-property-editor>`, `<gme-create-widget>`, `<gme-object-browser>`, or
+ * `<gme-property-editor>`, `<gme-part-browser>`, `<gme-object-browser>`, or
  * custom DSML widgets) to discover its nearest ancestor `<gme-app>` without
  * relying on page-wide `window` globals.
  */

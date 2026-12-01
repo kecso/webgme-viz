@@ -24,7 +24,7 @@
     "webgme-engine": "2.32.1",
     "webgme-json-importer": "1.4.1",
     "@webgme-viz/app": "workspace:*",
-    "@webgme-viz/create-widget": "workspace:*",
+    "@webgme-viz/part-browser": "workspace:*",
     "@webgme-viz/diagram-canvas": "workspace:*",
     "@webgme-viz/diagram-core": "workspace:*",
     "@webgme-viz/flavor-meta": "workspace:*",

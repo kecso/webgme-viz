@@ -3,8 +3,8 @@ import {
   findMetaRuleItem,
   getMetaRuleItems,
   type ActionFormSchema,
-  type CreateWidgetConfig,
-  type CreateWidgetItem,
+  type PartBrowserConfig,
+  type PartBrowserItem,
   type FlavorActionDescriptor,
   type FlavorModalHandler,
   type GmeClientLike,
@@ -33,8 +33,8 @@ export interface CreateMetaEditorFlavorOptions extends MetaEditorFlavorOptions {
   actions?: readonly FlavorActionDescriptor[];
   /** Decoupled modal handler (AttributeDetails, Cardinality, CreateMetaNode, ConsistencyReport) */
   onModalRequest?: FlavorModalHandler;
-  /** Overrides for the default part-browser config (`createMetaCreateWidgetConfig()`) */
-  createWidget?: CreateWidgetConfig;
+  /** Overrides for the default part-browser config (`createMetaPartBrowserConfig()`) */
+  partBrowser?: PartBrowserConfig;
 }
 
 /**
@@ -43,8 +43,8 @@ export interface CreateMetaEditorFlavorOptions extends MetaEditorFlavorOptions {
  * `getValidChildrenTypesDetailed(null, true)`, i.e. all meta nodes). Dropping an
  * item onto a sheet either shows it there or derives a new meta type from it.
  */
-export function resolveAllMetaConcepts(client: GmeClientLike): CreateWidgetItem[] {
-  const items: CreateWidgetItem[] = [];
+export function resolveAllMetaConcepts(client: GmeClientLike): PartBrowserItem[] {
+  const items: PartBrowserItem[] = [];
   for (const node of client.getAllMetaNodes?.() ?? []) {
     const id = node.getId();
     if (id === '' || node.getRegistry('isMetaDocItem') === true || node.isLibraryRoot?.()) continue;
@@ -67,7 +67,7 @@ export function resolveAllMetaConcepts(client: GmeClientLike): CreateWidgetItem[
   return items;
 }
 
-export function createMetaCreateWidgetConfig(overrides: CreateWidgetConfig = {}): CreateWidgetConfig {
+export function createMetaPartBrowserConfig(overrides: PartBrowserConfig = {}): PartBrowserConfig {
   return {
     hideAbstract: false,
     hideConnections: false,
@@ -1046,7 +1046,7 @@ export function createMetaEditorFlavor(
     shapeContributor: scope.shapeResolver,
     actions,
     onModalRequest: options.onModalRequest,
-    createWidget: createMetaCreateWidgetConfig(options.createWidget),
+    partBrowser: createMetaPartBrowserConfig(options.partBrowser),
     capabilities: {
       allowRotation: false,
       connectToConnection: false,

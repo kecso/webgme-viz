@@ -13,9 +13,9 @@
       "registry": { "isAbstract": true },
       "attribute_meta": { "unit": { "type": "string" } }
     },
-    { "id": "@name:Voltage", "attributes": { "name": "Voltage" }, "pointers": { "base": "@meta:Quantity" } },
-    { "id": "@name:Current", "attributes": { "name": "Current" }, "pointers": { "base": "@meta:Quantity" } },
-    { "id": "@name:Power", "attributes": { "name": "Power" }, "pointers": { "base": "@meta:Quantity" } },
+    { "id": "@name:Voltage", "attributes": { "name": "Voltage" }, "pointers": { "base": "@meta:Quantity" }, "registry": { "isAbstract": false } },
+    { "id": "@name:Current", "attributes": { "name": "Current" }, "pointers": { "base": "@meta:Quantity" }, "registry": { "isAbstract": false } },
+    { "id": "@name:Power", "attributes": { "name": "Power" }, "pointers": { "base": "@meta:Quantity" }, "registry": { "isAbstract": false } },
     {
       "id": "@name:Probe",
       "attributes": { "name": "Probe" },

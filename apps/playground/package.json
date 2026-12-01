@@ -10,7 +10,7 @@
   },
   "dependencies": {
     "@webgme-viz/app": "workspace:*",
-    "@webgme-viz/create-widget": "workspace:*",
+    "@webgme-viz/part-browser": "workspace:*",
     "@webgme-viz/diagram-canvas": "workspace:*",
     "@webgme-viz/diagram-core": "workspace:*",
     "@webgme-viz/flavor-meta": "workspace:*",

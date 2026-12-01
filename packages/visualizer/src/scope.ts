@@ -275,6 +275,6 @@ export interface VisualizationFlavor {
   readonly persistLayout?: boolean;
   /** Optional flavor-specific Property Editor configuration (e.g. hiding Meta tab in ModelEditor) */
   readonly propertyEditor?: import('./component-contracts.js').PropertyEditorConfig;
-  /** Optional flavor-specific Create Widget (PartBrowser) configuration */
-  readonly createWidget?: import('./component-contracts.js').CreateWidgetConfig;
+  /** Optional flavor-specific Part Browser configuration */
+  readonly partBrowser?: import('./component-contracts.js').PartBrowserConfig;
 }

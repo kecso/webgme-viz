@@ -1,7 +1,7 @@
 {
-  "name": "@webgme-viz/create-widget",
+  "name": "@webgme-viz/part-browser",
   "version": "0.1.0",
-  "description": "Standalone context-driven WebGME Create Widget (<gme-create-widget>) replacing PartBrowser with popup/panel & DnD wirings",
+  "description": "Standalone context-driven WebGME Part Browser (<gme-part-browser>) with SVG previews, popup/panel modes & DnD wirings",
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.cjs",
@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@webgme-viz/diagram-core": "workspace:*",
+    "@webgme-viz/svg-shapes": "workspace:*",
     "@webgme-viz/visualizer": "workspace:*"
   },
   "scripts": {

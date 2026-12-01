@@ -4,7 +4,7 @@ import {
   DEFAULT_META_SHEET_ID,
   MetaSheetScope,
   checkMetaConsistency,
-  createMetaCreateWidgetConfig,
+  createMetaPartBrowserConfig,
   createMetaEditorFlavor,
   encodeMetaEdgeId,
   isLibraryMetaNode,
@@ -196,6 +196,23 @@ describe('@webgme-viz/flavor-meta: libraries on MetaSheets, drop choices & sheet
       `delMember:${DEFAULT_META_SHEET_ID}:/lib/Block`,
       'delChildMeta:/p/Comp:/lib/Block',
     ]);
+  });
+
+  it('lets a type derived from an abstract concept opt out of the inherited abstractness', () => {
+    const c = setup();
+    c.put({ id: '/p/Abstract', name: 'Abstract', meta: true, registry: { isAbstract: true } });
+    c.put({ id: '/p/Concrete', name: 'Concrete', meta: true });
+    const scope = new MetaSheetScope();
+    const target = { kind: 'canvas' as const, worldPos: { x: 0, y: 0 } };
+    const drop = (base: string) => {
+      const payload = { version: 1 as const, items: [base], effects: ['DRAG_CREATE_INSTANCE' as const] };
+      const derive = scope.queryDropActions(payload, target, { activeObjectId: '', activeTabId: DEFAULT_META_SHEET_ID }, c)
+        .find((a) => a.id === 'create-derived-meta-type')!;
+      scope.executeDropAction(derive, payload, target, { activeObjectId: '', activeTabId: DEFAULT_META_SHEET_ID }, c);
+      return c.nodes.get(`/new${c.created}`)!;
+    };
+    expect(drop('/p/Abstract').registry['isAbstract']).toBe(false);
+    expect(drop('/p/Concrete').registry['isAbstract']).toBeUndefined();
   });
 
   it('offers "show on this sheet" and "derive new meta type" drop choices', () => {
@@ -390,13 +407,13 @@ describe('@webgme-viz/flavor-meta: libraries on MetaSheets, drop choices & sheet
     const noMeta: GmeClientLike = { addUI: () => 't', removeUI: () => {}, updateTerritory: () => {}, getNode: () => null };
     expect(resolveAllMetaConcepts(noMeta)).toEqual([]);
 
-    const cfg = createMetaEditorFlavor().createWidget!;
+    const cfg = createMetaEditorFlavor().partBrowser!;
     expect(cfg.hideAbstract).toBe(false);
     expect(cfg.hideConnections).toBe(false);
     expect(cfg.resolveItems!({ activeObjectId: '', activeTabId: null }, c).length).toBe(3);
-    const custom = createMetaCreateWidgetConfig({ hideAbstract: true });
+    const custom = createMetaPartBrowserConfig({ hideAbstract: true });
     expect(custom.hideAbstract).toBe(true);
-    expect(createMetaEditorFlavor({ createWidget: { libraryFilter: '' } }).createWidget!.libraryFilter).toBe('');
+    expect(createMetaEditorFlavor({ partBrowser: { libraryFilter: '' } }).partBrowser!.libraryFilter).toBe('');
   });
 
   it('renders containment, pointer and set rules from the REAL webgme rule format (parallel arrays)', () => {

@@ -72,15 +72,21 @@ export function createPropertiesAction(
   };
 }
 
-export type CreateWidgetMode = 'panel' | 'popup';
+export type PartBrowserMode = 'panel' | 'popup';
 
-export interface CreateWidgetItem {
+export interface PartBrowserItem {
   readonly id: string;
   readonly name: string;
   readonly category?: string;
   readonly description?: string;
   readonly color?: string;
   readonly borderColor?: string;
+  readonly textColor?: string;
+  /**
+   * The part's own `SVGIcon` registry value (inline SVG markup, a `preset:` id or an asset URL),
+   * used to render its preview exactly like an instance would be drawn on the canvas.
+   */
+  readonly svgIcon?: string;
   readonly isAbstract?: boolean;
   readonly isConnection?: boolean;
   readonly disabled?: boolean;
@@ -89,13 +95,24 @@ export interface CreateWidgetItem {
   readonly namespace?: string;
 }
 
-/** `CreateWidgetConfig.libraryFilter` value showing every type (classic PartBrowser "ALL") */
-export const CREATE_WIDGET_ALL_NAMESPACES = '*';
-/** `CreateWidgetConfig.libraryFilter` value hiding library types (classic "Exclude Libraries") */
-export const CREATE_WIDGET_PROJECT_ONLY = '';
+/** `PartBrowserConfig.libraryFilter` value showing every type (classic PartBrowser "ALL") */
+export const PART_BROWSER_ALL_NAMESPACES = '*';
+/** `PartBrowserConfig.libraryFilter` value hiding library types (classic "Exclude Libraries") */
+export const PART_BROWSER_PROJECT_ONLY = '';
 
-export interface CreateWidgetConfig {
-  /** Explicit whitelist of creatable type IDs */
+/**
+ * Structural view of `@webgme-viz/svg-shapes`' `ShapeResolver` (this package does not depend on it):
+ * what the Part Browser needs to draw previews with the same shapes as the editor canvas.
+ */
+export interface PartBrowserShapeResolverLike {
+  resolveSync(ctx: never, node?: never): { readonly template: { render(ctx: never): unknown } } | null;
+  onShapeLoaded?(listener: (sourceKey: string) => void): () => void;
+}
+
+export type PartBrowserView = 'list' | 'grid';
+
+export interface PartBrowserConfig {
+  /** Explicit whitelist of placeable type IDs */
   readonly allowedIds?: readonly string[];
   /** Blacklist of type IDs to hide from the widget */
   readonly hiddenIds?: readonly string[];
@@ -110,44 +127,57 @@ export interface CreateWidgetConfig {
   readonly libraryFilter?: string;
   /** Show the library selector when the project has libraries (default `true`) */
   readonly showLibrarySelector?: boolean;
+  /** Show each part with its SVG rendering (default `true`); `false` lists names only */
+  readonly showPreviews?: boolean;
+  /** Initial layout: one part per row with its preview (`'list'`, default) or a tile grid (`'grid'`) */
+  readonly view?: PartBrowserView;
+  /** Size the parts are rendered at before being scaled into the thumbnail (default `{ w: 140, h: 72 }`) */
+  readonly previewNodeSize?: { readonly w: number; readonly h: number };
+  /**
+   * Shapes used for the previews. Flavors pass their own resolver so a part looks like its
+   * instances on the canvas; default is the stock model resolver (`SVGIcon` > asset > default box).
+   */
+  readonly shapeResolver?: PartBrowserShapeResolverLike;
+  /** Full control: return SVG markup for a part (sanitized), or `null` for the default rendering */
+  readonly renderPreview?: (item: PartBrowserItem) => string | null;
   /** Optional custom context-driven resolver overriding automatic valid-children discovery */
   readonly resolveItems?: (
     ctx: ScopeContext,
     client: GmeClientLike,
-  ) => readonly CreateWidgetItem[];
+  ) => readonly PartBrowserItem[];
   /** Optional direct-creation handler when a user clicks an item (in popup or inplace mode) */
   readonly onCreate?: (
-    item: CreateWidgetItem,
+    item: PartBrowserItem,
     ctx: ScopeContext,
     client: GmeClientLike,
     worldPos?: Point,
   ) => void;
 }
 
-export interface CreateWidgetActionOptions {
+export interface PartBrowserActionOptions {
   readonly id?: string;
   readonly label?: string;
   readonly surfaces?: readonly FlavorActionSurface[];
 }
 
 /**
- * Reusable action that dispatches a `'create-widget'` modal request.
- * Any installed Create Widget package (`@webgme-viz/create-widget`) or custom
+ * Reusable action that dispatches a `'part-browser'` modal request.
+ * Any installed Part Browser package (`@webgme-viz/part-browser`) or custom
  * host UI can wire itself to handle this request.
  */
-export function createOpenCreateWidgetAction(
-  options: CreateWidgetActionOptions = {},
+export function createOpenPartBrowserAction(
+  options: PartBrowserActionOptions = {},
 ): FlavorActionDescriptor {
   return {
-    id: options.id ?? 'gme:create-item',
-    label: options.label ?? '+ Create Element...',
+    id: options.id ?? 'gme:open-part-browser',
+    label: options.label ?? '+ Part Browser...',
     group: 'create',
     surfaces: options.surfaces ?? ['canvas-context'],
     isEnabled: (_ctx, client) => !client.isProjectReadOnly?.() && !client.isCommitReadOnly?.(),
     async run({ requestModal }) {
       await requestModal({
-        kind: 'create-widget',
-        title: 'Create Element',
+        kind: 'part-browser',
+        title: 'Part Browser',
       });
     },
   };
@@ -166,7 +196,7 @@ export type RegisteredModalHandler = (
 /**
  * Lightweight structural contract implemented by `<gme-diagram-canvas>` (or any
  * custom editor host) so standalone component packages (`@webgme-viz/property-editor`,
- * `@webgme-viz/create-widget`, etc.) can wire themselves cleanly without a hard
+ * `@webgme-viz/part-browser`, etc.) can wire themselves cleanly without a hard
  * dependency on `@webgme-viz/diagram-canvas`.
  */
 export interface ModalHostLike {

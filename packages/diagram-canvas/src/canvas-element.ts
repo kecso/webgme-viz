@@ -150,8 +150,8 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
 
   /**
    * Registers an external UI component handler for a specific `FlavorModalRequest.kind`
-   * (e.g. `'property-editor'` wired by `@webgme-viz/property-editor` or `'create-widget'`
-   * wired by `@webgme-viz/create-widget`). Returns an unsubscribe function.
+   * (e.g. `'property-editor'` wired by `@webgme-viz/property-editor` or `'part-browser'`
+   * wired by `@webgme-viz/part-browser`). Returns an unsubscribe function.
    */
   registerModalHandler(kind: string, handler: RegisteredModalHandler): () => void {
     this.modalHandlers.set(kind, handler);
@@ -1250,10 +1250,10 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
       return Promise.resolve(null);
     }
 
-    if (req.kind === 'create-widget') {
+    if (req.kind === 'part-browser') {
       this.hideActionMenu();
       this.dispatchEvent(
-        new CustomEvent('gme-open-create-widget', {
+        new CustomEvent('gme-open-part-browser', {
           detail: { worldPos: this.lastContextWorldPt },
           bubbles: true,
           composed: true,

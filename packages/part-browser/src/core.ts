@@ -1,49 +1,62 @@
 import {
   getMetaRuleItems,
-  CREATE_WIDGET_ALL_NAMESPACES,
-  CREATE_WIDGET_PROJECT_ONLY,
-  createOpenCreateWidgetAction,
-  type CreateWidgetActionOptions,
-  type CreateWidgetConfig,
-  type CreateWidgetItem,
-  type CreateWidgetMode,
+  PART_BROWSER_ALL_NAMESPACES,
+  PART_BROWSER_PROJECT_ONLY,
+  createOpenPartBrowserAction,
+  type PartBrowserActionOptions,
+  type PartBrowserConfig,
+  type PartBrowserItem,
+  type PartBrowserMode,
   type GmeClientLike,
   type ScopeContext,
 } from '@webgme-viz/visualizer';
 
 export {
-  CREATE_WIDGET_ALL_NAMESPACES,
-  CREATE_WIDGET_PROJECT_ONLY,
-  createOpenCreateWidgetAction,
-  type CreateWidgetActionOptions,
-  type CreateWidgetConfig,
-  type CreateWidgetItem,
-  type CreateWidgetMode,
+  PART_BROWSER_ALL_NAMESPACES,
+  PART_BROWSER_PROJECT_ONLY,
+  createOpenPartBrowserAction,
+  type PartBrowserActionOptions,
+  type PartBrowserConfig,
+  type PartBrowserItem,
+  type PartBrowserMode,
 };
+
+function stringOrUndefined(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value : undefined;
+}
 
 /**
  * Resolves the context-driven list of creatable items for the active object,
  * applying integrator/flavor whitelist, blacklist, abstract, and connection filters.
  */
-export function resolveCreatableItems(
+export function resolvePartBrowserItems(
   client: GmeClientLike,
   ctx: ScopeContext,
-  config: CreateWidgetConfig = {},
-): CreateWidgetItem[] {
+  config: PartBrowserConfig = {},
+): PartBrowserItem[] {
   const hideAbstract = config.hideAbstract ?? true;
   const hideConnections = config.hideConnections ?? true;
   const allowed = config.allowedIds ? new Set(config.allowedIds) : null;
   const hidden = new Set(config.hiddenIds ?? []);
 
-  let raw: CreateWidgetItem[];
+  let raw: PartBrowserItem[];
   if (config.resolveItems) {
     raw = [...config.resolveItems(ctx, client)];
   } else {
     const activeId = ctx.activeObjectId;
     const activeNode = activeId !== null && activeId !== undefined ? client.getNode(activeId) : null;
     const candidateIds: string[] = [];
+    const saturatedIds = new Set<string>();
 
-    if (activeNode?.getValidChildrenTypes) {
+    if (activeNode?.getValidChildrenTypesDetailed) {
+      // What the classic PartBrowser lists: derived types included, `false` = multiplicity reached
+      const aspect =
+        ctx.activeTabId && activeNode.getValidAspectNames?.().includes(ctx.activeTabId) ? ctx.activeTabId : null;
+      for (const [id, creatable] of Object.entries(activeNode.getValidChildrenTypesDetailed(aspect, true))) {
+        candidateIds.push(id);
+        if (!creatable) saturatedIds.add(id);
+      }
+    } else if (activeNode?.getValidChildrenTypes) {
       candidateIds.push(...activeNode.getValidChildrenTypes());
     } else if (activeNode?.getOwnJsonMeta?.().children?.items) {
       candidateIds.push(...getMetaRuleItems(activeNode.getOwnJsonMeta().children).map((i) => i.id));
@@ -70,8 +83,13 @@ export function resolveCreatableItems(
         category: namespace ? `${namespace} · ${kind}` : kind,
         color: metaNode?.getRegistry('color') as string | undefined,
         borderColor: metaNode?.getRegistry('borderColor') as string | undefined,
+        textColor: metaNode?.getRegistry('textColor') as string | undefined,
+        svgIcon: stringOrUndefined(metaNode?.getRegistry('SVGIcon')),
         isAbstract,
         isConnection,
+        ...(saturatedIds.has(id)
+          ? { disabled: true, disabledReason: `The maximum number of ${shortName} children is reached` }
+          : {}),
       });
     }
   }
@@ -98,17 +116,17 @@ export function resolveCreatableItems(
  * library namespace (nested libraries are separate namespaces, e.g. `'a.b'`).
  */
 export function filterItemsByLibrary(
-  items: readonly CreateWidgetItem[],
-  filter: string = CREATE_WIDGET_ALL_NAMESPACES,
-): CreateWidgetItem[] {
-  if (filter === CREATE_WIDGET_ALL_NAMESPACES) return [...items];
+  items: readonly PartBrowserItem[],
+  filter: string = PART_BROWSER_ALL_NAMESPACES,
+): PartBrowserItem[] {
+  if (filter === PART_BROWSER_ALL_NAMESPACES) return [...items];
   return items.filter((item) => (item.namespace ?? '') === filter);
 }
 
 /** Library namespaces to offer in the selector: the client's libraries, else those found on items. */
 export function listLibraryNamespaces(
   client: GmeClientLike | null,
-  items: readonly CreateWidgetItem[] = [],
+  items: readonly PartBrowserItem[] = [],
 ): string[] {
   const names = new Set<string>(client?.getLibraryNames?.() ?? []);
   for (const item of items) if (item.namespace) names.add(item.namespace);

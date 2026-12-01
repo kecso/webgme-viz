@@ -261,9 +261,9 @@ describe('@webgme-viz/app: W3C Context Protocol, GmeWorkspaceStore & Connectors'
 
     // Register another modal handler AFTER canvases mounted -> propagates immediately to both!
     const createHandler = vi.fn().mockResolvedValue(null);
-    const unsubCreateModal = ws.registerModalHandler('create-widget', createHandler);
-    expect(canvas1Handlers.has('create-widget')).toBe(true);
-    expect(canvas2Handlers.has('create-widget')).toBe(true);
+    const unsubCreateModal = ws.registerModalHandler('part-browser', createHandler);
+    expect(canvas1Handlers.has('part-browser')).toBe(true);
+    expect(canvas2Handlers.has('part-browser')).toBe(true);
 
     // Selection & activeObject sync (engine only accepts ids present in its scene)
     const mkNode = (id: string) => ({ id, name: id, displayName: id, x: 0, y: 0, w: 10, h: 10 });

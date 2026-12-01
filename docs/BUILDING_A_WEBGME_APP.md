@@ -28,7 +28,7 @@ flowchart TD
     CANVAS["gme-diagram-canvas (one per editor)"]
     TB["gme-toolbar"]
     PE["gme-property-editor"]
-    CW["gme-create-widget"]
+    CW["gme-part-browser"]
     OB["gme-object-browser"]
     PM["gme-project-manager"]
     LM["gme-library-manager"]
@@ -59,7 +59,7 @@ flowchart TD
 | Layer | Packages | Responsibility |
 | --- | --- | --- |
 | 1. Headless engine | `@webgme-viz/visualizer`, `diagram-core`, `routing-core`, `svg-shapes`, `flavor-model`, `flavor-meta` | Loads nodes from the client (territory) and projects them into a scene with a **flavor**. Also handles selection, connections, routing, layout and actions. No DOM. |
-| 2. UI components | `diagram-canvas`, `toolbar`, `property-editor`, `create-widget`, `object-browser`, `project-manager`, `library-manager` | Custom elements that render and edit. Each one can be used on its own via `wire*()`, or wired automatically inside `<gme-app>`. |
+| 2. UI components | `diagram-canvas`, `toolbar`, `property-editor`, `part-browser`, `object-browser`, `project-manager`, `library-manager` | Custom elements that render and edit. Each one can be used on its own via `wire*()`, or wired automatically inside `<gme-app>`. |
 | 3. App host | `@webgme-viz/app` | `<gme-app>` owns one WebGME session. It holds the client, the list of open editors, which editor is active, and a toolbar registry. It hands these to every component inside it. |
 | 4. Page | your code | Layout, login, URL routing, notifications and anything else app-specific. |
 
@@ -70,7 +70,7 @@ flowchart TD
 | `client.js` / `WebGMEGlobal.Client` | Same client, passed to `app.client` or connected via `app.connector` |
 | `WebGMEGlobal.State` + `ActivePanel` | `GmeWorkspaceStore` (scoped to one `<gme-app>`, so several can share a page) |
 | ModelEditor / MetaEditor panels + decorators | `<gme-diagram-canvas>` + `WebGMEVisualizer` + a flavor (`createModelEditorFlavor()`, `createMetaEditorFlavor()`) + SVG shapes |
-| Part Browser | `<gme-create-widget>` |
+| Part Browser | `<gme-part-browser>` |
 | Property Editor panel | `<gme-property-editor>` |
 | Object Browser / tree | `<gme-object-browser>` |
 | Tree-browser library menu, AddOrUpdateLibraryDialog, MetaEditor library dropdown | `<gme-library-manager>` (library metamodels open in its read-only viewer popup) |
@@ -89,7 +89,7 @@ Components do **not** look anything up through `window` globals. When a componen
 
 | Context key | Value | Requested by |
 | --- | --- | --- |
-| `GME_WORKSPACE_CONTEXT` | `GmeWorkspaceStore` | canvas, property editor, create widget, object browser, project manager, library manager |
+| `GME_WORKSPACE_CONTEXT` | `GmeWorkspaceStore` | canvas, property editor, part browser, object browser, project manager, library manager |
 | `GME_CLIENT_CONTEXT` | `GmeClientLike \| null` (live updates) | custom components that only need the client |
 | `GME_TOOLBAR_REGISTRY_CONTEXT` | `ToolbarRegistryLike` | toolbar, object browser (for its button) |
 
@@ -103,9 +103,9 @@ Components do **not** look anything up through `window` globals. When a componen
 
 - **Client lifecycle:** `setClient()`, `connect(connector)`, `disconnect()`. The status is one of `disconnected | connecting | connected | error`. `readOnly` comes from the client.
 - **Session:** `projectId`, `branchName` and `commitHash` describe what is open. `setSession(patch)` updates them in place without replacing the client. `<gme-project-manager>` calls it after `selectProject` / `selectBranch` / `selectCommit`. `<gme-app>` mirrors the result into its `project` / `branch` attributes without reconnecting.
-- **Editors:** every `<gme-diagram-canvas>` with a visualizer is registered as an editor. Its id is the element's `id`. Clicking or focusing a canvas makes it the **active editor**. Panels (properties, create widget) and the toolbar always follow the active editor.
+- **Editors:** every `<gme-diagram-canvas>` with a visualizer is registered as an editor. Its id is the element's `id`. Clicking or focusing a canvas makes it the **active editor**. Panels (properties, part browser) and the toolbar always follow the active editor.
 - **Selection and active object:** mirrored from the active editor's engine (`selectionNodeIds`, `selectionEdgeIds`, `activeObjectId`).
-- **Modal handlers:** components register a handler for a kind of popup (`'property-editor'`, `'create-widget'`). The store installs it on every current **and future** canvas.
+- **Modal handlers:** components register a handler for a kind of popup (`'property-editor'`, `'part-browser'`). The store installs it on every current **and future** canvas.
 - **Toolbar:** the store keeps a toolbar registry plus a coordinator that shows only the active editor's flavor actions.
 
 Subscribe with `app.workspace.subscribe(fn)`, or listen for the bubbling `gme-workspace-change` DOM event.
@@ -123,9 +123,9 @@ Subscribe with `app.workspace.subscribe(fn)`, or listen for the bubbling `gme-wo
 | `gme-project-open` | project manager | `{ projectId, branchName, commitHash, readOnly, source }` | your page (e.g. URL routing); the workspace session is already updated |
 | `gme-project-change` / `gme-ref-change` / `gme-merge-complete` / `gme-project-export` | project manager | change details | your page |
 | `gme-library-change` / `gme-library-follow` | library manager | `{ type, name, newName? }` / `{ name, origin }` | your page (e.g. open the origin project) |
-| `gme-create-select` | create widget | item | your page |
+| `gme-part-select` | part browser | item | your page |
 | `gme-property-change` | property editor | change | your page |
-| `gme-open-properties` / `gme-open-create-widget` | canvas, when no modal handler is registered | request | fallback hooks |
+| `gme-open-properties` / `gme-open-part-browser` | canvas, when no modal handler is registered | request | fallback hooks |
 
 ---
 
@@ -136,7 +136,7 @@ Subscribe with `app.workspace.subscribe(fn)`, or listen for the bubbling `gme-wo
 ```bash
 pnpm add @webgme-viz/app @webgme-viz/visualizer @webgme-viz/diagram-canvas \
          @webgme-viz/flavor-model @webgme-viz/toolbar \
-         @webgme-viz/property-editor @webgme-viz/create-widget @webgme-viz/object-browser \
+         @webgme-viz/property-editor @webgme-viz/part-browser @webgme-viz/object-browser \
          @webgme-viz/project-manager @webgme-viz/library-manager
 ```
 
@@ -150,7 +150,7 @@ import { defineAppElement, type GmeAppElement } from '@webgme-viz/app';
 import { defineDiagramCanvasElement, type GmeDiagramCanvasElement } from '@webgme-viz/diagram-canvas';
 import { defineToolbarElement } from '@webgme-viz/toolbar';
 import { definePropertyEditorElement } from '@webgme-viz/property-editor';
-import { defineCreateWidgetElement } from '@webgme-viz/create-widget';
+import { definePartBrowserElement } from '@webgme-viz/part-browser';
 import { defineObjectBrowserElement } from '@webgme-viz/object-browser';
 import { defineProjectManagerElement } from '@webgme-viz/project-manager';
 import { defineLibraryManagerElement } from '@webgme-viz/library-manager';
@@ -159,7 +159,7 @@ defineAppElement();
 defineDiagramCanvasElement();
 defineToolbarElement();
 definePropertyEditorElement();
-defineCreateWidgetElement();
+definePartBrowserElement();
 defineObjectBrowserElement();
 defineProjectManagerElement();
 defineLibraryManagerElement();
@@ -175,7 +175,7 @@ Put everything belonging to one WebGME session inside **one** `<gme-app>`. The e
 <body style="display:grid; grid-template: 'tb tb tb' 40px 'parts main props' 1fr / 220px 1fr 300px; height:100vh; margin:0">
   <gme-app id="app" project="guest+MyProject" branch="master" active-object="">
     <gme-toolbar mode="inplace" style="grid-area: tb"></gme-toolbar>
-    <gme-create-widget mode="panel" style="grid-area: parts"></gme-create-widget>
+    <gme-part-browser mode="panel" style="grid-area: parts"></gme-part-browser>
     <gme-diagram-canvas id="main-editor" style="grid-area: main"></gme-diagram-canvas>
     <gme-property-editor mode="panel" style="grid-area: props"></gme-property-editor>
     <gme-object-browser mode="popup"></gme-object-browser> <!-- opened via its toolbar button -->
@@ -236,10 +236,10 @@ With a connector, the client only exists after the connection succeeds. Create t
 From this point everything else is wired automatically:
 
 - The **toolbar** shows the flavor's `toolbar` actions plus any global function houses.
-- The **create widget** lists valid children of the active editor's container. In `panel` mode you can drag items onto the canvas. In `popup` mode it opens from the flavor's "Create…" action.
+- The **part browser** lists the parts valid in the active editor's container, each with its SVG rendering (list or grid). In `panel` mode you can click or drag parts onto the canvas. In `popup` mode it opens from the flavor's "+ Part Browser…" action.
 - The **property editor** follows the active editor's selection, falling back to the active object. In `popup` mode it opens from the context menu's "Properties…".
 - The **object browser** adds a "Project Map" toolbar button. Double-clicking a node navigates to it.
-- The **library manager** adds a `Libraries (n)` toolbar button. Library concepts show up in the create widget, which has a library filter, and can be placed on MetaEditor sheets as read-only rule targets. Each library's own metamodel opens in a read-only viewer popup.
+- The **library manager** adds a `Libraries (n)` toolbar button. Library concepts show up in the part browser, which has a library filter, and can be placed on MetaEditor sheets as read-only rule targets. Each library's own metamodel opens in a read-only viewer popup.
 - The **project manager** adds a `project · branch` toolbar button. With a live client (connector option (a)) it adapts the client's storage API automatically. Opening a project, branch or commit switches the same client in place, updates the workspace session, and makes the editors read-only while a commit is being viewed.
 
 ### Step 6 — Navigation
@@ -281,7 +281,7 @@ app.toolbarConfig = { hiddenIds: ['global:debug-dump'], order: ['global:project-
 const props = document.querySelector('gme-property-editor')!;
 props.config = { hiddenGroups: ['meta'], hiddenSubGroups: ['Icon'], readOnlyKeys: ['name'] };
 
-const parts = document.querySelector('gme-create-widget')!;
+const parts = document.querySelector('gme-part-browser')!;
 parts.config = { hideAbstract: true, hiddenIds: ['/1/Internal'] };
 
 const map = document.querySelector('gme-object-browser')!;
@@ -361,7 +361,7 @@ A custom editor that isn't a `<gme-diagram-canvas>` can call `workspace.register
 | Add commands (toolbar, context menu, SVG click targets, form dialogs) | **Flavor actions** (`FlavorActionDescriptor`, `surfaces`, schema-form modals) |
 | Add app-wide commands | **Global function houses** on `app.toolbarRegistry` |
 | Change routing or layout | `router` / `layoutEngine` on the visualizer: [Custom Router Guide](CUSTOM_ROUTER_GUIDE.md) |
-| Limit what users see | Integrator config: `toolbarConfig`, `PropertyEditorConfig`, `CreateWidgetConfig`, `ObjectBrowserConfig` |
+| Limit what users see | Integrator config: `toolbarConfig`, `PropertyEditorConfig`, `PartBrowserConfig`, `ObjectBrowserConfig` |
 | React to session changes | `gme-workspace-change` / `app.workspace.subscribe()` |
 
 ---
@@ -372,7 +372,7 @@ A custom editor that isn't a `<gme-diagram-canvas>` can call `workspace.register
 
 ```ts
 import { wirePropertyEditor } from '@webgme-viz/property-editor';
-import { wireCreateWidget } from '@webgme-viz/create-widget';
+import { wirePartBrowser } from '@webgme-viz/part-browser';
 import { wireObjectBrowser } from '@webgme-viz/object-browser';
 import { getGlobalToolbarRegistry, wireToolbar, createMultiEditorToolbarCoordinator } from '@webgme-viz/toolbar';
 
@@ -383,7 +383,7 @@ const registry = getGlobalToolbarRegistry();
 wireToolbar({ registry, mode: 'inplace' });
 createMultiEditorToolbarCoordinator(registry).registerEditor('main', visualizer, { activate: true });
 wirePropertyEditor({ mode: 'popup', visualizer, canvases: [canvas] });
-wireCreateWidget({ mode: 'panel', visualizer, canvases: [canvas] });
+wirePartBrowser({ mode: 'panel', visualizer, canvases: [canvas] });
 wireObjectBrowser({ mode: 'popup', visualizer, toolbarRegistry: registry });
 ```
 

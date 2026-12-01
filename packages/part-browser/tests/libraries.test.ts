@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { GmeClientLike, GmeNodeLike } from '@webgme-viz/visualizer';
 import {
-  CREATE_WIDGET_ALL_NAMESPACES,
-  CREATE_WIDGET_PROJECT_ONLY,
+  PART_BROWSER_ALL_NAMESPACES,
+  PART_BROWSER_PROJECT_ONLY,
   filterItemsByLibrary,
   listLibraryNamespaces,
-  resolveCreatableItems,
+  resolvePartBrowserItems,
 } from '../src/index.js';
 
 function node(id: string, name: string, namespace?: string, extra: Partial<GmeNodeLike> = {}): GmeNodeLike {
@@ -39,9 +39,9 @@ function client(libraryNames?: string[]): GmeClientLike {
   };
 }
 
-describe('@webgme-viz/create-widget: library-aware part browser', () => {
+describe('@webgme-viz/part-browser: library-aware part browser', () => {
   it('resolves fully qualified, namespace-grouped items with project types first', () => {
-    const items = resolveCreatableItems(client(), { activeObjectId: null, activeTabId: null }, { hideConnections: false });
+    const items = resolvePartBrowserItems(client(), { activeObjectId: null, activeTabId: null }, { hideConnections: false });
     expect(items.map((i) => [i.name, i.namespace, i.category])).toEqual([
       ['Link', '', 'Connections'],
       ['Block', '', 'Elements'],
@@ -53,10 +53,10 @@ describe('@webgme-viz/create-widget: library-aware part browser', () => {
   });
 
   it('filters by library like the classic PartBrowser selector and lists namespaces', () => {
-    const items = resolveCreatableItems(client(), { activeObjectId: null, activeTabId: null });
+    const items = resolvePartBrowserItems(client(), { activeObjectId: null, activeTabId: null });
     expect(filterItemsByLibrary(items).length).toBe(items.length);
-    expect(filterItemsByLibrary(items, CREATE_WIDGET_ALL_NAMESPACES).length).toBe(items.length);
-    expect(filterItemsByLibrary(items, CREATE_WIDGET_PROJECT_ONLY).map((i) => i.name)).toEqual(['Block', 'Legacy']);
+    expect(filterItemsByLibrary(items, PART_BROWSER_ALL_NAMESPACES).length).toBe(items.length);
+    expect(filterItemsByLibrary(items, PART_BROWSER_PROJECT_ONLY).map((i) => i.name)).toEqual(['Block', 'Legacy']);
     expect(filterItemsByLibrary(items, 'SignalLib').map((i) => i.name)).toEqual(['SignalLib.Filter']);
     expect(filterItemsByLibrary([{ id: 'x', name: 'X' }], '').map((i) => i.id)).toEqual(['x']);
 

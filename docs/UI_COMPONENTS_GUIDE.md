@@ -14,7 +14,7 @@ Site builders can pick and choose only the packages they need—with **zero hard
 | `@webgme-viz/app` | `<gme-app>` | W3C `context-request` provider (`GmeWorkspaceStore`), `createStaticClientConnector()`, `createWebGmeBrowserConnector()` | Transparent `display: contents` host (multi-app safe) |
 | `@webgme-viz/diagram-canvas` | `<gme-diagram-canvas>` | Auto-wires to `<gme-app>`, or imperative `attachVisualizer()` / `registerModalHandler()` | Inplace SVG editor (multi-instance safe) |
 | `@webgme-viz/property-editor` | `<gme-property-editor>` | Auto-wires to `<gme-app>`, or imperative `wirePropertyEditor()` | `panel` \| `popup` |
-| `@webgme-viz/create-widget` | `<gme-create-widget>` | Auto-wires to `<gme-app>`, or imperative `wireCreateWidget()` | `panel` \| `popup` |
+| `@webgme-viz/part-browser` | `<gme-part-browser>` | Auto-wires to `<gme-app>`, or imperative `wirePartBrowser()` | `panel` \| `popup` |
 | `@webgme-viz/object-browser` | `<gme-object-browser>` | Auto-wires to `<gme-app>` (incl. toolbar button), or imperative `wireObjectBrowser()` | `panel` \| `popup` |
 | `@webgme-viz/toolbar` | `<gme-toolbar>` | Auto-wires to `<gme-app>` isolated registry, or imperative `wireToolbar()` / `createMultiEditorToolbarCoordinator()` | `inplace` \| `popup` |
 | `@webgme-viz/library-manager` | `<gme-library-manager>` | Auto-wires to `<gme-app>` (workspace client, read-only follow, `Libraries (n)` toolbar button), or imperative `wireLibraryManager()` | `panel` \| `popup` |
@@ -29,7 +29,7 @@ Wrap any layout in `<gme-app>` (`display: contents`, so existing CSS Grid/Flex t
 ```html
 <gme-app id="app" project="guest+ControlSystem" branch="master">
   <gme-toolbar mode="inplace"></gme-toolbar>
-  <gme-create-widget mode="panel"></gme-create-widget>
+  <gme-part-browser mode="panel"></gme-part-browser>
   <gme-diagram-canvas id="model-pane"></gme-diagram-canvas>
   <gme-diagram-canvas id="meta-pane"></gme-diagram-canvas>
   <gme-property-editor mode="popup"></gme-property-editor>
@@ -47,7 +47,7 @@ app.connector = createWebGmeBrowserConnector();
 ```
 
 - **Zero boilerplate**: Descendants auto-discover the nearest ancestor `<gme-app>` (even if ES modules upgrade in arbitrary order), subscribe to active-editor switches, propagate modal handlers across all canvases, and auto-register the Object Browser toolbar button.
-- **Multi-editor & multi-app safe**: Clicking between multiple `<gme-diagram-canvas>` editors inside `<gme-app>` automatically switches the active editor for Toolbar, Create Widget, and Property Editor; placing two `<gme-app>` trees on the same page keeps each subtree's client, editors, and toolbar completely isolated.
+- **Multi-editor & multi-app safe**: Clicking between multiple `<gme-diagram-canvas>` editors inside `<gme-app>` automatically switches the active editor for Toolbar, Part Browser, and Property Editor; placing two `<gme-app>` trees on the same page keeps each subtree's client, editors, and toolbar completely isolated.
 - **Opt-out**: Set `auto-wire="false"` on any child element (or use outside `<gme-app>`) to control wiring manually with `wire*()`.
 
 ---
@@ -79,22 +79,23 @@ const props = wirePropertyEditor({
 
 ---
 
-## 2. Create Widget (`@webgme-viz/create-widget`)
+## 2. Part Browser (`@webgme-viz/part-browser`)
 
-Context-driven replacement for classic WebGME's Part Browser. Automatically resolves valid creatable children for the active container (falling back to `getOwnJsonMeta().children` or `getAllMetaNodes()`), or delegates to a custom `resolveItems` function.
+The successor of classic WebGME's PartBrowser (renamed from the earlier "Create Widget": it is no longer only about creating elements, it is the place parts are browsed, dragged and, in the MetaEditor, shown or derived). It resolves the parts that may be created in the active container, draws each one with its **SVG rendering**, and lets you click, press Enter or drag a part onto the canvas.
 
-- **Modes**:
-  - `mode="panel"`: Docked palette supporting both drag-and-drop onto `<gme-diagram-canvas>` and click-to-create.
-  - `mode="popup"`: Context-driven modal form triggered via `createOpenCreateWidgetAction()`.
-- **Configuration (`CreateWidgetConfig`)**: `allowedIds`, `hiddenIds`, `hideAbstract` (default `true`), `hideConnections` (default `true`), `libraryFilter` (default `'*'`), `showLibrarySelector` (default `true`), `resolveItems`, `onCreate`.
-- **Library aware, like the classic PartBrowser**: library meta types are listed under their fully qualified names (`SignalLib.Filter`) and grouped by namespace after the project's own types. When the project has libraries, a selector filters the list: **All**, **Project only (exclude libraries)**, or a single library. Nested libraries such as `a.b` are separate namespaces. Custom `resolveItems` should set `CreateWidgetItem.namespace` to take part in filtering. The helpers are `filterItemsByLibrary(items, filter)` and `listLibraryNamespaces(client, items)`.
+- **Parts of the container**: the meta types the real client reports as valid children, **including the types derived from the rule targets** (`getValidChildrenTypesDetailed`, narrowed to the active aspect tab when it is a real aspect). Types whose multiplicity limit is reached are listed but disabled, with the reason as tooltip. Fallbacks are `getValidChildrenTypes()`, `getOwnJsonMeta().children` and `getAllMetaNodes()`, or a custom `resolveItems`.
+- **SVG previews (default on)**: every part is drawn like one of its instances would be on the canvas, scaled into a thumbnail: its own `SVGIcon` (inline SVG, `preset:` id or asset URL), color / border color / text color, abstract and connection styling, falling back to the default model box. Unused fixed port slots of custom shapes are hidden. Server SVG assets load in the background and the list updates when they arrive. Two layouts, **list** (preview and name per row) and **grid** (tiles), switched with the buttons in the header.
+- **Same shapes as the editor**: the ModelEditor flavor hands its shape resolver to the part browser (`createModelEditorFlavor().partBrowser.shapeResolver`), so DSML presets and asset providers apply to the previews too. Without one, the stock model resolver is used. The MetaEditor flavor keeps the stock resolver on purpose: parts are what gets instantiated, not the UML cards of the metamodel view.
+- **Accessible and well-behaved**: parts are focusable buttons (Enter / Space create), successive clicks in panel mode fan out instead of stacking, and the drag payload carries `sourceWidget: 'PartBrowser'`.
+
+- **Library aware, like the classic PartBrowser**: library meta types are listed under their fully qualified names (`SignalLib.Filter`) and grouped by namespace after the project's own types. When the project has libraries, a selector filters the list: **All**, **Project only (exclude libraries)**, or a single library. Nested libraries such as `a.b` are separate namespaces. Custom `resolveItems` should set `PartBrowserItem.namespace` to take part in filtering. The helpers are `filterItemsByLibrary(items, filter)` and `listLibraryNamespaces(client, items)`.
 - **Dropping onto the MetaEditor** opens a chooser with two actions: **Show "X" on this sheet** and **Create new meta type derived from "X"**. The first places an existing project or library concept on the active sheet so you can draw rules to it. The second creates a new meta node based on X, which is the classic PartBrowser drop and names the new node `X_instance`. If X is already on the sheet, only the derive action is offered, and it still asks before acting (`DropActionDescriptor.meta.confirm`). The classic-WebGME adapter has no chooser UI and runs the first offered action.
-- **Self-contained wiring (`wireCreateWidget`)**: Registers itself as the `'create-widget'` modal handler on one or more `<gme-diagram-canvas>` editors.
+- **Self-contained wiring (`wirePartBrowser`)**: Registers itself as the `'part-browser'` modal handler on one or more `<gme-diagram-canvas>` editors.
 
 ```ts
-import { wireCreateWidget } from '@webgme-viz/create-widget';
+import { wirePartBrowser } from '@webgme-viz/part-browser';
 
-const createWidget = wireCreateWidget({
+const partBrowser = wirePartBrowser({
   mode: 'panel',
   visualizer,
   canvases: [modelCanvas, metaCanvas],
@@ -227,7 +228,7 @@ Covers classic WebGME library management (AddOrUpdateLibraryDialog and the tree-
 - **List & info**: every library, including nested ones (`a.b`, shown under their parent), with its origin (`projectId · branch @ commit`, or "file" when imported from a package), number of concepts and sheets, and an expandable info panel that lists the library root, origin and fully qualified concept names.
 - **Add** from four sources: a **file** (a `.webgmex` blob; set `config.uploadPackage(file) → blobHash` to get a file picker), a **project URL** from the same deployment (its `?project=…&branch=…&commit=…` query is parsed), a **server project** (pick a project and branch, or pin a commit hash), or a **seed**. Library names become namespaces, so they may not contain `.`.
 - **Update** from any of those sources. **Refresh** re-imports the origin branch (classic "Refresh from branch"). **Rename** changes the namespace, and with it every concept's fully qualified name. **Remove** asks for confirmation first. **Origin** dispatches `gme-library-follow` with `{ name, origin }`; the playground opens the origin project's history in the project manager. Nested libraries are read-only because they are managed through the library that contains them. All edits are disabled while the session is read-only, for example while viewing a commit.
-- **View metamodel**: opens a popup containing a read-only `<gme-diagram-canvas auto-wire="false">`. It runs the MetaEditor flavor scoped to the library root (`ScopeContext.libraryRootId`) and has its own picker for the library's sheets. Only one library is viewed at a time. The viewer is never registered as a workspace editor, so the toolbar, create widget and property editor keep following your real editors, and library sheets never appear in the project's MetaEditor.
+- **View metamodel**: opens a popup containing a read-only `<gme-diagram-canvas auto-wire="false">`. It runs the MetaEditor flavor scoped to the library root (`ScopeContext.libraryRootId`) and has its own picker for the library's sheets. Only one library is viewed at a time. The viewer is never registered as a workspace editor, so the toolbar, part browser and property editor keep following your real editors, and library sheets never appear in the project's MetaEditor.
 - **Service**: `LibraryServiceLike` (only `listLibraries` is required). `createClientLibraryService(client, options?)` adapts the classic client's `getLibraryNames`, `getLibraryInfo`, `addLibrary` / `updateLibrary` (blob hash, seed name, or `{ projectId, branchName, commitHash }`), `removeLibrary`, `renameLibrary` and `getProjects`. It refreshes through a territory on ROOT. Options: `listSourceProjects`, `seeds` (otherwise `GET <rest>/seeds`), `restBaseUrl`, `fetch`. Inside `<gme-app>` the adapter is applied automatically when the client has `getLibraryNames`.
 - **Configuration (`LibraryManagerConfig`)**: `hiddenActions` (`'add' | 'update' | 'refresh' | 'remove' | 'rename' | 'view' | 'follow'`), `sources` (which source tabs to offer), `uploadPackage`, `confirm`.
 - **Events**: `gme-library-change` (`added` / `updated` / `removed` / `renamed`), `gme-library-follow`, `gme-panel-focus`.

@@ -34,9 +34,6 @@ importers:
       '@webgme-viz/app':
         specifier: workspace:*
         version: link:../../packages/app
-      '@webgme-viz/create-widget':
-        specifier: workspace:*
-        version: link:../../packages/create-widget
       '@webgme-viz/diagram-canvas':
         specifier: workspace:*
         version: link:../../packages/diagram-canvas
@@ -55,6 +52,9 @@ importers:
       '@webgme-viz/object-browser':
         specifier: workspace:*
         version: link:../../packages/object-browser
+      '@webgme-viz/part-browser':
+        specifier: workspace:*
+        version: link:../../packages/part-browser
       '@webgme-viz/project-manager':
         specifier: workspace:*
         version: link:../../packages/project-manager
@@ -85,9 +85,6 @@ importers:
       '@webgme-viz/app':
         specifier: workspace:*
         version: link:../../packages/app
-      '@webgme-viz/create-widget':
-        specifier: workspace:*
-        version: link:../../packages/create-widget
       '@webgme-viz/diagram-canvas':
         specifier: workspace:*
         version: link:../../packages/diagram-canvas
@@ -106,6 +103,9 @@ importers:
       '@webgme-viz/object-browser':
         specifier: workspace:*
         version: link:../../packages/object-browser
+      '@webgme-viz/part-browser':
+        specifier: workspace:*
+        version: link:../../packages/part-browser
       '@webgme-viz/project-manager':
         specifier: workspace:*
         version: link:../../packages/project-manager
@@ -154,15 +154,6 @@ importers:
       '@webgme-viz/toolbar':
         specifier: workspace:*
         version: link:../toolbar
-      '@webgme-viz/visualizer':
-        specifier: workspace:*
-        version: link:../visualizer
-
-  packages/create-widget:
-    dependencies:
-      '@webgme-viz/diagram-core':
-        specifier: workspace:*
-        version: link:../diagram-core
       '@webgme-viz/visualizer':
         specifier: workspace:*
         version: link:../visualizer
@@ -225,6 +216,18 @@ importers:
       '@webgme-viz/diagram-core':
         specifier: workspace:*
         version: link:../diagram-core
+      '@webgme-viz/visualizer':
+        specifier: workspace:*
+        version: link:../visualizer
+
+  packages/part-browser:
+    dependencies:
+      '@webgme-viz/diagram-core':
+        specifier: workspace:*
+        version: link:../diagram-core
+      '@webgme-viz/svg-shapes':
+        specifier: workspace:*
+        version: link:../svg-shapes
       '@webgme-viz/visualizer':
         specifier: workspace:*
         version: link:../visualizer

@@ -14,15 +14,15 @@
       "attribute_meta": { "label": { "type": "string" } },
       "children_meta": { "@meta:Port": { "min": 0, "max": -1 }, "min": -1, "max": -1 }
     },
-    { "id": "@name:Source", "attributes": { "name": "Source" }, "pointers": { "base": "@meta:Component" }, "registry": { "color": "#dbeafe" } },
+    { "id": "@name:Source", "attributes": { "name": "Source" }, "pointers": { "base": "@meta:Component" }, "registry": { "color": "#dbeafe", "isAbstract": false } },
     {
       "id": "@name:Gain",
       "attributes": { "name": "Gain" },
       "pointers": { "base": "@meta:Component" },
       "attribute_meta": { "k": { "type": "float" } },
-      "registry": { "color": "#dcfce7" }
+      "registry": { "color": "#dcfce7", "isAbstract": false }
     },
-    { "id": "@name:Sink", "attributes": { "name": "Sink" }, "pointers": { "base": "@meta:Component" }, "registry": { "color": "#fee2e2" } },
+    { "id": "@name:Sink", "attributes": { "name": "Sink" }, "pointers": { "base": "@meta:Component" }, "registry": { "color": "#fee2e2", "isAbstract": false } },
     {
       "id": "@name:Port",
       "attributes": { "name": "Port" },
