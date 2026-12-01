@@ -192,7 +192,7 @@ export type DiagramIntent =
   | { type: 'nodeAction'; nodeId: string; action: string; payload?: unknown; trigger?: 'action' | 'click' }
   | { type: 'edgeAction'; edgeId: string; action: string; payload?: unknown; trigger?: 'action' | 'click' }
   | { type: 'selectTab'; tabId: string }
-  | { type: 'addTab' }
+  | { type: 'addTab'; title?: string }
   | { type: 'renameTab'; tabId: string; title: string }
   | { type: 'deleteTab'; tabId: string }
   | { type: 'reorderTabs'; tabIds: string[] };

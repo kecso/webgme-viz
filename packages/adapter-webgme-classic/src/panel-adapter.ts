@@ -194,6 +194,23 @@ export class ClassicWebGmePanelAdapter implements ClassicKeyboardListener {
     if (flavorToolbarActions.length > 0) {
       pushHandle(tb.addSeparator?.());
       for (const action of flavorToolbarActions) {
+        if (action.toolbarOptions) {
+          if (!tb.addDropDownButton) continue;
+          const ctx = this.visualizer.getContext();
+          const client = this.visualizer.getClient();
+          pushHandle(
+            tb.addDropDownButton({
+              title: action.label,
+              text: action.label,
+              items: action.toolbarOptions(ctx, client),
+              selectedValue: action.toolbarValue?.(ctx, client),
+              selectFn: (value) => {
+                void this.visualizer.invokeAction(action.id, { payload: value });
+              },
+            }),
+          );
+          continue;
+        }
         pushHandle(
           tb.addButton({
             title: action.label,

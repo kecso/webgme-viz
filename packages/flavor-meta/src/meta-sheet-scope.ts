@@ -153,7 +153,8 @@ export function decodeMetaEdgeId(edgeId: string): ParsedMetaEdgeId | null {
   };
 }
 
-function readSheets(rootNode: GmeNodeLike | null): MetaSheetDescriptor[] {
+/** Reads the ordered `MetaSheets` registry of a (project or library) root node. */
+export function readMetaSheets(rootNode: GmeNodeLike | null): MetaSheetDescriptor[] {
   const raw = rootNode?.getRegistry('MetaSheets');
   if (Array.isArray(raw) && raw.length > 0) {
     return raw
@@ -166,6 +167,24 @@ function readSheets(rootNode: GmeNodeLike | null): MetaSheetDescriptor[] {
       .sort((a, b) => a.order - b.order);
   }
   return [{ SetID: DEFAULT_META_SHEET_ID, title: 'META', order: 0 }];
+}
+
+/** Next unused `MetaAspectSet_<n>` sheet id (stable even after sheets were deleted). */
+export function nextMetaSheetId(sheets: readonly MetaSheetDescriptor[]): string {
+  const used = new Set(sheets.map((s) => s.SetID));
+  let n = sheets.length + 1;
+  while (used.has(`${DEFAULT_META_SHEET_ID}_${n}`)) n += 1;
+  return `${DEFAULT_META_SHEET_ID}_${n}`;
+}
+
+/**
+ * Library concepts may sit on project sheets as rule *targets*, but their own
+ * rules (which live on the library node) are read-only.
+ */
+export function isLibraryMetaNode(client: GmeClientLike, nodeId: string | undefined | null): boolean {
+  if (nodeId === undefined || nodeId === null) return false;
+  const node = client.getNode(nodeId);
+  return Boolean(node?.isLibraryElement?.() || node?.isLibraryRoot?.());
 }
 
 function readPosition(raw: unknown, fallbackX: number, fallbackY: number): Point {
@@ -236,7 +255,7 @@ export class MetaSheetScope implements INodeScope {
 
   getActiveSheetId(ctx: ScopeContext, client: GmeClientLike): string {
     const rootNode = client.getNode(this.getRootId(ctx));
-    const sheets = readSheets(rootNode);
+    const sheets = readMetaSheets(rootNode);
     if (ctx.activeTabId && sheets.some((s) => s.SetID === ctx.activeTabId)) {
       return ctx.activeTabId;
     }
@@ -276,7 +295,7 @@ export class MetaSheetScope implements INodeScope {
       return { nodes: [], edges: [], readOnly };
     }
 
-    const sheets = readSheets(rootNode);
+    const sheets = readMetaSheets(rootNode);
     const activeSheetId = this.getActiveSheetId(ctx, client);
     const tabs: TabDescriptor[] = sheets.map((s) => ({
       id: s.SetID,
@@ -343,13 +362,15 @@ export class MetaSheetScope implements INodeScope {
       });
       const aspects = Object.keys(ownMeta.aspects ?? {});
       const constraints = Object.keys(ownMeta.constraints ?? {});
+      const isLibrary = Boolean(gmeNode.isLibraryElement?.());
+      const libraryNamespace = isLibrary ? (gmeNode.getNamespace?.() ?? '') : '';
       const w = this.defaultCardWidth;
       const h = computeMetaCardHeight(attributes.length, aspects.length, constraints.length);
 
       const cardNode: SceneNode = {
         id,
         name,
-        displayName: name,
+        displayName: libraryNamespace ? (gmeNode.getFullyQualifiedName?.() ?? `${libraryNamespace}.${name}`) : name,
         x: pos.x,
         y: pos.y,
         w,
@@ -368,6 +389,7 @@ export class MetaSheetScope implements INodeScope {
           constraints,
           pointers: Object.keys(ownMeta.pointers ?? {}),
           mixins: gmeNode.getOwnMixinPaths?.() ?? ownMeta.mixins ?? [],
+          ...(isLibrary ? { isLibraryElement: true, libraryNamespace } : {}),
         },
       };
 
@@ -383,6 +405,7 @@ export class MetaSheetScope implements INodeScope {
       const gmeNode = client.getNode(id);
       if (!gmeNode || gmeNode.getRegistry('isMetaDocItem') === true) continue;
       const ownMeta: GmeJsonMeta = gmeNode.getOwnJsonMeta?.() ?? gmeNode.getJsonMeta?.() ?? {};
+      const rulesEditable = !readOnly && !gmeNode.isLibraryElement?.();
 
       // 1. Inheritance (whole top side N -> whole bottom side S, no permanent ports)
       const baseId = gmeNode.getBaseId?.();
@@ -393,7 +416,7 @@ export class MetaSheetScope implements INodeScope {
           src: { nodeId: id, sideMask: SideMask.N },
           dst: { nodeId: baseId, sideMask: SideMask.S },
           style: META_EDGE_STYLES.inheritance,
-          editable: !readOnly,
+          editable: rulesEditable,
           reconnectable: false,
         });
       }
@@ -409,7 +432,7 @@ export class MetaSheetScope implements INodeScope {
             src: { nodeId: id, sideMask: SideMask.N },
             dst: { nodeId: mixinId, sideMask: SideMask.S },
             style: META_EDGE_STYLES.mixin,
-            editable: !readOnly,
+            editable: rulesEditable,
             reconnectable: false,
           });
         }
@@ -427,9 +450,9 @@ export class MetaSheetScope implements INodeScope {
             style: META_EDGE_STYLES.containment,
             labels: {
               dstText: formatMultiplicity(childItem.min, childItem.max),
-              editableDstText: !readOnly,
+              editableDstText: rulesEditable,
             },
-            editable: !readOnly,
+            editable: rulesEditable,
             reconnectable: false,
           });
         }
@@ -453,9 +476,9 @@ export class MetaSheetScope implements INodeScope {
             labels: {
               name: ptrName,
               dstText: formatMultiplicity(item.min, item.max),
-              editableDstText: !readOnly,
+              editableDstText: rulesEditable,
             },
-            editable: !readOnly,
+            editable: rulesEditable,
             reconnectable: false,
           });
         }
@@ -501,6 +524,7 @@ export class MetaSheetScope implements INodeScope {
         const kind = (intent.edgeKind as MetaRelationKind | undefined) ?? this.activeCreationMode;
         const srcId = intent.src.nodeId;
         const dstId = intent.dst.nodeId;
+        if (isLibraryMetaNode(client, srcId)) return;
 
         if (kind === 'inheritance') {
           if (wouldCreateCycle(srcId, dstId, client, 'inheritance')) return;
@@ -534,13 +558,12 @@ export class MetaSheetScope implements INodeScope {
         if (intent.nodeIds.length === 0 && intent.edgeIds.length === 0) return;
         withTransaction(client, 'Remove MetaSheet items/rules', () => {
           for (const nodeId of intent.nodeIds) {
-            if (client.getNode(nodeId)?.isLibraryElement?.()) continue;
             if (client.delMember) client.delMember(rootId, nodeId, activeSheetId);
             else client.removeMember?.(rootId, nodeId, activeSheetId);
           }
           for (const edgeId of intent.edgeIds) {
             const parsed = decodeMetaEdgeId(edgeId);
-            if (!parsed) continue;
+            if (!parsed || isLibraryMetaNode(client, parsed.srcId)) continue;
             if (parsed.kind === 'inheritance') {
               client.delBase?.(parsed.srcId);
             } else if (parsed.kind === 'mixin') {
@@ -556,6 +579,7 @@ export class MetaSheetScope implements INodeScope {
       }
 
       case 'editNodeLabel': {
+        if (isLibraryMetaNode(client, intent.nodeId)) return;
         withTransaction(client, 'Rename meta node', () => {
           client.setAttribute?.(intent.nodeId, 'name', intent.newValue);
         });
@@ -564,7 +588,7 @@ export class MetaSheetScope implements INodeScope {
 
       case 'editEdgeLabel': {
         const parsed = decodeMetaEdgeId(intent.edgeId);
-        if (!parsed) return;
+        if (!parsed || isLibraryMetaNode(client, parsed.srcId)) return;
         const mult = parseMultiplicity(intent.newValue);
         if (!mult) return;
         withTransaction(client, 'Update meta multiplicity', () => {
@@ -578,11 +602,11 @@ export class MetaSheetScope implements INodeScope {
       }
 
       case 'addTab': {
-        const sheets = readSheets(rootNode);
-        const newId = `MetaAspectSet_${sheets.length + 1}`;
+        const sheets = readMetaSheets(rootNode);
+        const newId = nextMetaSheetId(sheets);
         const nextSheets: MetaSheetDescriptor[] = [
           ...sheets,
-          { SetID: newId, title: `Sheet ${sheets.length + 1}`, order: sheets.length },
+          { SetID: newId, title: intent.title?.trim() || `Sheet ${sheets.length + 1}`, order: sheets.length },
         ];
         withTransaction(client, 'Add MetaSheet', () => {
           client.createSet?.(rootId, newId);
@@ -592,7 +616,7 @@ export class MetaSheetScope implements INodeScope {
       }
 
       case 'renameTab': {
-        const sheets = readSheets(rootNode);
+        const sheets = readMetaSheets(rootNode);
         const nextSheets = sheets.map((s) =>
           s.SetID === intent.tabId ? { ...s, title: intent.title } : s,
         );
@@ -603,7 +627,7 @@ export class MetaSheetScope implements INodeScope {
       }
 
       case 'deleteTab': {
-        const sheets = readSheets(rootNode);
+        const sheets = readMetaSheets(rootNode);
         if (sheets.length <= 1) return;
         const nextSheets = sheets
           .filter((s) => s.SetID !== intent.tabId)
@@ -616,7 +640,7 @@ export class MetaSheetScope implements INodeScope {
       }
 
       case 'reorderTabs': {
-        const sheets = readSheets(rootNode);
+        const sheets = readMetaSheets(rootNode);
         const byId = new Map(sheets.map((s) => [s.SetID, s]));
         const nextSheets: MetaSheetDescriptor[] = [];
         intent.tabIds.forEach((id, idx) => {
@@ -667,6 +691,7 @@ export class MetaSheetScope implements INodeScope {
   ): EndpointRef[] {
     const kind = (edgeKind as MetaRelationKind | undefined) ?? this.activeCreationMode;
     const srcKey = endpointKey(source);
+    if (isLibraryMetaNode(client, source.nodeId)) return [];
 
     return candidates.filter((cand) => {
       if (endpointKey(cand) === srcKey) return false;
@@ -698,6 +723,13 @@ export class MetaSheetScope implements INodeScope {
     });
   }
 
+  /**
+   * Two drop behaviors (classic MetaEditor offers them for different sources):
+   * - **Show on this sheet**: represent an existing concept (project or library)
+   *   on the active sheet so rules / relationships can be drawn to it.
+   * - **Create derived meta type**: a new meta node whose base is the dragged
+   *   concept (classic PartBrowser drop, `<name>_instance`).
+   */
   queryDropActions(
     payload: WebGmeDragPayload,
     target: DropTarget,
@@ -707,17 +739,36 @@ export class MetaSheetScope implements INodeScope {
     if (this.isReadOnly(ctx, client) || target.kind !== 'canvas' || payload.items.length === 0) {
       return [];
     }
-    return [
-      {
-        id: 'add-to-metasheet',
-        effect: 'DRAG_ADD_MEMBER',
-        label: 'Add to MetaSheet',
-      },
-    ];
+    const rootNode = client.getNode(this.getRootId(ctx));
+    const onSheet = new Set(rootNode?.getMemberIds?.(this.getActiveSheetId(ctx, client)) ?? []);
+    const missing = payload.items.filter((id) => !onSheet.has(id));
+    const label = (id: string) => {
+      const n = client.getNode(id);
+      return String(n?.getFullyQualifiedName?.() ?? n?.getAttribute('name') ?? id);
+    };
+    const subject = payload.items.length === 1 ? `"${label(payload.items[0]!)}"` : `${missing.length} items`;
+    const actions: DropActionDescriptor[] = [];
+    if (missing.length > 0) {
+      actions.push({ id: 'add-to-metasheet', effect: 'DRAG_ADD_MEMBER', label: `Show ${subject} on this sheet` });
+    }
+    if (
+      payload.items.length === 1 &&
+      payload.effects.includes('DRAG_CREATE_INSTANCE') &&
+      client.createNode &&
+      client.getNode(payload.items[0]!)?.getRegistry('isMetaDocItem') !== true
+    ) {
+      actions.push({
+        id: 'create-derived-meta-type',
+        effect: 'DRAG_CREATE_INSTANCE',
+        label: `Create new meta type derived from ${subject}`,
+        meta: { confirm: true },
+      });
+    }
+    return actions;
   }
 
   executeDropAction(
-    _action: DropActionDescriptor,
+    action: DropActionDescriptor,
     payload: WebGmeDragPayload,
     target: DropTarget,
     ctx: ScopeContext,
@@ -725,17 +776,45 @@ export class MetaSheetScope implements INodeScope {
   ): void {
     if (this.isReadOnly(ctx, client) || payload.items.length === 0) return;
     const rootId = this.getRootId(ctx);
+    const rootNode = client.getNode(rootId);
     const activeSheetId = this.getActiveSheetId(ctx, client);
     const basePos = { x: Math.round(target.worldPos.x), y: Math.round(target.worldPos.y) };
+    const onSheet = new Set(rootNode?.getMemberIds?.(activeSheetId) ?? []);
+    const metaSet = new Set(rootNode?.getMemberIds?.(DEFAULT_META_SHEET_ID) ?? []);
+
+    const placeOnSheet = (id: string, pos: Point) => {
+      client.addMember?.(rootId, id, activeSheetId);
+      client.setMemberRegistry?.(rootId, activeSheetId, id, 'position', pos);
+      const alreadyMeta = metaSet.has(id) || Boolean(client.getNode(id)?.isMetaNode?.());
+      if (activeSheetId !== DEFAULT_META_SHEET_ID && !alreadyMeta) {
+        client.addMember?.(rootId, id, DEFAULT_META_SHEET_ID);
+        client.setMemberRegistry?.(rootId, DEFAULT_META_SHEET_ID, id, 'position', pos);
+      }
+    };
+
+    if (action.id === 'create-derived-meta-type') {
+      const baseId = payload.items[0]!;
+      const baseName = String(client.getNode(baseId)?.getAttribute('name') ?? 'MetaType');
+      withTransaction(client, `Create meta type derived from ${baseName}`, () => {
+        const newId = client.createNode?.({ parentId: rootId, baseId, position: basePos });
+        if (!newId) return;
+        client.setAttribute?.(newId, 'name', `${baseName}_instance`);
+        client.addMember?.(rootId, newId, activeSheetId);
+        client.setMemberRegistry?.(rootId, activeSheetId, newId, 'position', basePos);
+        if (activeSheetId !== DEFAULT_META_SHEET_ID) {
+          client.addMember?.(rootId, newId, DEFAULT_META_SHEET_ID);
+          client.setMemberRegistry?.(rootId, DEFAULT_META_SHEET_ID, newId, 'position', basePos);
+        }
+      });
+      return;
+    }
 
     withTransaction(client, 'Add nodes to MetaSheet', () => {
-      payload.items.forEach((itemId, idx) => {
-        client.addMember?.(rootId, itemId, activeSheetId);
-        client.setMemberRegistry?.(rootId, activeSheetId, itemId, 'position', {
-          x: basePos.x + idx * 30,
-          y: basePos.y + idx * 30,
+      payload.items
+        .filter((id) => !onSheet.has(id))
+        .forEach((itemId, idx) => {
+          placeOnSheet(itemId, { x: basePos.x + idx * 30, y: basePos.y + idx * 30 });
         });
-      });
     });
   }
 

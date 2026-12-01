@@ -1,0 +1,26 @@
+{
+  "name": "@webgme-viz/library-manager",
+  "version": "0.1.0",
+  "description": "Standalone WebGME Library Manager (<gme-library-manager>): add libraries from file, URL, server project or seed; list, inspect, update, rename namespace, remove; read-only metamodel viewer popup",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    }
+  },
+  "dependencies": {
+    "@webgme-viz/diagram-canvas": "workspace:*",
+    "@webgme-viz/flavor-meta": "workspace:*",
+    "@webgme-viz/visualizer": "workspace:*"
+  },
+  "scripts": {
+    "build": "tsup src/index.ts --format esm,cjs --dts --sourcemap --clean",
+    "typecheck": "tsc --noEmit"
+  }
+}

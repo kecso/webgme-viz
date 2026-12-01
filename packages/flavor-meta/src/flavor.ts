@@ -12,7 +12,10 @@ import {
   MetaSheetScope,
   decodeMetaEdgeId,
   formatMultiplicity,
+  isLibraryMetaNode,
+  nextMetaSheetId,
   parseMultiplicity,
+  readMetaSheets,
   type MetaEditorFlavorOptions,
 } from './meta-sheet-scope.js';
 
@@ -372,8 +375,109 @@ function isProtectedMetaNode(client: GmeClientLike, nodeId?: string): boolean {
 }
 
 function buildMetaActions(scope: MetaSheetScope): FlavorActionDescriptor[] {
-  const writable = (ctx: Parameters<MetaSheetScope['isReadOnly']>[0], client: GmeClientLike) =>
-    !scope.isReadOnly(ctx, client);
+  type Ctx = Parameters<MetaSheetScope['isReadOnly']>[0];
+  const writable = (ctx: Ctx, client: GmeClientLike) => !scope.isReadOnly(ctx, client);
+  const nodeWritable = (ctx: Ctx, client: GmeClientLike, target?: { nodeId?: string }) =>
+    writable(ctx, client) && !isLibraryMetaNode(client, target?.nodeId);
+  const ruleWritable = (ctx: Ctx, client: GmeClientLike, target?: { edgeId?: string }) => {
+    const parsed = target?.edgeId ? decodeMetaEdgeId(target.edgeId) : null;
+    return writable(ctx, client) && !isLibraryMetaNode(client, parsed?.srcId);
+  };
+  const sheetsOf = (ctx: Ctx, client: GmeClientLike) =>
+    readMetaSheets(client.getNode(scope.getRootId(ctx)));
+
+  // ---- MetaSheet (multi-diagram) selector & management ----
+
+  const sheetSelectAction: FlavorActionDescriptor = {
+    id: 'meta:sheet',
+    label: 'Sheet',
+    group: 'sheet',
+    surfaces: ['toolbar'],
+    toolbarOptions: (ctx, client) => sheetsOf(ctx, client).map((s) => ({ value: s.SetID, label: s.title })),
+    toolbarValue: (ctx, client) => scope.getActiveSheetId(ctx, client),
+    run({ payload, setContext }) {
+      if (typeof payload === 'string' && payload) setContext({ activeTabId: payload });
+    },
+  };
+
+  const addSheetAction: FlavorActionDescriptor = {
+    id: 'meta:sheet-add',
+    label: '+ Sheet',
+    group: 'sheet',
+    surfaces: ['toolbar'],
+    isEnabled: writable,
+    async run({ client, context, setContext, requestModal, hasModalHandler }) {
+      const sheets = sheetsOf(context, client);
+      const defaultTitle = `Sheet ${sheets.length + 1}`;
+      const res = await requestModal({
+        kind: 'add-meta-sheet',
+        title: 'New MetaSheet',
+        initialData: { title: defaultTitle },
+        form: {
+          fields: [{ name: 'title', label: 'Sheet title', type: 'text', required: true }],
+          submitLabel: 'Create Sheet',
+        },
+      });
+      if (hasModalHandler && !res) return;
+      const newId = nextMetaSheetId(sheets);
+      const title = typeof res?.['title'] === 'string' && res['title'].trim() ? res['title'].trim() : defaultTitle;
+      scope.applyIntent({ type: 'addTab', title }, context, client);
+      setContext({ activeTabId: newId });
+    },
+  };
+
+  const renameSheetAction: FlavorActionDescriptor = {
+    id: 'meta:sheet-rename',
+    label: 'Rename Sheet...',
+    group: 'sheet',
+    surfaces: ['toolbar'],
+    isEnabled: writable,
+    async run({ client, context, requestModal }) {
+      const sheetId = scope.getActiveSheetId(context, client);
+      const current = sheetsOf(context, client).find((s) => s.SetID === sheetId);
+      const res = await requestModal({
+        kind: 'rename-meta-sheet',
+        title: 'Rename MetaSheet',
+        initialData: { title: current?.title ?? sheetId },
+        form: {
+          fields: [{ name: 'title', label: 'Sheet title', type: 'text', required: true }],
+          submitLabel: 'Rename',
+        },
+      });
+      const title = typeof res?.['title'] === 'string' ? res['title'].trim() : '';
+      if (!title || title === current?.title) return;
+      scope.applyIntent({ type: 'renameTab', tabId: sheetId, title }, context, client);
+    },
+  };
+
+  const deleteSheetAction: FlavorActionDescriptor = {
+    id: 'meta:sheet-delete',
+    label: 'Delete Sheet',
+    group: 'sheet',
+    surfaces: ['toolbar'],
+    isEnabled: (ctx, client) => writable(ctx, client) && sheetsOf(ctx, client).length > 1,
+    async run({ client, context, setContext, requestModal, hasModalHandler }) {
+      const sheets = sheetsOf(context, client);
+      if (sheets.length <= 1) return;
+      const sheetId = scope.getActiveSheetId(context, client);
+      const current = sheets.find((s) => s.SetID === sheetId);
+      const res = await requestModal({
+        kind: 'delete-meta-sheet',
+        title: `Delete MetaSheet "${current?.title ?? sheetId}"?`,
+        initialData: {
+          details: ['Only the sheet and its layout are removed; meta nodes and rules stay in the metamodel.'],
+        },
+        form: {
+          fields: [{ name: 'details', label: 'Delete sheet', type: 'readonly-list' }],
+          submitLabel: 'Delete Sheet',
+        },
+      });
+      if (hasModalHandler && !res) return;
+      scope.applyIntent({ type: 'deleteTab', tabId: sheetId }, context, client);
+      const next = sheets.find((s) => s.SetID !== sheetId);
+      if (next) setContext({ activeTabId: next.SetID });
+    },
+  };
 
   const modeActions: FlavorActionDescriptor[] = ALL_META_RELATION_KINDS.map((kind) => ({
     id: `meta:mode:${kind}`,
@@ -478,7 +582,8 @@ function buildMetaActions(scope: MetaSheetScope): FlavorActionDescriptor[] {
     group: 'meta-members',
     surfaces: ['svg-trigger', 'node-context'],
     form: ATTRIBUTE_DETAILS_FORM,
-    isEnabled: writable,
+    isVisible: (_ctx, client, target) => !isLibraryMetaNode(client, target?.nodeId),
+    isEnabled: nodeWritable,
     async run({ client, nodeId, hasModalHandler, requestModal }) {
       if (!nodeId) return;
       const modalResult = await requestModal({
@@ -524,7 +629,7 @@ function buildMetaActions(scope: MetaSheetScope): FlavorActionDescriptor[] {
     surfaces: ['svg-trigger'],
     svgActionPrefix: 'edit-attribute:',
     form: EDIT_ATTRIBUTE_FORM,
-    isEnabled: writable,
+    isEnabled: nodeWritable,
     async run({ client, nodeId, svgParam, svgAction, requestModal }) {
       const attrName = svgParam ?? svgAction?.slice('edit-attribute:'.length) ?? '';
       if (!nodeId || !attrName) return;
@@ -582,18 +687,25 @@ function buildMetaActions(scope: MetaSheetScope): FlavorActionDescriptor[] {
     group: 'info',
     surfaces: ['node-context'],
     isVisible: (_ctx, client, target) => isProtectedMetaNode(client, target?.nodeId),
+    resolveLabel: (_ctx, client, target) =>
+      target?.nodeId && client.getNode(target.nodeId)?.getNamespace?.()
+        ? 'Inspect Library Concept...'
+        : 'Inspect Built-in Type...',
     async run({ client, nodeId, requestModal }) {
       if (!nodeId) return;
       const gmeNode = client.getNode(nodeId);
-      const name = String(gmeNode?.getAttribute('name') ?? nodeId);
+      const name = String(gmeNode?.getFullyQualifiedName?.() ?? gmeNode?.getAttribute('name') ?? nodeId);
+      const namespace = gmeNode?.getNamespace?.() ?? '';
       const attrNames = Object.keys(gmeNode?.getOwnJsonMeta?.().attributes ?? {});
       await requestModal({
         kind: 'inspect-builtin',
-        title: `Built-in Meta Type: ${name}`,
+        title: namespace ? `Library Concept: ${name}` : `Built-in Meta Type: ${name}`,
         initialData: {
           details: [
             `ID: ${nodeId}`,
-            'Protected built-in / library root (cannot be renamed or deleted).',
+            namespace
+              ? `Library "${namespace}": read-only here. Draw rules from your own concepts to it; edit it in its origin project.`
+              : 'Protected built-in / library root (cannot be renamed or deleted).',
             `Own attributes: ${attrNames.length > 0 ? attrNames.join(', ') : '(none)'}`,
           ],
         },
@@ -693,7 +805,6 @@ function buildMetaActions(scope: MetaSheetScope): FlavorActionDescriptor[] {
     label: 'Remove from MetaSheet',
     group: 'danger',
     surfaces: ['node-context'],
-    isVisible: (_ctx, client, target) => !isProtectedMetaNode(client, target?.nodeId),
     isEnabled: writable,
     run({ nodeId, dispatchIntent }) {
       if (!nodeId) return;
@@ -731,7 +842,7 @@ function buildMetaActions(scope: MetaSheetScope): FlavorActionDescriptor[] {
     svgAction: 'edit-cardinality',
     targetKinds: ['containment', 'pointer', 'set'],
     form: CARDINALITY_FORM,
-    isEnabled: writable,
+    isEnabled: ruleWritable,
     resolveLabel: (_ctx, _client, target) => {
       const parsed = target?.edgeId ? decodeMetaEdgeId(target.edgeId) : null;
       const mult = target?.edge?.labels?.dstText;
@@ -794,7 +905,7 @@ function buildMetaActions(scope: MetaSheetScope): FlavorActionDescriptor[] {
     group: 'edge',
     surfaces: ['edge-context'],
     targetKinds: ['pointer', 'set'],
-    isEnabled: writable,
+    isEnabled: ruleWritable,
     resolveLabel: (_ctx, _client, target) => {
       const parsed = target?.edgeId ? decodeMetaEdgeId(target.edgeId) : null;
       return parsed?.relName ? `Rename Relation '${parsed.relName}'...` : 'Rename Relation...';
@@ -838,7 +949,7 @@ function buildMetaActions(scope: MetaSheetScope): FlavorActionDescriptor[] {
     group: 'danger',
     shortcut: 'Del',
     surfaces: ['edge-context'],
-    isEnabled: writable,
+    isEnabled: ruleWritable,
     run({ edgeId, dispatchIntent }) {
       if (!edgeId) return;
       dispatchIntent?.({ type: 'deleteSelection', nodeIds: [], edgeIds: [edgeId] });
@@ -846,6 +957,10 @@ function buildMetaActions(scope: MetaSheetScope): FlavorActionDescriptor[] {
   };
 
   return [
+    sheetSelectAction,
+    addSheetAction,
+    renameSheetAction,
+    deleteSheetAction,
     ...modeActions,
     ...filterActions,
     createMetaNodeAction,

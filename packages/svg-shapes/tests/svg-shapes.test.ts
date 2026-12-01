@@ -801,6 +801,20 @@ describe('@webgme-viz/svg-shapes: IShapeProvider Chain, Async Server Loader & Pr
     const emptyCard = renderMetaClassCardSvg(makeSampleCtx({ data: {} }));
     expect(textContent(emptyCard)).toContain('(none)');
 
+    // Library concepts: LIB badge instead of the abstract toggle, no add-attribute affordance
+    const libCtx = makeSampleCtx({ data: { libraryNamespace: 'SignalLib' } });
+    expect(libCtx.libraryNamespace).toBe('SignalLib');
+    expect(makeSampleCtx({ data: { libraryNamespace: '' } }).libraryNamespace).toBeUndefined();
+    const libCard = renderMetaClassCardSvg(libCtx);
+    const libJson = JSON.stringify(libCard);
+    expect(textContent(libCard)).toContain('LIB');
+    expect(libJson).not.toContain('add-attribute');
+    expect(libJson).not.toContain('meta-header-abstract');
+    expect(libJson).toContain('gme-meta-library-header-fill');
+    const ownJson = JSON.stringify(renderMetaClassCardSvg(fullCtx));
+    expect(ownJson).toContain('add-attribute');
+    expect(ownJson).toContain('meta-header-abstract');
+
     const metaResolver = createDefaultShapeResolver({ mode: 'preset-first' });
     const noteNode: SceneNode = {
       id: '/meta/doc1',

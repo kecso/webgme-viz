@@ -241,6 +241,16 @@ export interface FlavorActionDescriptor {
     client: GmeClientLike,
     target?: FlavorActionTarget,
   ) => boolean;
+  /**
+   * Turns a `'toolbar'` action into a dropdown selector (e.g. MetaEditor sheet
+   * picker). The chosen value is passed to `run` as `payload`.
+   */
+  readonly toolbarOptions?: (
+    ctx: ScopeContext,
+    client: GmeClientLike,
+  ) => ReadonlyArray<{ readonly value: string; readonly label: string }>;
+  /** Currently selected dropdown value (required with `toolbarOptions`) */
+  readonly toolbarValue?: (ctx: ScopeContext, client: GmeClientLike) => string;
   run(actionCtx: FlavorActionContext): Promise<void> | void;
 }
 

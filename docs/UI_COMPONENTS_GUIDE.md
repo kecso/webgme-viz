@@ -17,6 +17,7 @@ Site builders can pick and choose only the packages they need—with **zero hard
 | `@webgme-viz/create-widget` | `<gme-create-widget>` | Auto-wires to `<gme-app>`, or imperative `wireCreateWidget()` | `panel` \| `popup` |
 | `@webgme-viz/object-browser` | `<gme-object-browser>` | Auto-wires to `<gme-app>` (incl. toolbar button), or imperative `wireObjectBrowser()` | `panel` \| `popup` |
 | `@webgme-viz/toolbar` | `<gme-toolbar>` | Auto-wires to `<gme-app>` isolated registry, or imperative `wireToolbar()` / `createMultiEditorToolbarCoordinator()` | `inplace` \| `popup` |
+| `@webgme-viz/library-manager` | `<gme-library-manager>` | Auto-wires to `<gme-app>` (workspace client, read-only follow, `Libraries (n)` toolbar button), or imperative `wireLibraryManager()` | `panel` \| `popup` |
 | `@webgme-viz/project-manager` | `<gme-project-manager>` | Auto-wires to `<gme-app>` (workspace client, session sync, `project · branch` toolbar button), or imperative `wireProjectManager()` | `panel` \| `popup` |
 
 ---
@@ -85,7 +86,9 @@ Context-driven replacement for classic WebGME's Part Browser. Automatically reso
 - **Modes**:
   - `mode="panel"`: Docked palette supporting both drag-and-drop onto `<gme-diagram-canvas>` and click-to-create.
   - `mode="popup"`: Context-driven modal form triggered via `createOpenCreateWidgetAction()`.
-- **Configuration (`CreateWidgetConfig`)**: `allowedIds`, `hiddenIds`, `hideAbstract` (default `true`), `hideConnections` (default `true`), `resolveItems`, `onCreate`.
+- **Configuration (`CreateWidgetConfig`)**: `allowedIds`, `hiddenIds`, `hideAbstract` (default `true`), `hideConnections` (default `true`), `libraryFilter` (default `'*'`), `showLibrarySelector` (default `true`), `resolveItems`, `onCreate`.
+- **Library aware, like the classic PartBrowser**: library meta types are listed under their fully qualified names (`SignalLib.Filter`) and grouped by namespace after the project's own types. When the project has libraries, a selector filters the list: **All**, **Project only (exclude libraries)**, or a single library. Nested libraries such as `a.b` are separate namespaces. Custom `resolveItems` should set `CreateWidgetItem.namespace` to take part in filtering. The helpers are `filterItemsByLibrary(items, filter)` and `listLibraryNamespaces(client, items)`.
+- **Dropping onto the MetaEditor** opens a chooser with two actions: **Show "X" on this sheet** and **Create new meta type derived from "X"**. The first places an existing project or library concept on the active sheet so you can draw rules to it. The second creates a new meta node based on X, which is the classic PartBrowser drop and names the new node `X_instance`. If X is already on the sheet, only the derive action is offered, and it still asks before acting (`DropActionDescriptor.meta.confirm`). The classic-WebGME adapter has no chooser UI and runs the first offered action.
 - **Self-contained wiring (`wireCreateWidget`)**: Registers itself as the `'create-widget'` modal handler on one or more `<gme-diagram-canvas>` editors.
 
 ```ts
@@ -129,6 +132,7 @@ A central toolbar architecture designed around two principles:
    - Multiple concurrent editors coordinate via `createMultiEditorToolbarCoordinator(registry)` so only the focused/active editor's flavor actions appear at a time.
    - Hidden non-visual global function houses (Search Node, Plugin Executor, Routing/Layout controls, Export, Status) register via `createGlobalFunctionHouse(registry, sourceId, items)`.
    - Supported item kinds: `'button'`, `'dropdown'`, `'switch'`, `'badge'`, and `'search'`.
+   - A flavor `'toolbar'` action becomes a **dropdown** when it defines `toolbarOptions(ctx, client)` and `toolbarValue(ctx, client)`. The selected value reaches `run()` as `payload`. The MetaEditor's **Sheet** picker works this way. The classic adapter renders these dropdowns only when the classic toolbar implements `addDropDownButton`.
 2. **Integrators—not components—control what is exposed**:
    - Host applications centrally configure visibility and ordering via `registry.configure(ToolbarConfig)` or per-`<gme-toolbar>` `config` (`allowedIds`, `hiddenIds`, `allowedSources`, `hiddenSources`, `hiddenKinds`, `order`).
 - **Modes**: `mode="inplace"` (docked bar) or `mode="popup"` (floating command bar).
@@ -213,6 +217,25 @@ Coverage compared with the classic WebGME UI:
 | Merge into current branch + MergeDialog conflict resolution (theirs / mine / other) | Yes (`autoMerge` + `resolve`). Conflict paths are shown as text; classic links each one to the node. |
 | Export project / with assets / with history | Yes (`exportProjectToFile`, blob download URL). |
 | Undo / redo last commit, "Add external commits", libraries, export of selected models | Not included. These belong in editor or global function houses. |
+
+---
+
+## 6. Library Manager (`@webgme-viz/library-manager`)
+
+Covers classic WebGME library management (AddOrUpdateLibraryDialog and the tree-browser library menu) and moves library *metamodel viewing* out of the MetaEditor into its own read-only popup.
+
+- **List & info**: every library, including nested ones (`a.b`, shown under their parent), with its origin (`projectId · branch @ commit`, or "file" when imported from a package), number of concepts and sheets, and an expandable info panel that lists the library root, origin and fully qualified concept names.
+- **Add** from four sources: a **file** (a `.webgmex` blob; set `config.uploadPackage(file) → blobHash` to get a file picker), a **project URL** from the same deployment (its `?project=…&branch=…&commit=…` query is parsed), a **server project** (pick a project and branch, or pin a commit hash), or a **seed**. Library names become namespaces, so they may not contain `.`.
+- **Update** from any of those sources. **Refresh** re-imports the origin branch (classic "Refresh from branch"). **Rename** changes the namespace, and with it every concept's fully qualified name. **Remove** asks for confirmation first. **Origin** dispatches `gme-library-follow` with `{ name, origin }`; the playground opens the origin project's history in the project manager. Nested libraries are read-only because they are managed through the library that contains them. All edits are disabled while the session is read-only, for example while viewing a commit.
+- **View metamodel**: opens a popup containing a read-only `<gme-diagram-canvas auto-wire="false">`. It runs the MetaEditor flavor scoped to the library root (`ScopeContext.libraryRootId`) and has its own picker for the library's sheets. Only one library is viewed at a time. The viewer is never registered as a workspace editor, so the toolbar, create widget and property editor keep following your real editors, and library sheets never appear in the project's MetaEditor.
+- **Service**: `LibraryServiceLike` (only `listLibraries` is required). `createClientLibraryService(client, options?)` adapts the classic client's `getLibraryNames`, `getLibraryInfo`, `addLibrary` / `updateLibrary` (blob hash, seed name, or `{ projectId, branchName, commitHash }`), `removeLibrary`, `renameLibrary` and `getProjects`. It refreshes through a territory on ROOT. Options: `listSourceProjects`, `seeds` (otherwise `GET <rest>/seeds`), `restBaseUrl`, `fetch`. Inside `<gme-app>` the adapter is applied automatically when the client has `getLibraryNames`.
+- **Configuration (`LibraryManagerConfig`)**: `hiddenActions` (`'add' | 'update' | 'refresh' | 'remove' | 'rename' | 'view' | 'follow'`), `sources` (which source tabs to offer), `uploadPackage`, `confirm`.
+- **Events**: `gme-library-change` (`added` / `updated` / `removed` / `renamed`), `gme-library-follow`, `gme-panel-focus`.
+- **Headless controller**: `element.controller` (`LibraryManagerController`). **Imperative wiring**: `wireLibraryManager({ client, service, toolbarRegistry, onChange, onFollowOrigin })`.
+
+**Libraries in the project's MetaEditor.** Library concepts can be placed on your own sheets, through the part-browser drop chooser or by dragging from the object browser, as **read-only rule endpoints**. They render with a violet header, their fully qualified name and a `LIB` badge in place of the abstract toggle. You can draw rules *to* them: inheritance, mixins, containment, pointers and sets. Rules cannot start at a library concept, because the rule would be stored on the library node. The library's own rules show as non-editable edges. Attribute, rename and delete actions are hidden. "Remove from MetaSheet" only takes the concept off your sheet and never touches the library. Classic WebGME behaves the same way.
+
+**Multiple MetaEditor diagrams.** Sheets are picked from the toolbar **Sheet** dropdown. **+ Sheet** asks for a title and switches to the new sheet. **Rename Sheet…** renames the active sheet, and **Delete Sheet** removes it (only when more than one exists; nodes and rules stay in the metamodel). New sheet ids never collide with deleted ones (`nextMetaSheetId`). A concept shown on a secondary sheet that isn't meta yet also joins the global META set, as in classic WebGME.
 
 ---
 

@@ -246,4 +246,42 @@ describe('@webgme-viz/toolbar: Registry, Function Houses, Wiring & Multi-Editor 
     viz1.destroy();
     viz2.destroy();
   });
+
+  it('maps flavor actions with toolbarOptions to dropdown items', async () => {
+    const reg = new ToolbarRegistry();
+    let current = 'a';
+    const viz = new WebGMEVisualizer({
+      client: new MinimalClient(),
+      flavor: {
+        ...makeFlavor('act:btn', () => 'Btn', () => {}, () => false),
+        actions: [
+          {
+            id: 'act:sheet',
+            label: 'Sheet',
+            group: 'sheet',
+            surfaces: ['toolbar'],
+            toolbarOptions: () => [
+              { value: 'a', label: 'A' },
+              { value: 'b', label: 'B' },
+            ],
+            toolbarValue: () => current,
+            run: ({ payload }) => {
+              current = String(payload);
+            },
+          },
+          { id: 'act:novalue', label: 'NoValue', surfaces: ['toolbar'], toolbarOptions: () => [], run: () => {} },
+        ],
+      },
+      initialContext: { activeObjectId: '/root', activeTabId: null },
+    });
+    const binding = bindVisualizerToToolbar(viz, reg);
+    const [sheet, noValue] = reg.getVisibleItems();
+    expect(sheet).toMatchObject({ id: 'act:sheet', kind: 'dropdown', value: 'a', group: 'sheet', disabled: false });
+    expect(noValue).toMatchObject({ kind: 'dropdown', value: '', group: 'flavor', options: [] });
+    if (sheet?.kind === 'dropdown') await sheet.onChange('b');
+    expect(current).toBe('b');
+    expect(reg.getVisibleItems()[0]).toMatchObject({ value: 'b' });
+    binding.dispose();
+    viz.destroy();
+  });
 });

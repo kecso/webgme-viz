@@ -1,4 +1,6 @@
 import {
+  CREATE_WIDGET_ALL_NAMESPACES,
+  CREATE_WIDGET_PROJECT_ONLY,
   createOpenCreateWidgetAction,
   type CreateWidgetActionOptions,
   type CreateWidgetConfig,
@@ -9,6 +11,8 @@ import {
 } from '@webgme-viz/visualizer';
 
 export {
+  CREATE_WIDGET_ALL_NAMESPACES,
+  CREATE_WIDGET_PROJECT_ONLY,
   createOpenCreateWidgetAction,
   type CreateWidgetActionOptions,
   type CreateWidgetConfig,
@@ -52,13 +56,17 @@ export function resolveCreatableItems(
       if (seen.has(id)) continue;
       seen.add(id);
       const metaNode = client.getNode(id);
-      const name = String(metaNode?.getAttribute('name') ?? id.split('/').pop() ?? id);
+      const namespace = metaNode?.getNamespace?.() ?? '';
+      const shortName = String(metaNode?.getAttribute('name') ?? id.split('/').pop() ?? id);
+      const name = namespace ? (metaNode?.getFullyQualifiedName?.() ?? `${namespace}.${shortName}`) : shortName;
       const isAbstract = Boolean(metaNode?.isAbstract?.() || metaNode?.getRegistry('isAbstract') === true);
       const isConnection = Boolean(metaNode?.isConnection?.());
+      const kind = isConnection ? 'Connections' : 'Elements';
       raw.push({
         id,
         name,
-        category: isConnection ? 'Connections' : 'Elements',
+        namespace,
+        category: namespace ? `${namespace} · ${kind}` : kind,
         color: metaNode?.getRegistry('color') as string | undefined,
         borderColor: metaNode?.getRegistry('borderColor') as string | undefined,
         isAbstract,
@@ -75,5 +83,33 @@ export function resolveCreatableItems(
       if (hideConnections && item.isConnection) return false;
       return true;
     })
-    .sort((a, b) => (a.category ?? '').localeCompare(b.category ?? '') || a.name.localeCompare(b.name));
+    .sort(
+      (a, b) =>
+        Number(Boolean(a.namespace)) - Number(Boolean(b.namespace)) ||
+        (a.category ?? '').localeCompare(b.category ?? '') ||
+        a.name.localeCompare(b.name),
+    );
+}
+
+/**
+ * Classic PartBrowser library selector: `'*'` keeps everything, `''` keeps
+ * project types only ("Exclude Libraries"), any other value keeps exactly that
+ * library namespace (nested libraries are separate namespaces, e.g. `'a.b'`).
+ */
+export function filterItemsByLibrary(
+  items: readonly CreateWidgetItem[],
+  filter: string = CREATE_WIDGET_ALL_NAMESPACES,
+): CreateWidgetItem[] {
+  if (filter === CREATE_WIDGET_ALL_NAMESPACES) return [...items];
+  return items.filter((item) => (item.namespace ?? '') === filter);
+}
+
+/** Library namespaces to offer in the selector: the client's libraries, else those found on items. */
+export function listLibraryNamespaces(
+  client: GmeClientLike | null,
+  items: readonly CreateWidgetItem[] = [],
+): string[] {
+  const names = new Set<string>(client?.getLibraryNames?.() ?? []);
+  for (const item of items) if (item.namespace) names.add(item.namespace);
+  return Array.from(names).sort((a, b) => a.localeCompare(b));
 }

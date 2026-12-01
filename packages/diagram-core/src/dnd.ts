@@ -37,6 +37,7 @@ export interface DropActionDescriptor {
   effect: WebGmeDragEffect;
   label: string;
   icon?: string;
+  /** `meta.confirm === true` makes `<gme-diagram-canvas>` show the chooser even for a single action */
   meta?: Record<string, unknown>;
 }
 

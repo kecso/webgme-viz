@@ -982,7 +982,7 @@ describe('@webgme-viz/flavor-meta: Declarative UI Actions & Decoupled Modal Hook
 
     // Context-driven node menus differ across FCO (library), Signal (connection), and Comp (regular)!
     const fcoMenu = viz.getActions('node-context', { nodeId: '/m/FCO' }).map((a) => a.id);
-    expect(fcoMenu).toEqual(['gme:properties', 'meta:inspect-builtin', 'add-attribute']);
+    expect(fcoMenu).toEqual(['gme:properties', 'meta:inspect-builtin', 'meta:remove-from-sheet']);
     const signalMenu = viz.getActions('node-context', { nodeId: '/m/Signal' }).map((a) => a.id);
     expect(signalMenu).toContain('meta:inspect-connection-rules');
     expect(signalMenu).toContain('meta:delete-node');
@@ -991,9 +991,11 @@ describe('@webgme-viz/flavor-meta: Declarative UI Actions & Decoupled Modal Hook
     expect(compMenu).not.toContain('meta:inspect-connection-rules');
     expect(compMenu).toContain('meta:delete-node');
 
-    // Protected FCO cannot be removed via deleteSelection
+    // Library elements can be removed from a sheet (the library itself is untouched)
     viz.engine.dispatchIntent({ type: 'deleteSelection', nodeIds: ['/m/FCO'], edgeIds: [] });
-    expect(client.nodes.get('')?.sets['Sheet1']).toContain('/m/FCO');
+    expect(client.nodes.get('')?.sets['Sheet1']).not.toContain('/m/FCO');
+    expect(client.nodes.has('/m/FCO')).toBe(true);
+    client.nodes.get('')!.sets['Sheet1']!.push('/m/FCO');
 
     // Inspect built-in & inspect connection endpoints modals
     await viz.invokeAction('meta:inspect-builtin', { nodeId: '/m/FCO' });

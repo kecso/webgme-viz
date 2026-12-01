@@ -297,6 +297,13 @@ export function createStateMachineFlavor(
     },
   ];
 
+  // A 'toolbar' action becomes a dropdown when it provides `toolbarOptions` + `toolbarValue`;
+  // the chosen value arrives as `payload` (the MetaEditor Sheet picker works this way):
+  //   { id: 'fsm:view', label: 'View', surfaces: ['toolbar'],
+  //     toolbarOptions: () => [{ value: 'all', label: 'All' }, { value: 'errors', label: 'Errors' }],
+  //     toolbarValue: (ctx) => String(ctx.filterState?.['errors'] ? 'errors' : 'all'),
+  //     run: ({ payload, setContext }) => setContext({ filterState: { errors: payload === 'errors' } }) }
+
   // Let callers override built-ins by matching `id` or append new domain actions
   const merged = new Map(builtInActions.map((a) => [a.id, a]));
   for (const extra of options.actions ?? []) merged.set(extra.id, extra);

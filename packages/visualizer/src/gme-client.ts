@@ -68,6 +68,12 @@ export interface GmeNodeLike {
   isTypeOf?(metaId: string): boolean;
   isLibraryRoot?(): boolean;
   isLibraryElement?(): boolean;
+  /** Library namespace (`''` for project nodes, `'lib'` / `'lib.nested'` for library nodes) */
+  getNamespace?(): string;
+  /** `namespace.name` for library nodes, plain name otherwise */
+  getFullyQualifiedName?(): string;
+  /** Root node id of the (fully qualified) library `name` (call on the project ROOT) */
+  getLibraryRootId?(name: string): string | null;
 }
 
 export interface GmeJsonMeta {
@@ -121,6 +127,8 @@ export interface GmeClientLike {
   updateTerritory(territoryId: string, patterns: TerritoryPatterns): void;
   getNode(nodeId: string): GmeNodeLike | null;
   getAllMetaNodes?(): GmeNodeLike[];
+  /** Fully qualified names of all (including nested) libraries of the open project */
+  getLibraryNames?(): string[];
   getAspectTerritoryPattern?(nodeId: string, aspectName: string): TerritoryRule;
   isProjectReadOnly?(): boolean;
   isCommitReadOnly?(): boolean;

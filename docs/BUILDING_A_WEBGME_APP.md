@@ -31,6 +31,7 @@ flowchart TD
     CW["gme-create-widget"]
     OB["gme-object-browser"]
     PM["gme-project-manager"]
+    LM["gme-library-manager"]
   end
   subgraph L1["1 - Headless engine"]
     VIZ["WebGMEVisualizer (territory + flavor + DiagramEngine + router/layout)"]
@@ -46,6 +47,7 @@ flowchart TD
   APP -. "context-request" .- CW
   APP -. "context-request" .- OB
   APP -. "context-request" .- PM
+  APP -. "context-request" .- LM
   CANVAS --> VIZ
   VIZ --> FLAV
   VIZ --> CORE
@@ -57,7 +59,7 @@ flowchart TD
 | Layer | Packages | Responsibility |
 | --- | --- | --- |
 | 1. Headless engine | `@webgme-viz/visualizer`, `diagram-core`, `routing-core`, `svg-shapes`, `flavor-model`, `flavor-meta` | Loads nodes from the client (territory) and projects them into a scene with a **flavor**. Also handles selection, connections, routing, layout and actions. No DOM. |
-| 2. UI components | `diagram-canvas`, `toolbar`, `property-editor`, `create-widget`, `object-browser`, `project-manager` | Custom elements that render and edit. Each one can be used on its own via `wire*()`, or wired automatically inside `<gme-app>`. |
+| 2. UI components | `diagram-canvas`, `toolbar`, `property-editor`, `create-widget`, `object-browser`, `project-manager`, `library-manager` | Custom elements that render and edit. Each one can be used on its own via `wire*()`, or wired automatically inside `<gme-app>`. |
 | 3. App host | `@webgme-viz/app` | `<gme-app>` owns one WebGME session. It holds the client, the list of open editors, which editor is active, and a toolbar registry. It hands these to every component inside it. |
 | 4. Page | your code | Layout, login, URL routing, notifications and anything else app-specific. |
 
@@ -71,6 +73,8 @@ flowchart TD
 | Part Browser | `<gme-create-widget>` |
 | Property Editor panel | `<gme-property-editor>` |
 | Object Browser / tree | `<gme-object-browser>` |
+| Tree-browser library menu, AddOrUpdateLibraryDialog, MetaEditor library dropdown | `<gme-library-manager>` (library metamodels open in its read-only viewer popup) |
+| MetaEditor sheet tabs | MetaEditor flavor toolbar **Sheet** dropdown + **+ Sheet** / **Rename Sheet…** / **Delete Sheet** |
 | Header project navigator, ProjectsDialog, CreateProjectDialog, ProjectInfoDialog, BranchesDialog, ProjectRepositoryWidget, MergeDialog | `<gme-project-manager>` |
 | Header / toolbar | `<gme-toolbar>` + `ToolbarRegistry` + global function houses |
 | Layout manager | Plain HTML/CSS (`<gme-app>` uses `display: contents` and does not affect layout) |
@@ -85,7 +89,7 @@ Components do **not** look anything up through `window` globals. When a componen
 
 | Context key | Value | Requested by |
 | --- | --- | --- |
-| `GME_WORKSPACE_CONTEXT` | `GmeWorkspaceStore` | canvas, property editor, create widget, object browser, project manager |
+| `GME_WORKSPACE_CONTEXT` | `GmeWorkspaceStore` | canvas, property editor, create widget, object browser, project manager, library manager |
 | `GME_CLIENT_CONTEXT` | `GmeClientLike \| null` (live updates) | custom components that only need the client |
 | `GME_TOOLBAR_REGISTRY_CONTEXT` | `ToolbarRegistryLike` | toolbar, object browser (for its button) |
 
@@ -118,6 +122,7 @@ Subscribe with `app.workspace.subscribe(fn)`, or listen for the bubbling `gme-wo
 | `gme-object-select` | object browser | `{ nodeId }` | your page |
 | `gme-project-open` | project manager | `{ projectId, branchName, commitHash, readOnly, source }` | your page (e.g. URL routing); the workspace session is already updated |
 | `gme-project-change` / `gme-ref-change` / `gme-merge-complete` / `gme-project-export` | project manager | change details | your page |
+| `gme-library-change` / `gme-library-follow` | library manager | `{ type, name, newName? }` / `{ name, origin }` | your page (e.g. open the origin project) |
 | `gme-create-select` | create widget | item | your page |
 | `gme-property-change` | property editor | change | your page |
 | `gme-open-properties` / `gme-open-create-widget` | canvas, when no modal handler is registered | request | fallback hooks |
@@ -132,7 +137,7 @@ Subscribe with `app.workspace.subscribe(fn)`, or listen for the bubbling `gme-wo
 pnpm add @webgme-viz/app @webgme-viz/visualizer @webgme-viz/diagram-canvas \
          @webgme-viz/flavor-model @webgme-viz/toolbar \
          @webgme-viz/property-editor @webgme-viz/create-widget @webgme-viz/object-browser \
-         @webgme-viz/project-manager
+         @webgme-viz/project-manager @webgme-viz/library-manager
 ```
 
 Every UI component is optional except a canvas. Leave out the property editor, for example, and nothing else breaks.
@@ -148,6 +153,7 @@ import { definePropertyEditorElement } from '@webgme-viz/property-editor';
 import { defineCreateWidgetElement } from '@webgme-viz/create-widget';
 import { defineObjectBrowserElement } from '@webgme-viz/object-browser';
 import { defineProjectManagerElement } from '@webgme-viz/project-manager';
+import { defineLibraryManagerElement } from '@webgme-viz/library-manager';
 
 defineAppElement();
 defineDiagramCanvasElement();
@@ -156,6 +162,7 @@ definePropertyEditorElement();
 defineCreateWidgetElement();
 defineObjectBrowserElement();
 defineProjectManagerElement();
+defineLibraryManagerElement();
 ```
 
 Each `define*Element(tagName?)` call is idempotent and safe under SSR. You can pass a custom tag name if needed.
@@ -173,6 +180,7 @@ Put everything belonging to one WebGME session inside **one** `<gme-app>`. The e
     <gme-property-editor mode="panel" style="grid-area: props"></gme-property-editor>
     <gme-object-browser mode="popup"></gme-object-browser> <!-- opened via its toolbar button -->
     <gme-project-manager mode="popup"></gme-project-manager> <!-- "project · branch" toolbar button -->
+    <gme-library-manager mode="popup"></gme-library-manager> <!-- "Libraries (n)" toolbar button -->
   </gme-app>
 </body>
 ```
@@ -231,6 +239,7 @@ From this point everything else is wired automatically:
 - The **create widget** lists valid children of the active editor's container. In `panel` mode you can drag items onto the canvas. In `popup` mode it opens from the flavor's "Create…" action.
 - The **property editor** follows the active editor's selection, falling back to the active object. In `popup` mode it opens from the context menu's "Properties…".
 - The **object browser** adds a "Project Map" toolbar button. Double-clicking a node navigates to it.
+- The **library manager** adds a `Libraries (n)` toolbar button. Library concepts show up in the create widget, which has a library filter, and can be placed on MetaEditor sheets as read-only rule targets. Each library's own metamodel opens in a read-only viewer popup.
 - The **project manager** adds a `project · branch` toolbar button. With a live client (connector option (a)) it adapts the client's storage API automatically. Opening a project, branch or commit switches the same client in place, updates the workspace session, and makes the editors read-only while a commit is being viewed.
 
 ### Step 6 — Navigation
@@ -390,6 +399,7 @@ The packages cover modeling and editing. These classic WebGME features are **not
 | --- | --- |
 | Project / branch / commit selection, project creation, history, merge | Packaged as `<gme-project-manager>` ([UI Components Guide §5](UI_COMPONENTS_GUIDE.md#5-project-manager-webgme-vizproject-manager)). With a non-WebGME backend, implement `ProjectServiceLike` and set `manager.service`. |
 | Login / authentication | Handled by the webgme-engine server and session. The connector reuses the page's session. |
+| Libraries (add / update / rename / remove / view metamodel) | Packaged as `<gme-library-manager>` ([UI Components Guide §6](UI_COMPONENTS_GUIDE.md#6-library-manager-webgme-vizlibrary-manager)). |
 | Undo / redo | Not packaged. Wire the client's undo/redo into a global function house. Commit history is part of `<gme-project-manager>`. |
 | Plugin execution & results | Not packaged. The playground has a stub "Run Plugin" function house. |
 | Notifications / status / errors | Use `gme-workspace-change` (`status`, `errorMessage`) and a `badge` toolbar item. |
@@ -404,6 +414,6 @@ The packages cover modeling and editing. These classic WebGME features are **not
 [`apps/playground`](../apps/playground) assembles everything above in a single page:
 
 - [`index.html`](../apps/playground/index.html): grid layout wrapped in `<gme-app>`.
-- [`src/main.ts`](../apps/playground/src/main.ts): attaches the client (a mock), creates the visualizers, sets up global function houses (navigation, routing, search, plugins, selection, status), switches panel/popup modes, toggles Split View, and backs `<gme-project-manager>` with an `InMemoryProjectService` (demo projects, branches, tags, a simulated merge conflict and a "+ Remote Commit" button).
+- [`src/main.ts`](../apps/playground/src/main.ts): attaches the client (a mock), creates the visualizers, sets up global function houses (navigation, routing, search, plugins, selection, status), switches panel/popup modes, toggles Split View, gives the mock client the classic library API (a preloaded `SignalLib`, plus `PlantLib` addable from a server project, file, URL or seed) for `<gme-library-manager>`, and backs `<gme-project-manager>` with an `InMemoryProjectService` (demo projects, branches, tags, a simulated merge conflict and a "+ Remote Commit" button).
 
 Run it with `pnpm dev:playground`.

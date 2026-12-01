@@ -382,4 +382,65 @@ describe('@webgme-viz/adapter-webgme-classic', () => {
     expect(clicked).toEqual(['sim']);
     adapter.destroy();
   });
+
+  it('renders dropdown flavor actions via addDropDownButton and skips them without it', async () => {
+    const client = new MockClassicClient();
+    const picked: unknown[] = [];
+    const dropdowns: Array<{ items: ReadonlyArray<{ value: string }>; selectedValue?: string; selectFn: (v: string) => void }> = [];
+    const flavor = {
+      id: 'sheets',
+      scope: {
+        id: 's',
+        resolvePatterns: () => ({}),
+        project: () => ({ nodes: [], edges: [] }),
+        applyIntent: () => {},
+      },
+      capabilities: { allowRotation: false, connectToConnection: false, allowDragCopy: false, editableTabs: true },
+      actions: [
+        {
+          id: 'sheet',
+          label: 'Sheet',
+          surfaces: ['toolbar' as const],
+          toolbarOptions: () => [
+            { value: 'a', label: 'A' },
+            { value: 'b', label: 'B' },
+          ],
+          toolbarValue: () => 'a',
+          run: ({ payload }: { payload?: unknown }) => {
+            picked.push(payload);
+          },
+        },
+      ],
+    };
+    const withDropdown = new ClassicWebGmePanelAdapter({
+      client,
+      container: {},
+      toolbar: {
+        addButton: () => {},
+        addDropDownButton: (opts) => {
+          dropdowns.push(opts);
+        },
+      },
+      createCanvas: () => ({ attachVisualizer: vi.fn() }),
+      flavor,
+    });
+    expect(dropdowns).toHaveLength(1);
+    expect(dropdowns[0]!.items.map((i) => i.value)).toEqual(['a', 'b']);
+    expect(dropdowns[0]!.selectedValue).toBe('a');
+    dropdowns[0]!.selectFn('b');
+    await Promise.resolve();
+    expect(picked).toEqual(['b']);
+    withDropdown.destroy();
+
+    const buttons: string[] = [];
+    const without = new ClassicWebGmePanelAdapter({
+      client,
+      container: {},
+      toolbar: { addButton: (opts) => void buttons.push(opts.title) },
+      createCanvas: () => ({ attachVisualizer: vi.fn() }),
+      flavor,
+    });
+    expect(buttons).not.toContain('Sheet');
+    without.destroy();
+  });
 });
