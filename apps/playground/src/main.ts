@@ -61,6 +61,10 @@ import {
   type GmeToolbarElement,
 } from '@webgme-viz/toolbar';
 import {
+  defineInheritanceBrowserElement,
+  defineTreeElement,
+} from '@webgme-viz/tree';
+import {
   TERRITORY_EVENT_COMPLETE,
   TERRITORY_EVENT_LOAD,
   WebGMEVisualizer,
@@ -82,6 +86,8 @@ defineAppElement();
 defineDiagramCanvasElement();
 definePropertyEditorElement();
 definePartBrowserElement();
+defineTreeElement();
+defineInheritanceBrowserElement();
 defineObjectBrowserElement();
 defineToolbarElement();
 defineFooterElement();
@@ -761,8 +767,14 @@ class PlaygroundGmeClient implements GmeClientLike {
           if (mNode.isAbstract) keys.add('isAbstract');
           return Array.from(keys);
         },
-        getPointerNames: () => ['base'],
-        getPointerId: (k) => (k === 'base' ? (mNode.metaType ? `/meta/${mNode.metaType}` : '/meta/Component') : null),
+        getPointerNames: () => ['base', 'ref'],
+        getValidPointerNames: () => ['ref'],
+        getValidPointerTarget: (k) => (k === 'ref' ? ['/meta/Component'] : []),
+        getPointerId: (k) => {
+          if (k === 'base') return mNode.metaType ? `/meta/${mNode.metaType}` : '/meta/Component';
+          const ptrs = (mNode.data?.['pointers'] as Record<string, string | null> | undefined) ?? {};
+          return ptrs[k] ?? null;
+        },
         isAbstract: () => Boolean(mNode.isAbstract),
         isLibraryElement: () => mNode.metaType === 'ReadOnlyRef',
       };
@@ -1237,6 +1249,23 @@ class PlaygroundGmeClient implements GmeClientLike {
       d.mixins = d.mixins.filter((x) => x !== mixinId);
       this.notifyAll();
     }
+  }
+
+  setPointer(nodeId: string, name: string, targetId: string): void {
+    const mNode = this.modelNodes.find((n) => n.id === nodeId);
+    if (!mNode) return;
+    const data = (mNode.data ??= {});
+    const ptrs = ((data['pointers'] as Record<string, string | null> | undefined) ?? {});
+    ptrs[name] = targetId;
+    data['pointers'] = ptrs;
+    this.notifyAll();
+  }
+
+  delPointer(nodeId: string, name: string): void {
+    const mNode = this.modelNodes.find((n) => n.id === nodeId);
+    if (!mNode?.data?.['pointers']) return;
+    (mNode.data['pointers'] as Record<string, string | null>)[name] = null;
+    this.notifyAll();
   }
 
   setChildMeta(nodeId: string, childId: string, min = -1, max = -1): void {

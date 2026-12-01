@@ -15,6 +15,7 @@ import * as pluginRunner from '@webgme-viz/plugin-runner';
 import * as projectManager from '@webgme-viz/project-manager';
 import * as propertyEditor from '@webgme-viz/property-editor';
 import * as toolbar from '@webgme-viz/toolbar';
+import * as tree from '@webgme-viz/tree';
 import * as visualizer from '@webgme-viz/visualizer';
 
 /** The real webgme-engine browser Client (intentionally untyped: its API is what we verify). */
@@ -137,6 +138,7 @@ export const live = {
     projectManager,
     propertyEditor,
     toolbar,
+    tree,
     visualizer,
   },
   sleep,

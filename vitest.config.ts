@@ -11,6 +11,7 @@ export default defineConfig({
       '@webgme-viz/diagram-canvas': resolve(__dirname, 'packages/diagram-canvas/src/index.ts'),
       '@webgme-viz/property-editor': resolve(__dirname, 'packages/property-editor/src/index.ts'),
       '@webgme-viz/part-browser': resolve(__dirname, 'packages/part-browser/src/index.ts'),
+      '@webgme-viz/tree': resolve(__dirname, 'packages/tree/src/index.ts'),
       '@webgme-viz/object-browser': resolve(__dirname, 'packages/object-browser/src/index.ts'),
       '@webgme-viz/toolbar': resolve(__dirname, 'packages/toolbar/src/index.ts'),
       '@webgme-viz/project-manager': resolve(__dirname, 'packages/project-manager/src/index.ts'),

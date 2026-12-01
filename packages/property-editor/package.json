@@ -15,6 +15,7 @@
     }
   },
   "dependencies": {
+    "@webgme-viz/tree": "workspace:*",
     "@webgme-viz/visualizer": "workspace:*"
   },
   "scripts": {

@@ -136,7 +136,7 @@ Subscribe with `app.workspace.subscribe(fn)`, or listen for the bubbling `gme-wo
 ```bash
 pnpm add @webgme-viz/app @webgme-viz/visualizer @webgme-viz/diagram-canvas \
          @webgme-viz/flavor-model @webgme-viz/toolbar \
-         @webgme-viz/property-editor @webgme-viz/part-browser @webgme-viz/object-browser \
+         @webgme-viz/property-editor @webgme-viz/part-browser @webgme-viz/tree @webgme-viz/object-browser \
          @webgme-viz/project-manager @webgme-viz/library-manager
 ```
 
@@ -151,6 +151,7 @@ import { defineDiagramCanvasElement, type GmeDiagramCanvasElement } from '@webgm
 import { defineToolbarElement } from '@webgme-viz/toolbar';
 import { definePropertyEditorElement } from '@webgme-viz/property-editor';
 import { definePartBrowserElement } from '@webgme-viz/part-browser';
+import { defineTreeElement } from '@webgme-viz/tree';
 import { defineObjectBrowserElement } from '@webgme-viz/object-browser';
 import { defineProjectManagerElement } from '@webgme-viz/project-manager';
 import { defineLibraryManagerElement } from '@webgme-viz/library-manager';
@@ -160,6 +161,7 @@ defineDiagramCanvasElement();
 defineToolbarElement();
 definePropertyEditorElement();
 definePartBrowserElement();
+defineTreeElement();
 defineObjectBrowserElement();
 defineProjectManagerElement();
 defineLibraryManagerElement();
@@ -179,6 +181,7 @@ Put everything belonging to one WebGME session inside **one** `<gme-app>`. The e
     <gme-diagram-canvas id="main-editor" style="grid-area: main"></gme-diagram-canvas>
     <gme-property-editor mode="panel" style="grid-area: props"></gme-property-editor>
     <gme-object-browser mode="popup"></gme-object-browser> <!-- opened via its toolbar button -->
+    <gme-tree flavor="inheritance-browser" mode="popup"></gme-tree> <!-- "Inheritance" toolbar button -->
     <gme-project-manager mode="popup"></gme-project-manager> <!-- "project · branch" toolbar button -->
     <gme-library-manager mode="popup"></gme-library-manager> <!-- "Libraries (n)" toolbar button -->
   </gme-app>

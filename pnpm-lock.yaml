@@ -67,6 +67,9 @@ importers:
       '@webgme-viz/toolbar':
         specifier: workspace:*
         version: link:../../packages/toolbar
+      '@webgme-viz/tree':
+        specifier: workspace:*
+        version: link:../../packages/tree
       '@webgme-viz/visualizer':
         specifier: workspace:*
         version: link:../../packages/visualizer
@@ -127,6 +130,9 @@ importers:
       '@webgme-viz/toolbar':
         specifier: workspace:*
         version: link:../../packages/toolbar
+      '@webgme-viz/tree':
+        specifier: workspace:*
+        version: link:../../packages/tree
       '@webgme-viz/visualizer':
         specifier: workspace:*
         version: link:../../packages/visualizer
@@ -219,9 +225,9 @@ importers:
 
   packages/object-browser:
     dependencies:
-      '@webgme-viz/diagram-core':
+      '@webgme-viz/tree':
         specifier: workspace:*
-        version: link:../diagram-core
+        version: link:../tree
       '@webgme-viz/visualizer':
         specifier: workspace:*
         version: link:../visualizer
@@ -252,6 +258,9 @@ importers:
 
   packages/property-editor:
     dependencies:
+      '@webgme-viz/tree':
+        specifier: workspace:*
+        version: link:../tree
       '@webgme-viz/visualizer':
         specifier: workspace:*
         version: link:../visualizer
@@ -276,6 +285,15 @@ importers:
 
   packages/toolbar:
     dependencies:
+      '@webgme-viz/visualizer':
+        specifier: workspace:*
+        version: link:../visualizer
+
+  packages/tree:
+    dependencies:
+      '@webgme-viz/diagram-core':
+        specifier: workspace:*
+        version: link:../diagram-core
       '@webgme-viz/visualizer':
         specifier: workspace:*
         version: link:../visualizer

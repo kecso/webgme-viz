@@ -44,7 +44,10 @@ export interface GmeNodeLike {
   getOwnRegistry?(name: string): unknown;
   getOwnRegistryNames?(): string[];
   getPointerId?(name: string): string | null;
+  getOwnPointerId?(name: string): string | null;
   getPointerNames?(): string[];
+  getOwnPointerNames?(): string[];
+  getValidPointerNames?(): string[];
   getSetNames?(): string[];
   getMemberIds?(setName: string): string[];
   getMemberRegistry?(setName: string, memberId: string, regName: string): unknown;
@@ -60,6 +63,8 @@ export interface GmeNodeLike {
    */
   getValidChildrenTypesDetailed?(aspect?: string | null, noFilter?: boolean): Record<string, boolean>;
   getValidPointerTarget?(pointerName: string): string[];
+  /** Direct subtype/instance paths of this node in the inheritance hierarchy (`webgme-engine`). */
+  getInstancePaths?(): string[];
   getValidAttributeNames?(): string[];
   getOwnValidAttributeNames?(): string[];
   getAttributeMeta?(name: string): Record<string, unknown> | undefined;
@@ -75,6 +80,9 @@ export interface GmeNodeLike {
   isAbstract?(): boolean;
   isMetaNode?(): boolean;
   isTypeOf?(metaId: string): boolean;
+  isInstanceOf?(baseId: string): boolean;
+  /** Returns true when this node is a valid target of `sourcePath`'s pointer `pointerName`. */
+  isValidTargetOf?(sourcePath: string, pointerName: string): boolean;
   isLibraryRoot?(): boolean;
   isLibraryElement?(): boolean;
   /** Library namespace (`''` for project nodes, `'lib'` / `'lib.nested'` for library nodes) */

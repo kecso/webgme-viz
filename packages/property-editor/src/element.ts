@@ -1,4 +1,10 @@
 import {
+  defineTreeElement,
+  POINTER_TARGET_FLAVOR_ID,
+  type GmeTreeElement,
+  type PointerTargetConfig,
+} from '@webgme-viz/tree';
+import {
   GME_WORKSPACE_CONTEXT,
   requestContext,
   type GmeClientLike,
@@ -61,12 +67,14 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
   private followSelection = true;
   private fallbackToActiveObject = true;
   private isOpen = false;
+  private pointerPickerOpen = false;
   private popupResolve: (() => void) | null = null;
   private inlineErrors = new Map<string, string>();
   private keydownHandler: ((ev: KeyboardEvent) => void) | null = null;
 
   private readonly containerEl: HTMLDivElement;
   private readonly panelEl: HTMLDivElement;
+  private readonly pointerPickerEl: GmeTreeElement<PointerTargetConfig, any>;
 
   constructor() {
     super();
@@ -323,6 +331,35 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
           text-overflow: ellipsis;
           white-space: nowrap;
           color: #334155;
+          flex: 1;
+          min-width: 0;
+        }
+        .pe-ptr-actions {
+          display: flex;
+          align-items: center;
+          gap: 4px;
+          flex-shrink: 0;
+        }
+        .pe-ptr-pick {
+          border: 1px solid #cbd5e1;
+          background: #ffffff;
+          color: #1d4ed8;
+          border-radius: 4px;
+          height: 22px;
+          padding: 0 6px;
+          font-size: 10px;
+          font-weight: 600;
+          cursor: pointer;
+          white-space: nowrap;
+        }
+        .pe-ptr-pick:hover {
+          background: #eff6ff;
+          border-color: #93c5fd;
+        }
+        .pe-ptr-picker {
+          position: fixed;
+          inset: 0;
+          z-index: 90;
         }
         .pe-ptr-clear,
         .pe-reset-btn {
@@ -370,10 +407,16 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
       <div class="pe-backdrop">
         <div class="pe-panel" role="region" aria-label="Property Editor"></div>
       </div>
+      <gme-tree class="pe-ptr-picker" mode="popup" flavor="pointer-target" auto-wire="false"></gme-tree>
     `;
 
+    defineTreeElement();
     this.containerEl = shadow.querySelector('.pe-backdrop')!;
     this.panelEl = shadow.querySelector('.pe-panel')!;
+    this.pointerPickerEl = shadow.querySelector('.pe-ptr-picker') as GmeTreeElement<
+      PointerTargetConfig,
+      any
+    >;
 
     this.containerEl.addEventListener('click', (ev) => {
       if (this._mode === 'popup' && ev.target === this.containerEl) {
@@ -559,6 +602,16 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
         ...(this._config.readOnlyKeys ?? []),
         ...(this.popupConfigOverride?.readOnlyKeys ?? []),
       ],
+      readOnlyPointers: [
+        ...(flavorCfg.readOnlyPointers ?? []),
+        ...(this._config.readOnlyPointers ?? []),
+        ...(this.popupConfigOverride?.readOnlyPointers ?? []),
+      ],
+      pointerPicker: {
+        ...(flavorCfg.pointerPicker ?? {}),
+        ...(this._config.pointerPicker ?? {}),
+        ...(this.popupConfigOverride?.pointerPicker ?? {}),
+      },
     };
     if (this._groups && !this.popupConfigOverride?.groups) {
       return { ...merged, groups: this._groups };
@@ -665,7 +718,7 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
 
     if (this.keydownHandler) window.removeEventListener('keydown', this.keydownHandler);
     this.keydownHandler = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape' && this.isOpen) {
+      if (ev.key === 'Escape' && this.isOpen && !this.pointerPickerOpen) {
         ev.preventDefault();
         this.close();
       }
@@ -679,6 +732,8 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
 
   close(): void {
     if (!this.isOpen) return;
+    this.pointerPickerEl.close();
+    this.pointerPickerOpen = false;
     if (this.shadowRoot?.activeElement instanceof HTMLElement) {
       this.shadowRoot.activeElement.blur();
     }
@@ -816,7 +871,7 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
             body.appendChild(sg);
             lastSubGroup = item.subGroup;
           }
-          body.appendChild(this.renderRow(item, inspection.nodeIds));
+          body.appendChild(this.renderRow(item, inspection.nodeIds, effectiveCfg));
         }
       }
     }
@@ -832,6 +887,43 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
       updateBtn.addEventListener('click', () => this.close());
       footer.appendChild(updateBtn);
       this.panelEl.appendChild(footer);
+    }
+  }
+
+  private async openPointerPicker(
+    item: PropertyItem,
+    nodeIds: readonly string[],
+    effectiveCfg: PropertyEditorConfig,
+  ): Promise<void> {
+    if (!this.client || item.readOnly) return;
+    const pickerCfg = effectiveCfg.pointerPicker ?? {};
+    this.pointerPickerEl.setClient(this.client);
+    const currentTargetId = item.isCommon && typeof item.value === 'string' ? item.value : null;
+    this.pointerPickerOpen = true;
+    let result: { confirmed: boolean; nodeId: string | null };
+    try {
+      result = await this.pointerPickerEl.openPicker({
+        flavor: POINTER_TARGET_FLAVOR_ID,
+        title: `Select target for '${item.name}'`,
+        initialSelectedId: currentTargetId,
+        allowClear: true,
+        confirmLabel: 'Set Pointer',
+        clearLabel: 'Clear Pointer',
+        config: {
+          sourceNodeIds: nodeIds,
+          pointerName: item.name,
+          currentTargetId,
+          rootId: pickerCfg.rootId,
+          hideConnections: pickerCfg.hideConnections,
+          maxDepth: pickerCfg.maxDepth,
+          showInvalidNodes: pickerCfg.showInvalidNodes,
+        },
+      });
+    } finally {
+      this.pointerPickerOpen = false;
+    }
+    if (result.confirmed) {
+      this.commitChange(item, nodeIds, result.nodeId);
     }
   }
 
@@ -854,7 +946,11 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
     this.render();
   }
 
-  private renderRow(item: PropertyItem, nodeIds: readonly string[]): HTMLDivElement {
+  private renderRow(
+    item: PropertyItem,
+    nodeIds: readonly string[],
+    effectiveCfg: PropertyEditorConfig,
+  ): HTMLDivElement {
     const row = document.createElement('div');
     row.className = 'pe-row';
 
@@ -940,14 +1036,32 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
         label.style.color = '#94a3b8';
       }
       ptrRow.appendChild(label);
-      if (!item.readOnly && item.value) {
-        const clearBtn = document.createElement('button');
-        clearBtn.type = 'button';
-        clearBtn.className = 'pe-ptr-clear';
-        clearBtn.title = `Clear pointer '${item.name}'`;
-        clearBtn.textContent = '×';
-        clearBtn.addEventListener('click', () => this.commitChange(item, nodeIds, null));
-        ptrRow.appendChild(clearBtn);
+
+      const pickerEnabled = effectiveCfg.pointerPicker?.enabled !== false;
+      if (!item.readOnly && (pickerEnabled || Boolean(item.value))) {
+        const ptrActions = document.createElement('div');
+        ptrActions.className = 'pe-ptr-actions';
+        if (pickerEnabled) {
+          const pickBtn = document.createElement('button');
+          pickBtn.type = 'button';
+          pickBtn.className = 'pe-ptr-pick';
+          pickBtn.title = `Select target node for pointer '${item.name}'`;
+          pickBtn.textContent = 'Select...';
+          pickBtn.addEventListener('click', () => {
+            void this.openPointerPicker(item, nodeIds, effectiveCfg);
+          });
+          ptrActions.appendChild(pickBtn);
+        }
+        if (item.value) {
+          const clearBtn = document.createElement('button');
+          clearBtn.type = 'button';
+          clearBtn.className = 'pe-ptr-clear';
+          clearBtn.title = `Clear pointer '${item.name}'`;
+          clearBtn.textContent = '×';
+          clearBtn.addEventListener('click', () => this.commitChange(item, nodeIds, null));
+          ptrActions.appendChild(clearBtn);
+        }
+        ptrRow.appendChild(ptrActions);
       }
       ctrlWrap.appendChild(ptrRow);
     } else if (item.multiline) {

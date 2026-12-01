@@ -1,4 +1,8 @@
 import {
+  hasExplicitPointerRule,
+  isValidPointerTargetNode,
+} from '@webgme-viz/tree';
+import {
   ALL_PROPERTY_GROUPS,
   createPropertiesAction,
   type CreatePropertiesActionOptions,
@@ -7,6 +11,7 @@ import {
   type PropertyEditorConfig,
   type PropertyEditorMode,
   type PropertyGroup,
+  type PropertyPointerPickerConfig,
 } from '@webgme-viz/visualizer';
 
 export {
@@ -16,6 +21,7 @@ export {
   type PropertyEditorConfig,
   type PropertyEditorMode,
   type PropertyGroup,
+  type PropertyPointerPickerConfig,
 };
 
 export type PropertyValueType =
@@ -252,6 +258,46 @@ function resolveAttributeValueType(meta: Record<string, unknown> | undefined, va
   return 'string';
 }
 
+function isOwnPointer(node: GmeNodeLike, ptrName: string): boolean {
+  if (node.getOwnPointerNames) {
+    return node.getOwnPointerNames().includes(ptrName);
+  }
+  if (node.getOwnPointerId) {
+    return node.getOwnPointerId(ptrName) !== undefined;
+  }
+  return true;
+}
+
+function getPointerNamesForNode(node: GmeNodeLike): Set<string> {
+  const set = new Set<string>();
+  for (const name of node.getPointerNames?.() ?? []) set.add(name);
+  for (const name of node.getValidPointerNames?.() ?? []) set.add(name);
+  if (node.getBaseId?.() !== null && node.getBaseId?.() !== undefined) {
+    set.add('base');
+  }
+  return set;
+}
+
+/**
+ * Determines whether a pointer is read-only (visualized only) in the Property Editor.
+ *
+ * By default, `'base'` is read-only (visualized only) unless `config.allowBasePointerEdit`
+ * is explicitly set to `true`. Additional pointer names can be locked via
+ * `config.readOnlyPointers` or `config.readOnlyKeys`.
+ */
+export function isPointerReadOnly(
+  pointerName: string,
+  config: PropertyEditorConfig = {},
+  nodeReadOnly = false,
+): boolean {
+  if (nodeReadOnly) return true;
+  if (pointerName === 'base' && config.allowBasePointerEdit !== true) return true;
+  const readOnlyPointers = new Set(config.readOnlyPointers ?? []);
+  if (readOnlyPointers.has(pointerName)) return true;
+  const readOnlyKeys = new Set(config.readOnlyKeys ?? []);
+  return isKeyListed(readOnlyKeys, 'pointers', pointerName);
+}
+
 /**
  * Inspects one or more WebGME nodes and computes the configurable 4-group Property Editor
  * model (`Attributes`, `Pointers`, `Meta`, `Preferences`), supporting tab/subgroup/key
@@ -345,17 +391,22 @@ export function inspectNodeProperties(
 
   // 2. Pointers (intersection across selected nodes)
   if (activeGroups.has('pointers')) {
-    const ptrSets = nodes.map((n) => new Set(n.getPointerNames?.() ?? []));
-    const firstPtrs = Array.from(ptrSets[0] ?? []).sort((a, b) => a.localeCompare(b));
+    const ptrSets = nodes.map((n) => getPointerNamesForNode(n));
+    const firstPtrs = Array.from(ptrSets[0] ?? []).sort((a, b) =>
+      a === 'base' ? -1 : b === 'base' ? 1 : a.localeCompare(b),
+    );
     const commonPtrs = firstPtrs.filter((p) => ptrSets.every((s) => s.has(p)));
 
     for (const ptrName of commonPtrs) {
       if (isKeyListed(hiddenKeys, 'pointers', ptrName)) continue;
-      const targets = nodes.map((n) => n.getPointerId?.(ptrName) ?? null);
+      const targets = nodes.map(
+        (n) => n.getPointerId?.(ptrName) ?? (ptrName === 'base' ? (n.getBaseId?.() ?? null) : null),
+      );
       const isCommon = targets.every((t) => t === targets[0]);
       const targetId = isCommon ? targets[0] : undefined;
       const targetNode = typeof targetId === 'string' ? client.getNode(targetId) : null;
       const targetName = targetNode ? String(targetNode.getAttribute('name') ?? targetId) : undefined;
+      const anyOwn = nodes.some((n) => isOwnPointer(n, ptrName));
 
       groups.pointers.push({
         key: `pointers.${ptrName}`,
@@ -364,8 +415,8 @@ export function inspectNodeProperties(
         value: targetId ?? null,
         valueType: 'pointer',
         isCommon,
-        isInherited: false,
-        readOnly: allReadOnly || ptrName === 'base' || isKeyListed(readOnlyKeys, 'pointers', ptrName),
+        isInherited: !anyOwn,
+        readOnly: isPointerReadOnly(ptrName, options, allReadOnly),
         targetName,
       });
     }
@@ -508,6 +559,20 @@ export function applyPropertyChange(
     return { ok: false, error: check.error };
   }
 
+  if (item.group === 'pointers' && check.value !== null) {
+    const targetId = String(check.value);
+    if (
+      client.getNode(targetId) &&
+      hasExplicitPointerRule(client, nodeIds, item.name, targetId) &&
+      !isValidPointerTargetNode(client, nodeIds, item.name, targetId)
+    ) {
+      return {
+        ok: false,
+        error: `'${targetId}' is not a valid target for pointer '${item.name}'.`,
+      };
+    }
+  }
+
   const msg = `Set ${item.group}.${item.name}`;
   client.startTransaction?.(msg);
   try {
@@ -517,7 +582,15 @@ export function applyPropertyChange(
       } else if (item.group === 'meta' || item.group === 'preferences') {
         client.setRegistry?.(id, item.name, check.value);
       } else if (item.group === 'pointers') {
-        if (check.value === null) {
+        if (item.name === 'base') {
+          if (check.value === null) {
+            if (client.delBase) client.delBase(id, msg);
+            else client.delPointer?.(id, 'base', msg);
+          } else {
+            if (client.setBase) client.setBase(id, String(check.value), msg);
+            else client.setPointer?.(id, 'base', String(check.value), msg);
+          }
+        } else if (check.value === null) {
           client.delPointer?.(id, item.name);
         } else {
           client.setPointer?.(id, item.name, String(check.value));
@@ -553,7 +626,11 @@ export function resetPropertyValue(
       } else if (item.group === 'meta' || item.group === 'preferences') {
         client.delRegistry?.(id, item.name);
       } else if (item.group === 'pointers') {
-        client.delPointer?.(id, item.name);
+        if (item.name === 'base' && client.delBase) {
+          client.delBase(id, msg);
+        } else {
+          client.delPointer?.(id, item.name);
+        }
       }
     }
   } finally {

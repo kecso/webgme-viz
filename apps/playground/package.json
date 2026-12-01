@@ -23,6 +23,7 @@
     "@webgme-viz/routing-core": "workspace:*",
     "@webgme-viz/svg-shapes": "workspace:*",
     "@webgme-viz/toolbar": "workspace:*",
+    "@webgme-viz/tree": "workspace:*",
     "@webgme-viz/visualizer": "workspace:*"
   }
 }

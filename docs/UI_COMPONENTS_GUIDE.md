@@ -13,12 +13,14 @@ Site builders can pick and choose only the packages they need—with **zero hard
 | --- | --- | --- | --- |
 | `@webgme-viz/app` | `<gme-app>` | W3C `context-request` provider (`GmeWorkspaceStore`), `createStaticClientConnector()`, `createWebGmeBrowserConnector()` | Transparent `display: contents` host (multi-app safe) |
 | `@webgme-viz/diagram-canvas` | `<gme-diagram-canvas>` | Auto-wires to `<gme-app>`, or imperative `attachVisualizer()` / `registerModalHandler()` | Inplace SVG editor (multi-instance safe) |
-| `@webgme-viz/property-editor` | `<gme-property-editor>` | Auto-wires to `<gme-app>`, or imperative `wirePropertyEditor()` | `panel` \| `popup` |
+| `@webgme-viz/property-editor` | `<gme-property-editor>` | Auto-wires to `<gme-app>`, or imperative `wirePropertyEditor()` (embeds `<gme-tree flavor="pointer-target">` for pointer target selection) | `panel` \| `popup` |
 | `@webgme-viz/part-browser` | `<gme-part-browser>` | Auto-wires to `<gme-app>`, or imperative `wirePartBrowser()` | `panel` \| `popup` |
-| `@webgme-viz/object-browser` | `<gme-object-browser>` | Auto-wires to `<gme-app>` (incl. toolbar button), or imperative `wireObjectBrowser()` | `panel` \| `popup` |
-| `@webgme-viz/toolbar` | `<gme-toolbar>` | Auto-wires to `<gme-app>` isolated registry, or imperative `wireToolbar()` / `createMultiEditorToolbarCoordinator()` | `inplace` \| `popup` |
+| `@webgme-viz/tree` | `<gme-tree>`, `<gme-inheritance-browser>` | Auto-wires to `<gme-app>` (incl. flavor toolbar button), or imperative `wireTree()` | `panel` \| `popup` |
+| `@webgme-viz/object-browser` | `<gme-object-browser>` | Specialization of `<gme-tree flavor="object-browser">`; auto-wires to `<gme-app>`, or imperative `wireObjectBrowser()` | `panel` \| `popup` |
+| `@webgme-viz/toolbar` | `<gme-toolbar>`, `<gme-footer>` | Auto-wires to `<gme-app>` isolated registry, or imperative `wireToolbar()` / `wireFooter()` / `createMultiEditorToolbarCoordinator()` | `inplace` \| `popup` |
 | `@webgme-viz/library-manager` | `<gme-library-manager>` | Auto-wires to `<gme-app>` (workspace client, read-only follow, `Libraries (n)` toolbar button), or imperative `wireLibraryManager()` | `panel` \| `popup` |
 | `@webgme-viz/project-manager` | `<gme-project-manager>` | Auto-wires to `<gme-app>` (workspace client, session sync, `project · branch` toolbar button), or imperative `wireProjectManager()` | `panel` \| `popup` |
+| `@webgme-viz/plugin-runner` | `<gme-plugin-runner>` | Auto-wires to `<gme-app>` (toolbar button + validPlugins manager), or imperative `wirePluginRunner()` | `panel` \| `popup` |
 
 ---
 
@@ -34,6 +36,7 @@ Wrap any layout in `<gme-app>` (`display: contents`, so existing CSS Grid/Flex t
   <gme-diagram-canvas id="meta-pane"></gme-diagram-canvas>
   <gme-property-editor mode="popup"></gme-property-editor>
   <gme-object-browser mode="popup"></gme-object-browser>
+  <gme-tree flavor="inheritance-browser" mode="popup"></gme-tree>
 </gme-app>
 ```
 
@@ -46,7 +49,7 @@ app.client = gmeClient;
 app.connector = createWebGmeBrowserConnector();
 ```
 
-- **Zero boilerplate**: Descendants auto-discover the nearest ancestor `<gme-app>` (even if ES modules upgrade in arbitrary order), subscribe to active-editor switches, propagate modal handlers across all canvases, and auto-register the Object Browser toolbar button.
+- **Zero boilerplate**: Descendants auto-discover the nearest ancestor `<gme-app>` (even if ES modules upgrade in arbitrary order), subscribe to active-editor switches, propagate modal handlers across all canvases, and auto-register toolbar buttons.
 - **Multi-editor & multi-app safe**: Clicking between multiple `<gme-diagram-canvas>` editors inside `<gme-app>` automatically switches the active editor for Toolbar, Part Browser, and Property Editor; placing two `<gme-app>` trees on the same page keeps each subtree's client, editors, and toolbar completely isolated.
 - **Opt-out**: Set `auto-wire="false"` on any child element (or use outside `<gme-app>`) to control wiring manually with `wire*()`.
 
@@ -54,15 +57,23 @@ app.connector = createWebGmeBrowserConnector();
 
 ## 1. Property Editor (`@webgme-viz/property-editor`)
 
-Inspects and edits WebGME `Attributes`, `Pointers`, `Meta`, and `Preferences` (Basic, Color, Line, Icon) with type validation, inherited-vs-own reset controls, and read-only enforcement.
+Inspects and edits WebGME `Attributes`, `Pointers`, `Meta`, and `Preferences` (Basic, Color, Line, Icon) with type validation, inherited-vs-own reset controls, tree-based pointer target selection, and read-only enforcement.
 
 - **Modes**: `mode="panel"` (docked sidebar widget) or `mode="popup"` (modal form with an **Update** button).
+- **Pointer target tree picker & `base` pointer configurability**:
+  - Editable pointers render a **Select...** button that opens an embedded `<gme-tree flavor="pointer-target">` modal filtering/validating candidate targets against WebGME META pointer rules (`isValidTargetOf`, `getValidPointerTarget`, or `getJsonMeta().pointers`).
+  - By default, the **`base`** pointer is **visualized only** (shows its target name and path, with no Select/Clear controls and edits rejected). Set `allowBasePointerEdit: true` in `PropertyEditorConfig` to opt in to changing `base` via the Property Editor (routes through `client.setBase` / `client.delBase` with cycle protection).
+  - Lock any additional pointers to visualize-only via `readOnlyPointers` (e.g. `readOnlyPointers: ['src', 'dst']`) or `readOnlyKeys`.
+  - Configure the picker tree via `pointerPicker: { enabled, rootId, hideConnections, maxDepth, showInvalidNodes }`.
 - **Flavor & Integrator Configuration (`PropertyEditorConfig`)**:
   - `groups`: Explicit whitelist of visible tabs (`'attributes' | 'pointers' | 'meta' | 'preferences'`).
   - `hiddenGroups`: Blacklist entire tabs (for example, `createModelEditorFlavor()` defaults to `{ hiddenGroups: ['meta'] }`).
   - `hiddenSubGroups`: Blacklist preference subgroups (`'Basic' | 'Color' | 'Line' | 'Icon'`).
   - `hiddenKeys`: Blacklist specific keys by short name (`'DisplayFormat'`) or qualified `group.name` (`'preferences.boxDecoration'`).
   - `readOnlyKeys`: Force specific keys read-only without locking the entire node.
+  - `allowBasePointerEdit`: Allow editing/clearing `'base'` (default `false` — visualized only).
+  - `readOnlyPointers`: Additional pointer names to visualize read-only.
+  - `pointerPicker`: Options for the embedded pointer-target `<gme-tree>` selector.
   - `showHidden`: Include attributes marked `hidden: true` in meta schema (default `false`).
 - **Self-contained wiring (`wirePropertyEditor`)**: Registers itself as the `'property-editor'` modal handler on one or more `<gme-diagram-canvas>` editor instances (auto-reconnecting to whichever canvas invoked `Properties...`).
 
@@ -73,7 +84,12 @@ const props = wirePropertyEditor({
   mode: 'popup', // or 'panel'
   visualizer,
   canvases: [modelCanvas, metaCanvas],
-  config: { hiddenSubGroups: ['Icon'] },
+  config: {
+    hiddenSubGroups: ['Icon'],
+    allowBasePointerEdit: false, // default: visualize `base` only
+    readOnlyPointers: ['src', 'dst'],
+    pointerPicker: { showInvalidNodes: false },
+  },
 });
 ```
 
@@ -106,24 +122,39 @@ const partBrowser = wirePartBrowser({
 
 ---
 
-## 3. Object Browser / Project Map (`@webgme-viz/object-browser`)
+## 3. Generic Tree Component (`@webgme-viz/tree`) & Object Browser (`@webgme-viz/object-browser`)
 
-Hierarchical tree view of the WebGME containment hierarchy with live search (preserving ancestor paths to matching leaves), expand/collapse state, click-to-select, double-click navigation (`gme-object-open`), and drag-and-drop.
+`@webgme-viz/tree` provides a single generic, flavor-based tree Web Component (`<gme-tree>`) with live search (preserving ancestor paths to matches), Expand/Collapse All controls, badges/subtitles, DnD support, `panel`/`popup` modes, and a Promise-based `openPicker()` workflow:
 
-- **Modes**: `mode="panel"` (docked tree) or `mode="popup"` (opened from its toolbar button rather than canvas context menus).
-- **Configuration (`ObjectBrowserConfig`)**: `rootId` (default `''`), `hideConnections`, `hiddenIds`, `hiddenMetaTypes`, `maxDepth`, `showCounts`.
-- **Self-contained wiring (`wireObjectBrowser`)**: Optionally registers its own `'Project Map'` button into any `ToolbarRegistryLike` without hard-depending on `@webgme-viz/toolbar`.
+- **Built-in Flavors**:
+  1. **`object-browser`** (`createObjectBrowserFlavor()`): WebGME containment hierarchy / context navigator (`getChildrenIds`, click-to-select, double-click `gme-tree-open`, drag-and-drop). `<gme-object-browser>` in `@webgme-viz/object-browser` is a backwards-compatible specialization of `<gme-tree flavor="object-browser">`.
+  2. **`inheritance-browser`** (`createInheritanceBrowserFlavor()`, also available as `<gme-inheritance-browser>`): WebGME inheritance hierarchy (`getBaseId` & `getInstancePaths`), showing FCO → META concepts → subtypes → instances with `META` / `Abstract` / `Lib` badges, containment location subtitles, and `metaOnly` / `hideConnections` / `hideLibraries` / `rootId` filters.
+  3. **`pointer-target`** (`createPointerTargetFlavor()`): Containment tree tailored for picking valid WebGME pointer targets (embedded inside `<gme-property-editor>`). Validates targets via `isValidTargetOf` / `getValidPointerTarget` / `getJsonMeta().pointers`, highlights the current target, keeps non-selectable ancestor containers navigable, and prunes dead branches by default (`showInvalidNodes: false`).
+  4. **Custom Flavors**: Pass any custom `TreeFlavor` object to `treeEl.flavor = myFlavor` or `wireTree({ flavor: myFlavor })`.
+
+```html
+<!-- Object Browser (Containment / Project Map) -->
+<gme-object-browser mode="popup"></gme-object-browser>
+
+<!-- Inheritance Browser -->
+<gme-tree flavor="inheritance-browser" mode="popup"></gme-tree>
+<!-- or shorthand: <gme-inheritance-browser mode="popup"></gme-inheritance-browser> -->
+```
 
 ```ts
-import { wireObjectBrowser } from '@webgme-viz/object-browser';
+import { wireTree } from '@webgme-viz/tree';
 
-const projectMap = wireObjectBrowser({
+const inheritanceTree = wireTree({
   mode: 'popup',
+  flavor: 'inheritance-browser',
+  config: { metaOnly: false, hideLibraries: false },
   visualizer,
-  toolbarRegistry, // optional — auto-adds 'Project Map' toolbar button
+  toolbarRegistry, // optional — auto-adds 'Inheritance' toolbar button
   onOpenNode: (nodeId) => navigateTo(nodeId),
 });
 ```
+
+For legacy/dedicated Project Map usage, `wireObjectBrowser()` in `@webgme-viz/object-browser` continues to work identically.
 
 ---
 

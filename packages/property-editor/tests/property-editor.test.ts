@@ -11,6 +11,7 @@ import {
   applyPropertyChange,
   createPropertiesAction,
   inspectNodeProperties,
+  isPointerReadOnly,
   resetPropertyValue,
   resolveEffectivePropertyGroups,
   wirePropertyEditor,
@@ -32,12 +33,16 @@ interface MockPropNode {
   registry: Record<string, unknown>;
   ownRegistry?: Record<string, unknown>;
   pointers: Record<string, string | null>;
+  ownPointers?: string[];
+  validPointerNames?: string[];
+  validPointerTargets?: Record<string, string[]>;
 }
 
 class MockPropClient implements GmeClientLike {
   public nodes = new Map<string, MockPropNode>();
   public projectReadOnly = false;
   public txLog: string[] = [];
+  public baseCalls: string[] = [];
 
   put(n: MockPropNode): void {
     this.nodes.set(n.id, n);
@@ -82,6 +87,11 @@ class MockPropClient implements GmeClientLike {
       getOwnRegistry: d.ownRegistry ? (k) => d.ownRegistry![k] : undefined,
       getOwnRegistryNames: d.ownRegistry ? () => Object.keys(d.ownRegistry!) : undefined,
       getPointerNames: () => Object.keys(d.pointers),
+      getOwnPointerNames: d.ownPointers ? () => d.ownPointers! : undefined,
+      getValidPointerNames: d.validPointerNames ? () => d.validPointerNames! : undefined,
+      getValidPointerTarget: d.validPointerTargets
+        ? (ptr) => d.validPointerTargets![ptr] ?? []
+        : undefined,
       getPointerId: (k) => d.pointers[k] ?? null,
       isMetaNode: () => Boolean(d.isMeta),
       isAbstract: () => Boolean(d.isAbstract),
@@ -125,6 +135,24 @@ class MockPropClient implements GmeClientLike {
   delPointer(id: string, name: string): void {
     const d = this.nodes.get(id);
     if (d) d.pointers[name] = null;
+  }
+
+  setBase(id: string, baseId: string): void {
+    const d = this.nodes.get(id);
+    if (d) {
+      d.baseId = baseId;
+      d.pointers['base'] = baseId;
+      this.baseCalls.push(`setBase:${id}->${baseId}`);
+    }
+  }
+
+  delBase(id: string): void {
+    const d = this.nodes.get(id);
+    if (d) {
+      d.baseId = null;
+      d.pointers['base'] = null;
+      this.baseCalls.push(`delBase:${id}`);
+    }
   }
 }
 
@@ -495,5 +523,68 @@ describe('@webgme-viz/visualizer: Property Editor Core (Attributes, Pointers, Me
     wired.dispose();
     expect(el.close).toHaveBeenCalled();
     expect(el.detachVisualizer).toHaveBeenCalled();
+  });
+
+  it('visualizes base pointer read-only by default, supports allowBasePointerEdit/readOnlyPointers, and validates pointer targets', () => {
+    const client = new MockPropClient();
+    client.put({ id: '/meta/Block', attrs: { name: 'Block' }, registry: {}, pointers: {}, isMeta: true });
+    client.put({ id: '/meta/Special', baseId: '/meta/Block', attrs: { name: 'Special' }, registry: {}, pointers: {}, isMeta: true });
+    client.put({ id: '/meta/Other', attrs: { name: 'Other' }, registry: {}, pointers: {}, isMeta: true });
+    client.put({ id: '/validTarget', baseId: '/meta/Block', metaTypeId: '/meta/Block', attrs: { name: 'ValidB' }, registry: {}, pointers: {} });
+    client.put({ id: '/invalidTarget', baseId: '/meta/Other', metaTypeId: '/meta/Other', attrs: { name: 'InvalidO' }, registry: {}, pointers: {} });
+    client.put({
+      id: '/n1',
+      baseId: '/meta/Block',
+      attrs: { name: 'Instance1' },
+      registry: {},
+      pointers: { ref: null },
+      ownPointers: ['base'],
+      validPointerNames: ['ref', 'unsetPtr'],
+      validPointerTargets: { ref: ['/meta/Block'] },
+    });
+
+    // Helper checks
+    expect(isPointerReadOnly('base')).toBe(true);
+    expect(isPointerReadOnly('base', { allowBasePointerEdit: false })).toBe(true);
+    expect(isPointerReadOnly('base', { allowBasePointerEdit: true })).toBe(false);
+    expect(isPointerReadOnly('base', { allowBasePointerEdit: true }, true)).toBe(true);
+    expect(isPointerReadOnly('ref', { readOnlyPointers: ['ref'] })).toBe(true);
+    expect(isPointerReadOnly('ref', { readOnlyKeys: ['pointers.ref'] })).toBe(true);
+    expect(isPointerReadOnly('ref')).toBe(false);
+
+    // Default config: base is visualized (first in list, with targetName) and read-only; unsetPtr surfaced from validPointerNames
+    const def = inspectNodeProperties(client, ['/n1']);
+    expect(def.groups.pointers.map((p) => p.name)).toEqual(['base', 'ref', 'unsetPtr']);
+    const baseDefault = def.groups.pointers[0]!;
+    expect(baseDefault.value).toBe('/meta/Block');
+    expect(baseDefault.targetName).toBe('Block');
+    expect(baseDefault.readOnly).toBe(true);
+    expect(baseDefault.isInherited).toBe(false);
+    expect(def.groups.pointers[1]?.readOnly).toBe(false);
+    expect(def.groups.pointers[1]?.isInherited).toBe(true);
+    expect(applyPropertyChange(client, ['/n1'], baseDefault, '/meta/Special').ok).toBe(false);
+
+    // Pointer target validation rejects invalid meta target, accepts valid meta target
+    const refItem = def.groups.pointers[1]!;
+    expect(applyPropertyChange(client, ['/n1'], refItem, '/invalidTarget').ok).toBe(false);
+    expect(applyPropertyChange(client, ['/n1'], refItem, '/validTarget').ok).toBe(true);
+    expect(client.nodes.get('/n1')?.pointers['ref']).toBe('/validTarget');
+
+    // readOnlyPointers locks specific pointers while leaving others editable
+    const lockedRef = inspectNodeProperties(client, ['/n1'], { readOnlyPointers: ['ref'] });
+    expect(lockedRef.groups.pointers.find((p) => p.name === 'ref')?.readOnly).toBe(true);
+    expect(lockedRef.groups.pointers.find((p) => p.name === 'unsetPtr')?.readOnly).toBe(false);
+
+    // allowBasePointerEdit: true makes base editable and routes mutations through setBase / delBase
+    const editableBase = inspectNodeProperties(client, ['/n1'], { allowBasePointerEdit: true });
+    const baseItem = editableBase.groups.pointers.find((p) => p.name === 'base')!;
+    expect(baseItem.readOnly).toBe(false);
+    // Self-inheritance is still blocked by pointer validation
+    expect(applyPropertyChange(client, ['/n1'], baseItem, '/n1').ok).toBe(false);
+    expect(applyPropertyChange(client, ['/n1'], baseItem, '/meta/Special').ok).toBe(true);
+    expect(client.baseCalls).toContain('setBase:/n1->/meta/Special');
+    expect(applyPropertyChange(client, ['/n1'], baseItem, null).ok).toBe(true);
+    expect(client.baseCalls).toContain('delBase:/n1');
+    expect(resetPropertyValue(client, ['/n1'], baseItem).ok).toBe(true);
   });
 });

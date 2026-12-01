@@ -19,6 +19,23 @@ export const ALL_PROPERTY_GROUPS: readonly PropertyGroup[] = [
   'preferences',
 ] as const;
 
+export interface PropertyPointerPickerConfig {
+  /** Enable the interactive tree-based pointer target selector (default `true`). */
+  readonly enabled?: boolean;
+  /** Root node ID for the pointer target tree (default `''` for ROOT). */
+  readonly rootId?: string;
+  /** Hide connection nodes in the pointer target tree (default `false`). */
+  readonly hideConnections?: boolean;
+  /** Maximum traversal depth in the pointer target tree (default `16`). */
+  readonly maxDepth?: number;
+  /**
+   * When `false` (default), prunes branches containing no valid targets while keeping
+   * non-selectable ancestor containers leading to valid targets.
+   * When `true`, displays all nodes with invalid targets disabled.
+   */
+  readonly showInvalidNodes?: boolean;
+}
+
 export interface PropertyEditorConfig {
   /** Include attributes marked `hidden: true` in their meta schema (default `false`) */
   readonly showHidden?: boolean;
@@ -32,6 +49,18 @@ export interface PropertyEditorConfig {
   readonly hiddenKeys?: readonly string[];
   /** Force specific property names or qualified `group.name` keys read-only */
   readonly readOnlyKeys?: readonly string[];
+  /**
+   * Allow setting/clearing the `'base'` pointer from the Property Editor (default `false`).
+   * By default, `'base'` is visualized only and cannot be changed via pointer target selection.
+   */
+  readonly allowBasePointerEdit?: boolean;
+  /**
+   * Additional pointer names that should be visualized only (cannot be edited or cleared
+   * via the pointer target selector), e.g. `['src', 'dst']`.
+   */
+  readonly readOnlyPointers?: readonly string[];
+  /** Configuration for the embedded tree-based pointer target selector. */
+  readonly pointerPicker?: PropertyPointerPickerConfig;
 }
 
 export interface CreatePropertiesActionOptions {
