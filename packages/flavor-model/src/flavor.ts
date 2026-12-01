@@ -18,8 +18,8 @@ export interface CreateModelEditorFlavorOptions extends ModelEditorFlavorOptions
   onModalRequest?: FlavorModalHandler;
   /** Optional Property Editor configuration (defaults to hiding the `meta` tab for modelers) */
   propertyEditor?: import('@webgme-viz/visualizer').PropertyEditorConfig;
-  /** Optional Create Widget configuration */
-  createWidget?: import('@webgme-viz/visualizer').CreateWidgetConfig;
+  /** Optional Part Browser configuration */
+  partBrowser?: import('@webgme-viz/visualizer').PartBrowserConfig;
 }
 
 function mergeActions(
@@ -147,7 +147,8 @@ export function createModelEditorFlavor(
     actions,
     onModalRequest: options.onModalRequest,
     propertyEditor: options.propertyEditor ?? { hiddenGroups: ['meta'] },
-    createWidget: options.createWidget,
+    // Previews use the scope's shape resolver so a part looks like its instances on the canvas
+    partBrowser: { shapeResolver: scope.shapeResolver, ...options.partBrowser },
     capabilities: {
       allowRotation: options.allowRotation ?? true,
       connectToConnection: options.connectToConnection ?? true,

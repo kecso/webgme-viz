@@ -49,7 +49,16 @@ export interface GmeNodeLike {
   getMemberIds?(setName: string): string[];
   getMemberRegistry?(setName: string, memberId: string, regName: string): unknown;
   getValidAspectNames?(): string[];
+  /**
+   * Direct containment rule targets only: it does NOT include the types derived from them
+   * (on a real client, `Component` but not `Gain` / `Source`). Prefer the detailed variant.
+   */
   getValidChildrenTypes?(): string[];
+  /**
+   * Every meta type that may be created in this node, derived types included; the value is
+   * `false` when its multiplicity limit is already reached. `aspect` narrows it to an aspect.
+   */
+  getValidChildrenTypesDetailed?(aspect?: string | null, noFilter?: boolean): Record<string, boolean>;
   getValidPointerTarget?(pointerName: string): string[];
   getValidAttributeNames?(): string[];
   getOwnValidAttributeNames?(): string[];

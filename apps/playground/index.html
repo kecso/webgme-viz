@@ -58,7 +58,7 @@
       }
       aside.create-dock.popup-host { width: 0; border: none; overflow: visible; }
       aside.create-dock.popup-host .hint { display: none; }
-      aside.create-dock gme-create-widget { flex: 1; min-height: 0; }
+      aside.create-dock gme-part-browser { flex: 1; min-height: 0; }
       aside.create-dock .hint {
         margin: 0;
         padding: 10px;
@@ -144,7 +144,7 @@
         </select>
       </label>
       <button id="open-toolbar-btn" class="popup-tb-btn hidden" type="button">Open Toolbar</button>
-      <label>Create Widget
+      <label>Part Browser
         <select id="create-mode-select">
           <option value="panel">Docked Panel</option>
           <option value="popup">Popup</option>
@@ -182,10 +182,10 @@
       </div>
 
       <aside id="create-dock" class="create-dock">
-        <gme-create-widget id="create-widget" mode="panel"></gme-create-widget>
+        <gme-part-browser id="part-browser" mode="panel"></gme-part-browser>
         <p class="hint">
           • All components below auto-wire via <strong>&lt;gme-app&gt;</strong> W3C Context Protocol.<br/>
-          • Try <strong>Split View (2 Editors)</strong> and click between panes to watch Toolbar, Create Widget &amp; Properties follow focus.<br/>
+          • Try <strong>Split View (2 Editors)</strong> and click between panes to watch Toolbar, Part Browser &amp; Properties follow focus.<br/>
           • Click <strong>Project Map</strong> on the toolbar to browse the hierarchy.<br/>
           • <strong>Libraries (n)</strong> on the toolbar adds / updates / renames / removes libraries and opens a read-only metamodel viewer; library concepts appear in the part browser.<br/>
           • In the MetaEditor, drop a part onto a sheet to choose <em>show it here</em> or <em>derive a new meta type</em>; use the <strong>Sheet</strong> dropdown and <strong>+ Sheet</strong> for multiple diagrams.<br/>

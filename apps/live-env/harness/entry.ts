@@ -4,7 +4,7 @@
  * `/webgme.classes.build.js`; every webgme-viz package is bundled from source.
  */
 import * as app from '@webgme-viz/app';
-import * as createWidget from '@webgme-viz/create-widget';
+import * as partBrowser from '@webgme-viz/part-browser';
 import * as diagramCanvas from '@webgme-viz/diagram-canvas';
 import * as diagramCore from '@webgme-viz/diagram-core';
 import * as flavorMeta from '@webgme-viz/flavor-meta';
@@ -125,7 +125,7 @@ async function disconnectAll(): Promise<void> {
 export const live = {
   viz: {
     app,
-    createWidget,
+    partBrowser,
     diagramCanvas,
     diagramCore,
     flavorMeta,

@@ -1,68 +1,73 @@
 import type { Point } from '@webgme-viz/diagram-core';
 import type {
-  CreateWidgetConfig,
-  CreateWidgetItem,
-  CreateWidgetMode,
+  PartBrowserConfig,
+  PartBrowserItem,
+  PartBrowserMode,
   GmeClientLike,
   ModalHostLike,
   WebGMEVisualizer,
 } from '@webgme-viz/visualizer';
-import { defineCreateWidgetElement, type GmeCreateWidgetElement } from './element.js';
+import { definePartBrowserElement, type GmePartBrowserElement } from './element.js';
+import type { WarmPartPreviewResult } from './preview-cache.js';
 
-export interface CreateWidgetElementLike {
-  mode: CreateWidgetMode;
-  config: CreateWidgetConfig;
+export interface PartBrowserElementLike {
+  mode: PartBrowserMode;
+  config: PartBrowserConfig;
   setClient(client: GmeClientLike | null): void;
   attachVisualizer(visualizer: WebGMEVisualizer): void;
   detachVisualizer(): void;
-  openPopup(options?: { worldPos?: Point }): Promise<CreateWidgetItem | null>;
-  close(selected?: CreateWidgetItem | null): void;
+  openPopup(options?: { worldPos?: Point }): Promise<PartBrowserItem | null>;
+  close(selected?: PartBrowserItem | null): void;
   render(): void;
+  warmPreviews?(): WarmPartPreviewResult;
+  invalidatePreviews?(id?: string): void;
 }
 
-export interface WireCreateWidgetOptions {
-  /** Existing `<gme-create-widget>` element; if omitted in a browser, one is created and appended to `container` (or `document.body`). */
-  element?: CreateWidgetElementLike;
+export interface WirePartBrowserOptions {
+  /** Existing `<gme-part-browser>` element; if omitted in a browser, one is created and appended to `container` (or `document.body`). */
+  element?: PartBrowserElementLike;
   container?: { appendChild(node: unknown): unknown };
-  mode?: CreateWidgetMode;
-  config?: CreateWidgetConfig;
+  mode?: PartBrowserMode;
+  config?: PartBrowserConfig;
   client?: GmeClientLike;
   visualizer?: WebGMEVisualizer;
-  /** One or more `<gme-diagram-canvas>` (or `ModalHostLike`) editor instances to handle `'create-widget'` modal requests for. */
+  /** One or more `<gme-diagram-canvas>` (or `ModalHostLike`) editor instances to handle `'part-browser'` modal requests for. */
   canvases?: readonly ModalHostLike[];
-  /** Called in `panel` mode when a canvas triggers `+ Create Element...` so the host can focus the docked widget. */
+  /** Called in `panel` mode when a canvas triggers `+ Part Browser...` so the host can focus the docked widget. */
   onFocusPanel?: (worldPos?: Point) => void;
 }
 
-export interface WiredCreateWidget {
-  readonly element: CreateWidgetElementLike;
-  setMode(mode: CreateWidgetMode): void;
-  setConfig(config: CreateWidgetConfig): void;
+export interface WiredPartBrowser {
+  readonly element: PartBrowserElementLike;
+  setMode(mode: PartBrowserMode): void;
+  setConfig(config: PartBrowserConfig): void;
   setVisualizer(visualizer: WebGMEVisualizer): void;
   attachCanvas(canvas: ModalHostLike): () => void;
-  openPopup(options?: { worldPos?: Point }): Promise<CreateWidgetItem | null>;
+  openPopup(options?: { worldPos?: Point }): Promise<PartBrowserItem | null>;
   refresh(): void;
+  warmPreviews(): WarmPartPreviewResult;
+  invalidatePreviews(id?: string): void;
   dispose(): void;
 }
 
 /**
- * Self-contained wiring helper for `@webgme-viz/create-widget`.
- * Connects `<gme-create-widget>` to one or more editors (`<gme-diagram-canvas>`
+ * Self-contained wiring helper for `@webgme-viz/part-browser`.
+ * Connects `<gme-part-browser>` to one or more editors (`<gme-diagram-canvas>`
  * or `WebGMEVisualizer`), supporting docked `panel` and `popup` modes.
  */
-export function wireCreateWidget(options: WireCreateWidgetOptions = {}): WiredCreateWidget {
+export function wirePartBrowser(options: WirePartBrowserOptions = {}): WiredPartBrowser {
   let element = options.element;
   if (!element) {
     if (typeof document === 'undefined') {
-      throw new Error('wireCreateWidget requires an `element` when running outside a DOM environment.');
+      throw new Error('wirePartBrowser requires an `element` when running outside a DOM environment.');
     }
-    defineCreateWidgetElement();
-    const el = document.createElement('gme-create-widget') as GmeCreateWidgetElement;
+    definePartBrowserElement();
+    const el = document.createElement('gme-part-browser') as GmePartBrowserElement;
     (options.container ?? document.body).appendChild(el);
     element = el;
   }
 
-  let mode: CreateWidgetMode = options.mode ?? 'panel';
+  let mode: PartBrowserMode = options.mode ?? 'panel';
   let activeVisualizer: WebGMEVisualizer | null = options.visualizer ?? null;
   element.mode = mode;
   if (options.config) {
@@ -78,7 +83,7 @@ export function wireCreateWidget(options: WireCreateWidgetOptions = {}): WiredCr
   const canvasUnsubs: Array<() => void> = [];
 
   const attachCanvas = (canvas: ModalHostLike): (() => void) => {
-    const unsub = canvas.registerModalHandler('create-widget', async (_req, meta) => {
+    const unsub = canvas.registerModalHandler('part-browser', async (_req, meta) => {
       const hostViz = meta.host?.getVisualizer?.() ?? canvas.getVisualizer?.() ?? activeVisualizer;
       if (hostViz && hostViz !== activeVisualizer) {
         activeVisualizer = hostViz;
@@ -124,6 +129,12 @@ export function wireCreateWidget(options: WireCreateWidgetOptions = {}): WiredCr
     },
     refresh() {
       element!.render();
+    },
+    warmPreviews() {
+      return element!.warmPreviews?.() ?? { total: 0, rendered: 0, hits: 0, failed: 0 };
+    },
+    invalidatePreviews(id) {
+      element!.invalidatePreviews?.(id);
     },
     dispose() {
       for (const u of [...canvasUnsubs]) u();

@@ -25,7 +25,7 @@ const BaseHTMLElement = (
  * page layout preserves layout tracks untouched. Provides isolated per-app
  * W3C contexts (`GME_WORKSPACE_CONTEXT`, `GME_CLIENT_CONTEXT`,
  * `GME_TOOLBAR_REGISTRY_CONTEXT`) so nested components (`<gme-diagram-canvas>`,
- * `<gme-toolbar>`, `<gme-property-editor>`, `<gme-create-widget>`,
+ * `<gme-toolbar>`, `<gme-property-editor>`, `<gme-part-browser>`,
  * `<gme-object-browser>`, `<gme-project-manager>`) auto-wire with zero boilerplate.
  *
  * Multiple `<gme-app>` instances can coexist on the same page (e.g., comparing

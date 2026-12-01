@@ -4,9 +4,9 @@ import {
   type GmeAppElement,
 } from '@webgme-viz/app';
 import {
-  defineCreateWidgetElement,
-  type GmeCreateWidgetElement,
-} from '@webgme-viz/create-widget';
+  definePartBrowserElement,
+  type GmePartBrowserElement,
+} from '@webgme-viz/part-browser';
 import {
   defineDiagramCanvasElement,
   type GmeDiagramCanvasElement,
@@ -58,7 +58,7 @@ import {
   TERRITORY_EVENT_COMPLETE,
   TERRITORY_EVENT_LOAD,
   WebGMEVisualizer,
-  createOpenCreateWidgetAction,
+  createOpenPartBrowserAction,
   getMetaRuleItems,
   createPropertiesAction,
   type CreateNodeParams,
@@ -75,7 +75,7 @@ import {
 defineAppElement();
 defineDiagramCanvasElement();
 definePropertyEditorElement();
-defineCreateWidgetElement();
+definePartBrowserElement();
 defineObjectBrowserElement();
 defineToolbarElement();
 defineProjectManagerElement();
@@ -1625,7 +1625,7 @@ const modelActions: FlavorActionDescriptor[] = [
       client.setAttribute(edge.id, 'name', res['name'].trim());
     },
   },
-  createOpenCreateWidgetAction(),
+  createOpenPartBrowserAction(),
   {
     id: 'model:delete-edge',
     label: 'Delete Connection',
@@ -1658,7 +1658,7 @@ const modelFlavor: VisualizationFlavor = {
   propertyEditor: {
     hiddenGroups: ['meta'],
   },
-  createWidget: {
+  partBrowser: {
     resolveItems: () => [
       ...libraryCreateItems(),
       {
@@ -1668,6 +1668,8 @@ const modelFlavor: VisualizationFlavor = {
         description: 'Dynamic SVG controller with ports',
         color: '#f8fafc',
         borderColor: '#334155',
+        // The part is previewed with its own SVG, exactly as its instances are drawn
+        svgIcon: buildControllerSvgMarkup('expand'),
       },
       {
         id: '/meta/Sensor',
@@ -1708,13 +1710,13 @@ const splitViewBtn = document.getElementById('split-view-btn') as HTMLButtonElem
 const mainToolbarEl = document.getElementById('main-toolbar') as GmeToolbarElement;
 const openToolbarBtn = document.getElementById('open-toolbar-btn') as HTMLButtonElement;
 const createDockEl = document.getElementById('create-dock')!;
-const createWidgetEl = document.getElementById('create-widget') as GmeCreateWidgetElement;
+const partBrowserEl = document.getElementById('part-browser') as GmePartBrowserElement;
 const propDockEl = document.getElementById('prop-dock')!;
 const propEditorEl = document.getElementById('prop-editor') as GmePropertyEditorElement;
 const pmDockEl = document.getElementById('pm-dock')!;
 const projectManagerEl = document.getElementById('project-manager') as GmeProjectManagerElement;
 
-// Give <gme-app> the client — all nested components (<gme-toolbar>, <gme-create-widget>,
+// Give <gme-app> the client — all nested components (<gme-toolbar>, <gme-part-browser>,
 // <gme-diagram-canvas>, <gme-property-editor>, <gme-object-browser>) auto-wire via Context Protocol!
 app.client = client;
 const toolbarRegistry = app.toolbarRegistry;
@@ -1754,11 +1756,11 @@ const getActiveCanvas = () =>
   ((app.workspace.getActiveEditor()?.canvas as GmeDiagramCanvasElement | undefined) ?? canvas);
 
 // Just attach the visualizer to the canvas — <gme-app> automatically registers it,
-// wires the central toolbar, Create Widget, Property Editor, and Project Map!
+// wires the central toolbar, Part Browser, Property Editor, and Project Map!
 canvas.attachVisualizer(visualizer);
 
 const flavorSelectEl = document.getElementById('flavor-select') as HTMLSelectElement;
-let createWidgetModeState: 'panel' | 'popup' = 'panel';
+let partBrowserModeState: 'panel' | 'popup' = 'panel';
 
 const switchFlavor = (value: 'model' | 'meta') => {
   flavorSelectEl.value = value;
@@ -1786,7 +1788,7 @@ app.onNavigate = (nodeId) => {
 // Reveal docked sidebars if a panel-mode component requests focus from <gme-app>
 app.addEventListener('gme-panel-focus', (ev) => {
   const comp = (ev as CustomEvent<{ component?: string }>).detail?.component;
-  if (comp === 'create-widget') createDockEl.classList.remove('popup-host');
+  if (comp === 'part-browser') createDockEl.classList.remove('popup-host');
   if (comp === 'property-editor') propDockEl.classList.remove('popup-host');
   if (comp === 'project-manager') pmDockEl.classList.remove('popup-host');
 });
@@ -1799,12 +1801,12 @@ const navHouse = createGlobalFunctionHouse(
     {
       id: 'global:create-popup',
       kind: 'button',
-      label: '+ Create',
+      label: 'Parts',
       group: 'navigation',
-      title: 'Create element',
+      title: 'Part Browser',
       onClick: () => {
-        if (createWidgetModeState === 'popup') {
-          void createWidgetEl.openPopup();
+        if (partBrowserModeState === 'popup') {
+          void partBrowserEl.openPopup();
         } else {
           createDockEl.classList.toggle('popup-host');
         }
@@ -2076,10 +2078,10 @@ document.getElementById('toolbar-mode-select')!.addEventListener('change', (ev) 
 });
 openToolbarBtn.addEventListener('click', () => mainToolbarEl.toggle());
 
-// Create Widget Docked Panel vs Popup
+// Part Browser Docked Panel vs Popup
 const applyCreateMode = (mode: 'panel' | 'popup') => {
-  createWidgetModeState = mode;
-  createWidgetEl.mode = mode;
+  partBrowserModeState = mode;
+  partBrowserEl.mode = mode;
   createDockEl.classList.toggle('popup-host', mode === 'popup');
 };
 applyCreateMode('panel');

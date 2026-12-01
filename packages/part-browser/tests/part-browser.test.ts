@@ -8,10 +8,10 @@ import type {
   WebGMEVisualizer,
 } from '@webgme-viz/visualizer';
 import {
-  createOpenCreateWidgetAction,
-  resolveCreatableItems,
-  wireCreateWidget,
-  type CreateWidgetElementLike,
+  createOpenPartBrowserAction,
+  resolvePartBrowserItems,
+  wirePartBrowser,
+  type PartBrowserElementLike,
 } from '../src/index.js';
 
 interface FakeNode {
@@ -75,7 +75,7 @@ class FakeCreateClient implements GmeClientLike {
   }
 }
 
-describe('@webgme-viz/create-widget: Core & Wiring', () => {
+describe('@webgme-viz/part-browser: Core & Wiring', () => {
   it('resolves creatable items via getValidChildrenTypes, ownJsonMeta, getAllMetaNodes, custom resolver, and filters', () => {
     const client = new FakeCreateClient();
     client.put({ id: '/meta/Block', name: 'Block', registry: { color: '#eff6ff', borderColor: '#2563eb' } });
@@ -98,12 +98,12 @@ describe('@webgme-viz/create-widget: Core & Wiring', () => {
         '/meta/Missing',
       ],
     });
-    const defaultItems = resolveCreatableItems(client, { activeObjectId: '/model', activeTabId: null });
+    const defaultItems = resolvePartBrowserItems(client, { activeObjectId: '/model', activeTabId: null });
     expect(defaultItems.map((i) => i.id)).toEqual(['/meta/Block', '/meta/Missing', '/meta/Port']);
     expect(defaultItems[0]?.color).toBe('#eff6ff');
     expect(defaultItems[0]?.borderColor).toBe('#2563eb');
 
-    const allItems = resolveCreatableItems(
+    const allItems = resolvePartBrowserItems(
       client,
       { activeObjectId: '/model', activeTabId: null },
       { hideAbstract: false, hideConnections: false, hiddenIds: ['/meta/Missing'] },
@@ -113,7 +113,7 @@ describe('@webgme-viz/create-widget: Core & Wiring', () => {
     expect(allItems.some((i) => i.id === '/meta/RegAbstract' && i.isAbstract)).toBe(true);
     expect(allItems.some((i) => i.id === '/meta/Missing')).toBe(false);
 
-    const whitelisted = resolveCreatableItems(
+    const whitelisted = resolvePartBrowserItems(
       client,
       { activeObjectId: '/model', activeTabId: null },
       { allowedIds: ['/meta/Block'] },
@@ -126,15 +126,15 @@ describe('@webgme-viz/create-widget: Core & Wiring', () => {
       ownJsonMetaChildren: ['/meta/Port', '/meta/Block'],
     });
     expect(
-      resolveCreatableItems(client, { activeObjectId: '/metaContainer', activeTabId: null }).map((i) => i.id),
+      resolvePartBrowserItems(client, { activeObjectId: '/metaContainer', activeTabId: null }).map((i) => i.id),
     ).toEqual(['/meta/Block', '/meta/Port']);
 
-    expect(resolveCreatableItems(client, { activeObjectId: null, activeTabId: null }).map((i) => i.id)).toEqual([
+    expect(resolvePartBrowserItems(client, { activeObjectId: null, activeTabId: null }).map((i) => i.id)).toEqual([
       '/meta/Block',
       '/meta/Port',
     ]);
 
-    const custom = resolveCreatableItems(
+    const custom = resolvePartBrowserItems(
       client,
       { activeObjectId: '/model', activeTabId: null },
       {
@@ -149,9 +149,9 @@ describe('@webgme-viz/create-widget: Core & Wiring', () => {
     expect(custom.map((i) => i.id)).toEqual(['c2', 'c1']);
   });
 
-  it('createOpenCreateWidgetAction opens create-widget modal and respects read-only state', async () => {
+  it('createOpenPartBrowserAction opens part-browser modal and respects read-only state', async () => {
     const client = new FakeCreateClient();
-    const action = createOpenCreateWidgetAction({ id: 'custom:create', label: 'Add...', surfaces: ['toolbar'] });
+    const action = createOpenPartBrowserAction({ id: 'custom:create', label: 'Add...', surfaces: ['toolbar'] });
     expect(action.id).toBe('custom:create');
     expect(action.isEnabled?.({ activeObjectId: '/m', activeTabId: null }, client)).toBe(true);
 
@@ -161,7 +161,7 @@ describe('@webgme-viz/create-widget: Core & Wiring', () => {
     client.commitReadOnly = true;
     expect(action.isEnabled?.({ activeObjectId: '/m', activeTabId: null }, client)).toBe(false);
 
-    const defAction = createOpenCreateWidgetAction();
+    const defAction = createOpenPartBrowserAction();
     const seen: FlavorModalRequest[] = [];
     await defAction.run({
       client,
@@ -173,11 +173,11 @@ describe('@webgme-viz/create-widget: Core & Wiring', () => {
         return Promise.resolve(null);
       },
     });
-    expect(seen).toEqual([{ kind: 'create-widget', title: 'Create Element' }]);
+    expect(seen).toEqual([{ kind: 'part-browser', title: 'Part Browser' }]);
   });
 
-  it('wireCreateWidget connects to one or more editor canvases in popup and panel modes', async () => {
-    expect(() => wireCreateWidget()).toThrow();
+  it('wirePartBrowser connects to one or more editor canvases in popup and panel modes', async () => {
+    expect(() => wirePartBrowser()).toThrow();
 
     const handlers = new Map<string, RegisteredModalHandler>();
     const vizA = { id: 'A' } as unknown as WebGMEVisualizer;
@@ -192,7 +192,7 @@ describe('@webgme-viz/create-widget: Core & Wiring', () => {
       },
     });
 
-    const el: CreateWidgetElementLike = {
+    const el: PartBrowserElementLike = {
       mode: 'panel',
       config: {},
       setClient: vi.fn(),
@@ -205,7 +205,7 @@ describe('@webgme-viz/create-widget: Core & Wiring', () => {
     const onFocusPanel = vi.fn();
     const client = new FakeCreateClient();
 
-    const wired = wireCreateWidget({
+    const wired = wirePartBrowser({
       element: el,
       mode: 'panel',
       config: { hideAbstract: true },
@@ -219,8 +219,8 @@ describe('@webgme-viz/create-widget: Core & Wiring', () => {
     expect(el.attachVisualizer).toHaveBeenCalledWith(vizA);
 
     // Panel mode focuses panel instead of opening popup
-    const panelRes = await handlers.get('create-widget')!(
-      { kind: 'create-widget', title: 'Create' },
+    const panelRes = await handlers.get('part-browser')!(
+      { kind: 'part-browser', title: 'Create' },
       { worldPos: { x: 10, y: 20 } },
     );
     expect(panelRes).toBeNull();
@@ -230,8 +230,8 @@ describe('@webgme-viz/create-widget: Core & Wiring', () => {
     wired.setMode('popup');
     wired.setConfig({ hideAbstract: false });
     const unsubB = wired.attachCanvas(makeCanvas(vizB));
-    const popupRes = await handlers.get('create-widget')!(
-      { kind: 'create-widget', title: 'Create' },
+    const popupRes = await handlers.get('part-browser')!(
+      { kind: 'part-browser', title: 'Create' },
       { worldPos: { x: 50, y: 60 }, host: makeCanvas(vizB) },
     );
     expect(el.attachVisualizer).toHaveBeenCalledWith(vizB);
@@ -239,8 +239,8 @@ describe('@webgme-viz/create-widget: Core & Wiring', () => {
 
     // Cancel popup returns null
     vi.mocked(el.openPopup).mockResolvedValueOnce(null);
-    const cancelRes = await handlers.get('create-widget')!(
-      { kind: 'create-widget', title: 'Create' },
+    const cancelRes = await handlers.get('part-browser')!(
+      { kind: 'part-browser', title: 'Create' },
       {},
     );
     expect(cancelRes).toBeNull();

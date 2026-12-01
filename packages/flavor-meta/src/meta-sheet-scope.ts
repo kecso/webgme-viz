@@ -801,6 +801,11 @@ export class MetaSheetScope implements INodeScope {
         const newId = client.createNode?.({ parentId: rootId, baseId, position: basePos });
         if (!newId) return;
         client.setAttribute?.(newId, 'name', `${baseName}_instance`);
+        // `isAbstract` is inherited in webgme: a type derived from an abstract one must opt out explicitly
+        const baseNode = client.getNode(baseId);
+        if (baseNode?.isAbstract?.() || baseNode?.getRegistry('isAbstract') === true) {
+          client.setRegistry?.(newId, 'isAbstract', false);
+        }
         client.addMember?.(rootId, newId, activeSheetId);
         client.setMemberRegistry?.(rootId, newId, activeSheetId, 'position', basePos);
         if (activeSheetId !== DEFAULT_META_SHEET_ID) {

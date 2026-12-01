@@ -69,7 +69,7 @@ export type GmeWorkspaceListener = (
  * - Owns the `GmeClientLike` reference and optional connector lifecycle
  * - Tracks multiple concurrent diagram editors & active editor focus
  * - Propagates registered component modal handlers (`property-editor`,
- *   `create-widget`, etc.) across every editor canvas in the workspace
+ *   `part-browser`, etc.) across every editor canvas in the workspace
  * - Exposes a scoped `ToolbarRegistryLike` for `<gme-toolbar>` and contributors
  */
 export class GmeWorkspaceStore {
@@ -335,7 +335,7 @@ export class GmeWorkspaceStore {
   }
 
   /**
-   * Registers a modal handler (e.g. `'property-editor'` or `'create-widget'`)
+   * Registers a modal handler (e.g. `'property-editor'` or `'part-browser'`)
    * across every editor canvas currently in this workspace AND any editor canvas
    * mounted later.
    */

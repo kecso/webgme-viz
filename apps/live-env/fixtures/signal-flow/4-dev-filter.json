@@ -10,7 +10,7 @@
       "attributes": { "name": "Filter" },
       "pointers": { "base": "@meta:Component" },
       "attribute_meta": { "cutoffHz": { "type": "float" } },
-      "registry": { "color": "#fef9c3" }
+      "registry": { "color": "#fef9c3", "isAbstract": false }
     }
   ],
   "sets": {
