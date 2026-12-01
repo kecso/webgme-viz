@@ -16,6 +16,7 @@
     "@webgme-viz/flavor-meta": "workspace:*",
     "@webgme-viz/flavor-model": "workspace:*",
     "@webgme-viz/object-browser": "workspace:*",
+    "@webgme-viz/project-manager": "workspace:*",
     "@webgme-viz/property-editor": "workspace:*",
     "@webgme-viz/routing-core": "workspace:*",
     "@webgme-viz/svg-shapes": "workspace:*",

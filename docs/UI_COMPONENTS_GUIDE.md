@@ -17,6 +17,7 @@ Site builders can pick and choose only the packages they need—with **zero hard
 | `@webgme-viz/create-widget` | `<gme-create-widget>` | Auto-wires to `<gme-app>`, or imperative `wireCreateWidget()` | `panel` \| `popup` |
 | `@webgme-viz/object-browser` | `<gme-object-browser>` | Auto-wires to `<gme-app>` (incl. toolbar button), or imperative `wireObjectBrowser()` | `panel` \| `popup` |
 | `@webgme-viz/toolbar` | `<gme-toolbar>` | Auto-wires to `<gme-app>` isolated registry, or imperative `wireToolbar()` / `createMultiEditorToolbarCoordinator()` | `inplace` \| `popup` |
+| `@webgme-viz/project-manager` | `<gme-project-manager>` | Auto-wires to `<gme-app>` (workspace client, session sync, `project · branch` toolbar button), or imperative `wireProjectManager()` | `panel` \| `popup` |
 
 ---
 
@@ -161,6 +162,57 @@ registry.configure({
   order: ['global:project-map', 'global:run-plugin'],
 });
 ```
+
+---
+
+## 5. Project Manager (`@webgme-viz/project-manager`)
+
+Replaces the classic header project navigator and its dialogs (ProjectsDialog, CreateProjectDialog, ProjectInfoDialog, BranchesDialog, ProjectRepositoryWidget / project history, MergeDialog) with one component that has three tabs:
+
+- **Projects**: search (id, kind, description), filter (all, read & write, read-only, owned by me), sort (access as in classic, name, owner, kind, last modified/viewed, created), open (also on double-click), and **New Project**. A new project can start blank (the `EmptyProject` seed), from a server seed or a snapshot of any branch head, as a duplicate of another project, or by importing a `.webgmex` package. There is also delete and **Info** (rename, transfer owner, kind, description, audit trail, rights, export).
+- **Branches & Tags** of the focused project: open a branch, branch history, **Merge into current**, rename, new branch (from any branch head), delete (disabled for the open branch, as in classic). Tags can be viewed read-only, branched from, or deleted.
+- **History**: a swim-lane commit graph that uses the same lane algorithm as `ProjectRepositoryWidget`. Each commit shows branch/tag pills, a `HEAD` / `viewing` marker, author and time. You can show all branches (`getCommits`) or a single branch (`getHistory`) and load more commits in pages. Per-commit actions: click the hash to **view the commit read-only** (`selectCommit`), **+Branch**, **+Tag**, **Reset…** a branch head to the commit, **Squash** (single-branch view), and **Export**.
+
+The component talks to a promise-based **`ProjectServiceLike`**. Only the four listing methods are required. Every optional method that a service implements turns on the matching UI action, and actions are also gated by project rights (write for ref changes, delete for delete/transfer). The package ships three ways to get a service:
+
+| Service | Use |
+| --- | --- |
+| `createClientProjectService(client, options?)` | Adapts the classic `webgme-engine` browser `Client` (`getProjects`, `getBranches`, `selectProject`, `seedProject`, `autoMerge`, `resolve`, `watchDatabase`, …). It only adds methods the client has. REST (`options.restBaseUrl`, default `'api'`) is used for project info PATCH, `GET seeds`, `GET user` (owners and orgs), and branch reset outside the open project. Inside `<gme-app>` this adapter is applied automatically when the workspace client exposes `getProjects`. |
+| `new InMemoryProjectService(options)` | A full in-memory commit DAG with branches, tags, rights, seeding, merge (with optional simulated conflicts), squash and watchers. Use it for demos, prototyping and tests. The playground uses it. |
+| Custom | Implement `ProjectServiceLike` against any backend. |
+
+- **Modes**: `mode="popup"` (opened from its toolbar button; closes after a project, branch or commit is opened) or `mode="panel"` (docked; its toolbar button dispatches `gme-panel-focus`). `tab="projects" | "branches" | "history"` picks the initial tab.
+- **Configuration (`ProjectManagerConfig`)**: `tabs` / `hiddenTabs`, `hiddenActions` (any `ProjectManagerActionId`, e.g. `['deleteProject', 'squashCommits', 'resetBranch']`), `pageSize` (default `100`), `hideUnreadable` (default `true`), `allowDuplication` (default `true`), `closeOnOpen` (default `true`), `confirm` (replace the built-in confirm prompts), `uploadPackage(file) → blobHash` (shows a file picker for imports; without it the import form takes a blob hash).
+- **Session sync**: opening a project, branch or commit calls `workspace.setSession({ projectId, branchName, commitHash, readOnly })`. `<gme-app>` mirrors this into its `project` / `branch` attributes without reconnecting. Every editor picks up read-only mode from the client (`isCommitReadOnly()`), the same as in classic WebGME.
+- **Events** (bubbling, composed): `gme-project-open` (`ProjectSession` plus `source: 'user' | 'service'`, fired on every session change including branch-head moves), `gme-project-change` (created / deleted / updated with `newProjectId`), `gme-ref-change` (`branch-created`, `branch-deleted`, `branch-renamed`, `branch-reset`, `tag-created`, `tag-deleted`, `squashed`), `gme-merge-complete`, `gme-project-export` (the element also starts the download).
+- **Headless controller**: `element.controller` (`ProjectManagerController`) exposes every operation (`openProject`, `openBranch`, `viewCommit`, `createProject`, `updateProject`, `renameBranch`, `resetBranch`, `mergeBranch` / `setMergeSelection` / `resolveMerge`, `loadMoreHistory`, …), so you can drive the same flows from your own UI.
+- **Self-contained wiring (`wireProjectManager`)**: for use outside `<gme-app>`, for example inside the classic WebGME UI.
+
+```ts
+import { createClientProjectService, wireProjectManager } from '@webgme-viz/project-manager';
+
+const pm = wireProjectManager({
+  mode: 'popup',
+  service: createClientProjectService(gmeClient, { restBaseUrl: 'api' }),
+  workspace,          // optional — keeps GmeWorkspaceStore.setSession() in sync
+  toolbarRegistry,    // optional — adds a live "project · branch" toolbar button
+  config: { hiddenActions: ['squashCommits'], pageSize: 50 },
+  onOpen: (session) => history.replaceState({}, '', `?project=${session.projectId}&branch=${session.branchName ?? ''}`),
+});
+```
+
+Coverage compared with the classic WebGME UI:
+
+| Classic WebGME | `<gme-project-manager>` |
+| --- | --- |
+| ProjectsDialog: list, rights ordering, filter, sort, open, delete, kind edit | Yes. Search and filter replace the alphabet tabs. Kind is edited in Info. |
+| CreateProjectDialog: seed (file / db snapshot), duplicate, import `.webgmex` (with history) | Yes. Blank uses the `EmptyProject` seed. Upload goes through `config.uploadPackage`. |
+| ProjectInfoDialog: rename, transfer, kind, description, audit | Yes. Rename only works when the client implements `renameProject`, because stock webgme-engine has no rename endpoint. |
+| BranchesDialog / navigator: open branch, open tag read-only, delete branch, create branch | Yes. Branch rename is added as create plus delete, since WebGME has no rename. |
+| ProjectRepositoryWidget: graph, load more, view commit, branch/tag from commit, squash, delete branch/tag | Yes, plus **Reset branch to commit** (`setBranchHash`), which the classic UI does not expose. |
+| Merge into current branch + MergeDialog conflict resolution (theirs / mine / other) | Yes (`autoMerge` + `resolve`). Conflict paths are shown as text; classic links each one to the node. |
+| Export project / with assets / with history | Yes (`exportProjectToFile`, blob download URL). |
+| Undo / redo last commit, "Add external commits", libraries, export of selected models | Not included. These belong in editor or global function houses. |
 
 ---
 

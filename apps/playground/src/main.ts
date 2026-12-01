@@ -21,6 +21,11 @@ import {
 import { DEFAULT_META_SHEET_ID, createMetaEditorFlavor } from '@webgme-viz/flavor-meta';
 import { defineObjectBrowserElement } from '@webgme-viz/object-browser';
 import {
+  InMemoryProjectService,
+  defineProjectManagerElement,
+  type GmeProjectManagerElement,
+} from '@webgme-viz/project-manager';
+import {
   definePropertyEditorElement,
   type GmePropertyEditorElement,
 } from '@webgme-viz/property-editor';
@@ -67,6 +72,7 @@ definePropertyEditorElement();
 defineCreateWidgetElement();
 defineObjectBrowserElement();
 defineToolbarElement();
+defineProjectManagerElement();
 
 const directiveEngine = new DirectiveSvgShapeEngine();
 
@@ -173,6 +179,8 @@ class PlaygroundGmeClient implements GmeClientLike {
   public motorEstop = false;
   public overflowPolicy: PortOverflowPolicy = 'expand';
   public metaStore = new Map<string, StoredMetaNode>();
+  /** Set while <gme-project-manager> views a commit (or a read-only project) */
+  public commitReadOnly = false;
 
   constructor() {
     this.seedModel();
@@ -542,6 +550,10 @@ class PlaygroundGmeClient implements GmeClientLike {
       };
     }
     return { name: { type: 'string', desc: 'Node name attribute' } };
+  }
+
+  isCommitReadOnly(): boolean {
+    return this.commitReadOnly;
   }
 
   getNode(nodeId: string): GmeNodeLike | null {
@@ -1411,6 +1423,8 @@ const createDockEl = document.getElementById('create-dock')!;
 const createWidgetEl = document.getElementById('create-widget') as GmeCreateWidgetElement;
 const propDockEl = document.getElementById('prop-dock')!;
 const propEditorEl = document.getElementById('prop-editor') as GmePropertyEditorElement;
+const pmDockEl = document.getElementById('pm-dock')!;
+const projectManagerEl = document.getElementById('project-manager') as GmeProjectManagerElement;
 
 // Give <gme-app> the client — all nested components (<gme-toolbar>, <gme-create-widget>,
 // <gme-diagram-canvas>, <gme-property-editor>, <gme-object-browser>) auto-wire via Context Protocol!
@@ -1486,6 +1500,7 @@ app.addEventListener('gme-panel-focus', (ev) => {
   const comp = (ev as CustomEvent<{ component?: string }>).detail?.component;
   if (comp === 'create-widget') createDockEl.classList.remove('popup-host');
   if (comp === 'property-editor') propDockEl.classList.remove('popup-host');
+  if (comp === 'project-manager') pmDockEl.classList.remove('popup-host');
 });
 
 // Hidden global function houses contributing to <gme-app>'s isolated ToolbarRegistry
@@ -1803,4 +1818,103 @@ document.getElementById('overflow-select')!.addEventListener('change', (ev) => {
 });
 document.getElementById('add-port-btn')!.addEventListener('click', () => {
   client.addDynamicOutputPort();
+});
+
+// ---- Project Manager (projects, seeds, branches, tags, history graph, merge) ----
+// The mock client has no storage API, so the demo backs <gme-project-manager> with an
+// in-memory service. Against a live webgme-engine server the component adapts the
+// workspace client automatically (createClientProjectService) and needs no service.
+const projectService = new InMemoryProjectService({
+  userId: 'demo',
+  orgs: ['acme'],
+  seeds: ['EmptyProject', 'SignalFlowSystem'],
+  projects: [
+    {
+      name: 'ControlSystem',
+      info: { kind: 'ControlSystem', description: 'Playground model (Sensor → Controller → Motor)' },
+      commits: [
+        { message: 'Initial commit', user: 'demo' },
+        { message: 'Add TempSensor and Motor', user: 'demo' },
+        { message: 'Add Controller with dynamic ports', user: 'alice' },
+        { message: 'Wire temp_bus and pwm signals', user: 'demo' },
+        { message: 'Tune controller gain', user: 'bob' },
+      ],
+      branches: [
+        {
+          name: 'dev',
+          fromIndex: 2,
+          commits: [
+            { message: 'Experiment: PID control law', user: 'alice' },
+            { message: 'Raise controller load threshold', user: 'alice' },
+          ],
+        },
+        { name: 'feature_ports', fromIndex: 3, commits: [{ message: 'Add CLK fixed port', user: 'bob' }] },
+      ],
+      tags: [
+        { name: 'v1_0', index: 1 },
+        { name: 'v1_1', index: 3 },
+      ],
+    },
+    {
+      name: 'MetaLibrary',
+      info: { kind: 'Library', description: 'Reusable FCO / Component / Port meta types' },
+      commits: [{ message: 'Initial meta' }, { message: 'Add Signal connection type' }],
+    },
+    {
+      owner: 'acme',
+      name: 'SharedPlant',
+      rights: { write: false, delete: false },
+      info: { kind: 'Plant', description: 'Read-only project shared by the acme organization' },
+      commits: [{ message: 'Plant model', user: 'acme_admin' }],
+    },
+  ],
+  mergeConflicts: (_projectId, mine) =>
+    mine === 'dev'
+      ? [
+          {
+            theirs: { path: '/m/proc/attr/load', value: 62 },
+            mine: { path: '/m/proc/attr/load', value: 85 },
+            other: { path: '/m/proc/attr/load', value: 50 },
+            selected: 'theirs',
+            originalNodePath: '/m/proc',
+          },
+          {
+            theirs: { path: '/m/act/attr/name', value: 'Motor' },
+            mine: { path: '/m/act/attr/name', value: 'ServoMotor' },
+            selected: 'theirs',
+            originalNodePath: '/m/act',
+          },
+        ]
+      : [],
+});
+
+void projectService.selectProject('demo+ControlSystem', 'master').then(() => {
+  projectManagerEl.service = projectService;
+});
+
+// Opening a commit (or a read-only project) makes every editor read-only, like classic WebGME.
+app.addEventListener('gme-project-open', (ev) => {
+  const detail = (ev as CustomEvent<{ readOnly: boolean; branchName: string | null; commitHash: string | null }>).detail;
+  client.commitReadOnly = detail.readOnly;
+  statusBadgeText = detail.branchName
+    ? `branch ${detail.branchName}`
+    : `viewing ${detail.commitHash?.slice(1, 8) ?? ''} (read-only)`;
+  updateStatusHouse();
+  client.notifyAll();
+});
+
+const applyProjectManagerMode = (mode: 'popup' | 'panel') => {
+  projectManagerEl.mode = mode;
+  pmDockEl.classList.toggle('popup-host', mode === 'popup');
+};
+applyProjectManagerMode('popup');
+document.getElementById('pm-mode-select')!.addEventListener('change', (ev) => {
+  applyProjectManagerMode((ev.target as HTMLSelectElement).value === 'panel' ? 'panel' : 'popup');
+});
+
+let remoteCommitSeq = 1;
+document.getElementById('remote-commit-btn')!.addEventListener('click', () => {
+  const session = projectService.getSession();
+  if (!session.projectId || !session.branchName) return;
+  projectService.commit(session.projectId, session.branchName, `Remote change #${remoteCommitSeq++}`, 'bob');
 });
