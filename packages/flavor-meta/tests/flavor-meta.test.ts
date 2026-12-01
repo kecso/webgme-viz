@@ -143,8 +143,8 @@ class MockMetaClient implements GmeClientLike {
 
   setMemberRegistry(
     nodeId: string,
-    setName: string,
     memberId: string,
+    setName: string,
     regName: string,
     value: unknown,
   ): void {

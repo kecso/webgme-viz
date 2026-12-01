@@ -1,0 +1,39 @@
+{
+  "name": "@webgme-viz/live-env",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Live test environment: a real webgme-engine server (in-memory storage, no auth, no Docker) preloaded from JSON fixtures, plus a headless-browser harness and integration suite for the webgme-viz components",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "start": "node scripts/live.mjs start",
+    "stop": "node scripts/live.mjs stop",
+    "status": "node scripts/live.mjs status",
+    "reset": "node scripts/live.mjs reset",
+    "logs": "node scripts/live.mjs logs",
+    "init": "node scripts/live.mjs init",
+    "export": "node scripts/live.mjs export",
+    "serve": "node scripts/live.mjs serve",
+    "test": "vitest run --config vitest.config.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "esbuild": "^0.25.12",
+    "puppeteer-core": "^23.11.1",
+    "webgme-engine": "2.32.1",
+    "webgme-json-importer": "1.4.1",
+    "@webgme-viz/app": "workspace:*",
+    "@webgme-viz/create-widget": "workspace:*",
+    "@webgme-viz/diagram-canvas": "workspace:*",
+    "@webgme-viz/diagram-core": "workspace:*",
+    "@webgme-viz/flavor-meta": "workspace:*",
+    "@webgme-viz/flavor-model": "workspace:*",
+    "@webgme-viz/library-manager": "workspace:*",
+    "@webgme-viz/object-browser": "workspace:*",
+    "@webgme-viz/project-manager": "workspace:*",
+    "@webgme-viz/property-editor": "workspace:*",
+    "@webgme-viz/toolbar": "workspace:*",
+    "@webgme-viz/visualizer": "workspace:*"
+  }
+}

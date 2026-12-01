@@ -1,4 +1,5 @@
 import {
+  getMetaRuleItems,
   CREATE_WIDGET_ALL_NAMESPACES,
   CREATE_WIDGET_PROJECT_ONLY,
   createOpenCreateWidgetAction,
@@ -45,7 +46,7 @@ export function resolveCreatableItems(
     if (activeNode?.getValidChildrenTypes) {
       candidateIds.push(...activeNode.getValidChildrenTypes());
     } else if (activeNode?.getOwnJsonMeta?.().children?.items) {
-      candidateIds.push(...activeNode.getOwnJsonMeta().children!.items!.map((i) => i.id));
+      candidateIds.push(...getMetaRuleItems(activeNode.getOwnJsonMeta().children).map((i) => i.id));
     } else if (client.getAllMetaNodes) {
       candidateIds.push(...client.getAllMetaNodes().map((n) => n.getId()));
     }

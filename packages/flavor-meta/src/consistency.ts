@@ -1,4 +1,4 @@
-import type { GmeClientLike, GmeNodeLike } from '@webgme-viz/visualizer';
+import { getMetaRuleItems, type GmeClientLike, type GmeNodeLike } from '@webgme-viz/visualizer';
 
 export type MetaConsistencyCode =
   | 'INHERITANCE_CYCLE'
@@ -123,7 +123,7 @@ export function checkMetaConsistency(
 
     // 3. Broken child / pointer / set meta targets
     const ownMeta = node.getOwnJsonMeta?.();
-    for (const childItem of ownMeta?.children?.items ?? []) {
+    for (const childItem of getMetaRuleItems(ownMeta?.children)) {
       if (!client.getNode(childItem.id)) {
         issues.push({
           severity: 'warning',
@@ -135,7 +135,7 @@ export function checkMetaConsistency(
       }
     }
     for (const [ptrName, ptrRule] of Object.entries(ownMeta?.pointers ?? {})) {
-      for (const item of ptrRule.items ?? []) {
+      for (const item of getMetaRuleItems(ptrRule)) {
         if (!client.getNode(item.id)) {
           issues.push({
             severity: 'warning',

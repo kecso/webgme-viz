@@ -59,6 +59,7 @@ import {
   TERRITORY_EVENT_LOAD,
   WebGMEVisualizer,
   createOpenCreateWidgetAction,
+  getMetaRuleItems,
   createPropertiesAction,
   type CreateNodeParams,
   type FlavorActionDescriptor,
@@ -149,6 +150,17 @@ function buildControllerSvgMarkup(overflowPolicy: PortOverflowPolicy): string {
 </svg>`.trim();
 }
 
+/** Mock-internal rule storage; converted to the real parallel-array format on read. */
+interface StoredRule {
+  min?: number;
+  max?: number;
+  items?: Array<{ id: string; min?: number; max?: number }>;
+}
+type StoredMeta = Omit<GmeJsonMeta, 'children' | 'pointers'> & {
+  children?: StoredRule;
+  pointers?: Record<string, StoredRule>;
+};
+
 interface StoredMetaNode {
   id: string;
   name: string;
@@ -162,7 +174,7 @@ interface StoredMetaNode {
   attrs: Record<string, unknown>;
   sets: Record<string, string[]>;
   memberRegistries: Record<string, Record<string, Record<string, unknown>>>;
-  ownMeta: GmeJsonMeta;
+  ownMeta: StoredMeta;
   mixins: string[];
 }
 
@@ -208,6 +220,31 @@ const LIBRARY_TEMPLATES: Record<string, LibraryTemplate> = {
     ],
   },
 };
+
+/**
+ * The real webgme core reports containment/pointer rules as parallel arrays
+ * (`items: paths[]`, `minItems[]`, `maxItems[]`); the mock stores `{ id, min, max }` objects
+ * and converts on read so the demo exercises the same shape as a live server.
+ */
+function toRealJsonMeta(meta: StoredMeta): GmeJsonMeta {
+  const convert = (rule: StoredRule) => {
+    const items = getMetaRuleItems(rule);
+    return {
+      ...(rule.min !== undefined ? { min: rule.min } : {}),
+      ...(rule.max !== undefined ? { max: rule.max } : {}),
+      items: items.map((i) => i.id),
+      minItems: items.map((i) => i.min ?? -1),
+      maxItems: items.map((i) => i.max ?? -1),
+    };
+  };
+  return {
+    ...meta,
+    ...(meta.children ? { children: convert(meta.children) } : {}),
+    ...(meta.pointers
+      ? { pointers: Object.fromEntries(Object.entries(meta.pointers).map(([name, rule]) => [name, convert(rule)])) }
+      : {}),
+  };
+}
 
 /** Which demo template a library source resolves to (seed name, blob hash or origin project). */
 function libraryTemplateFor(arg: unknown): string {
@@ -648,7 +685,7 @@ class PlaygroundGmeClient implements GmeClientLike {
         getMemberIds: (setName) => d.sets[setName] ?? [],
         getMemberRegistry: (setName, memberId, regName) =>
           d.memberRegistries[setName]?.[memberId]?.[regName],
-        getOwnJsonMeta: () => d.ownMeta,
+        getOwnJsonMeta: () => toRealJsonMeta(d.ownMeta),
         getOwnMixinPaths: () => d.mixins,
         isMetaNode: () => !d.isLibraryRoot && d.id !== '',
         isAbstract: () => Boolean(d.registry['isAbstract']),
@@ -1122,7 +1159,7 @@ class PlaygroundGmeClient implements GmeClientLike {
     }
   }
 
-  setMemberRegistry(nodeId: string, setName: string, memberId: string, regName: string, value: unknown): void {
+  setMemberRegistry(nodeId: string, memberId: string, setName: string, regName: string, value: unknown): void {
     const d = this.metaStore.get(nodeId);
     if (!d) return;
     d.memberRegistries[setName] ??= {};
@@ -1230,6 +1267,25 @@ class PlaygroundGmeClient implements GmeClientLike {
     } else {
       items.push({ id: targetId, min, max });
     }
+    this.notifyAll();
+  }
+
+  setPointerMeta(
+    nodeId: string,
+    name: string,
+    rule: { min?: number; max?: number; items?: Array<{ id: string; min?: number; max?: number }> },
+  ): void {
+    const d = this.metaStore.get(nodeId);
+    if (!d) return;
+    d.ownMeta.pointers ??= {};
+    d.ownMeta.pointers[name] = { min: rule.min, max: rule.max, items: (rule.items ?? []).map((i) => ({ ...i })) };
+    this.notifyAll();
+  }
+
+  delPointerMeta(nodeId: string, name: string): void {
+    const d = this.metaStore.get(nodeId);
+    if (!d?.ownMeta.pointers) return;
+    delete d.ownMeta.pointers[name];
     this.notifyAll();
   }
 
@@ -1639,28 +1695,9 @@ const modelFlavor: VisualizationFlavor = {
   },
 };
 
-const metaFlavor = createMetaEditorFlavor();
-const metaFlavorWithCreate: VisualizationFlavor = {
-  ...metaFlavor,
-  createWidget: {
-    hideAbstract: false,
-    hideConnections: false,
-    resolveItems: (_ctx, c) =>
-      Array.from(client.metaStore.values())
-        .filter((n) => n.id !== '' && !n.isLibraryRoot && (!n.isLibraryElement || n.namespace))
-        .map((n) => ({
-          id: n.id,
-          name: String(c.getNode(n.id)?.getFullyQualifiedName?.() ?? n.name),
-          namespace: n.namespace ?? '',
-          category: n.namespace ? `${n.namespace} · Library` : 'Meta Types',
-          description: n.namespace
-            ? 'Library concept: show it on this sheet or derive a new meta type'
-            : 'Show on this sheet or derive a new meta type',
-          color: n.namespace ? '#f5f3ff' : '#eff6ff',
-          borderColor: n.namespace ? '#7c3aed' : '#1d4ed8',
-        })),
-  },
-};
+// The MetaEditor flavor's default part-browser config already lists every meta concept,
+// including library concepts under their fully qualified names.
+const metaFlavorWithCreate: VisualizationFlavor = createMetaEditorFlavor();
 
 const app = document.getElementById('gme-app') as GmeAppElement;
 const canvas = document.getElementById('canvas') as GmeDiagramCanvasElement;

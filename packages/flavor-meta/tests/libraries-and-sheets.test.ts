@@ -3,11 +3,14 @@ import type { GmeClientLike, GmeJsonMeta, GmeNodeLike, ScopeContext } from '@web
 import {
   DEFAULT_META_SHEET_ID,
   MetaSheetScope,
+  checkMetaConsistency,
+  createMetaCreateWidgetConfig,
   createMetaEditorFlavor,
   encodeMetaEdgeId,
   isLibraryMetaNode,
   nextMetaSheetId,
   readMetaSheets,
+  resolveAllMetaConcepts,
 } from '../src/index.js';
 
 interface N {
@@ -50,6 +53,11 @@ class LibClient implements GmeClientLike {
   isProjectReadOnly(): boolean {
     return this.readOnly;
   }
+  getAllMetaNodes(): GmeNodeLike[] {
+    return Array.from(this.nodes.values())
+      .filter((n) => n.meta)
+      .map((n) => this.getNode(n.id)!);
+  }
   getNode(id: string): GmeNodeLike | null {
     const d = this.nodes.get(id);
     if (!d) return null;
@@ -83,7 +91,7 @@ class LibClient implements GmeClientLike {
     const d = this.nodes.get(nodeId)!;
     d.sets[setName] = (d.sets[setName] ?? []).filter((m) => m !== memberId);
   }
-  setMemberRegistry(nodeId: string, setName: string, memberId: string, reg: string, value: unknown): void {
+  setMemberRegistry(nodeId: string, memberId: string, setName: string, reg: string, value: unknown): void {
     const d = this.nodes.get(nodeId)!;
     ((d.memberRegs[setName] ??= {})[memberId] ??= {})[reg] = value;
   }
@@ -355,5 +363,90 @@ describe('@webgme-viz/flavor-meta: libraries on MetaSheets, drop choices & sheet
     expect(requests[0]!.title).toBe('Library Concept: SignalLib.Block');
     expect(String((requests[0]!.initialData!['details'] as string[])[1])).toMatch(/Library "SignalLib"/);
     expect(requests[1]!.title).toBe('Built-in Meta Type: Comp');
+  });
+
+  it('lists all meta concepts, libraries included, as the default MetaEditor part-browser config', () => {
+    const c = setup();
+    c.put({ id: '/doc', name: 'Note', registry: { isMetaDocItem: true } });
+    c.put({
+      id: '/p/Abs',
+      name: 'Abs',
+      registry: { isAbstract: true, color: '#fff', borderColor: '#000' },
+    });
+    const items = resolveAllMetaConcepts(c);
+    expect(items.map((i) => i.id).sort()).toEqual(['/lib/Block', '/p/Abs', '/p/Comp']);
+    expect(items.find((i) => i.id === '/lib/Block')).toMatchObject({
+      name: 'SignalLib.Block',
+      namespace: 'SignalLib',
+      category: 'SignalLib · Library',
+    });
+    expect(items.find((i) => i.id === '/p/Abs')).toMatchObject({
+      name: 'Abs',
+      namespace: '',
+      category: 'Meta Types',
+      isAbstract: true,
+      color: '#fff',
+    });
+    const noMeta: GmeClientLike = { addUI: () => 't', removeUI: () => {}, updateTerritory: () => {}, getNode: () => null };
+    expect(resolveAllMetaConcepts(noMeta)).toEqual([]);
+
+    const cfg = createMetaEditorFlavor().createWidget!;
+    expect(cfg.hideAbstract).toBe(false);
+    expect(cfg.hideConnections).toBe(false);
+    expect(cfg.resolveItems!({ activeObjectId: '', activeTabId: null }, c).length).toBe(3);
+    const custom = createMetaCreateWidgetConfig({ hideAbstract: true });
+    expect(custom.hideAbstract).toBe(true);
+    expect(createMetaEditorFlavor({ createWidget: { libraryFilter: '' } }).createWidget!.libraryFilter).toBe('');
+  });
+
+  it('renders containment, pointer and set rules from the REAL webgme rule format (parallel arrays)', () => {
+    const c = new LibClient();
+    c.put({
+      id: '',
+      name: 'ROOT',
+      meta: false,
+      registry: { MetaSheets: [{ SetID: DEFAULT_META_SHEET_ID, title: 'META', order: 0 }] },
+      sets: { [DEFAULT_META_SHEET_ID]: ['/A', '/B', '/Missing'] },
+    });
+    c.put({
+      id: '/A',
+      name: 'A',
+      ownMeta: {
+        children: { min: -1, max: -1, items: ['/B', '/gone'], minItems: [0, -1], maxItems: [3, -1] },
+        pointers: {
+          target: { min: 1, max: 1, items: ['/B'], minItems: [1], maxItems: [1] },
+          many: { min: -1, max: -1, items: ['/B'], minItems: [-1], maxItems: [-1] },
+        },
+      },
+    });
+    c.put({ id: '/B', name: 'B' });
+    c.put({ id: '/Missing', name: 'Missing' });
+    const scope = new MetaSheetScope();
+    const proj = scope.project(ctx(), c, new Set(['', '/A', '/B', '/Missing']));
+    const byKind = (kind: string) => proj.edges.filter((e) => e.kind === kind);
+    expect(byKind('containment').map((e) => [e.dst.nodeId, e.labels?.dstText])).toEqual([['/B', '0..3']]);
+    expect(byKind('pointer').map((e) => [e.dst.nodeId, e.labels?.name, e.labels?.dstText])).toEqual([['/B', 'target', '1']]);
+    expect(byKind('set').map((e) => [e.dst.nodeId, e.labels?.name, e.labels?.dstText])).toEqual([['/B', 'many', '0..*']]);
+
+    const issues = checkMetaConsistency(['/A'], c);
+    expect(issues.map((i) => i.targetId)).toEqual(['/gone']);
+
+    const flavor = createMetaEditorFlavor();
+    const cardinality = flavor.actions!.find((a) => a.id === 'meta:edit-cardinality')!;
+    const seen: Array<{ initialData?: Record<string, unknown> }> = [];
+    return cardinality
+      .run({
+        client: c,
+        context: ctx(),
+        edgeId: encodeMetaEdgeId('containment', '/A', '/B'),
+        setContext: () => {},
+        requestModal: async (r) => {
+          seen.push(r);
+          return null;
+        },
+      })
+      .then(() => {
+        expect(seen[0]!.initialData).toMatchObject({ min: 0, max: '3' });
+      });
   });
 });

@@ -53,6 +53,22 @@ export function createStaticClientConnector(
   };
 }
 
+function parseServerUrl(serverUrl: string): {
+  origin: string;
+  protocol: string;
+  hostname: string;
+  port: number;
+} {
+  const url = new URL(serverUrl);
+  const protocol = url.protocol.replace(/:$/, '');
+  return {
+    origin: url.origin,
+    protocol,
+    hostname: url.hostname,
+    port: url.port ? Number(url.port) : protocol === 'https' ? 443 : 80,
+  };
+}
+
 function promisifyCallback(invoke: (cb: (err: unknown) => void) => void): Promise<void> {
   return new Promise((resolve, reject) => {
     invoke((err) => {
@@ -66,6 +82,10 @@ function promisifyCallback(invoke: (cb: (err: unknown) => void) => void): Promis
  * Connects `<gme-app server="..." project="..." branch="...">` to a live
  * `webgme-engine` server using either an injected `ClientCtor` or the browser
  * global `GME.classes.Client` (without bundling Socket.IO or RequireJS).
+ *
+ * `serverUrl` is exposed to the client config as `server: { protocol, host, port }`
+ * plus `serverUrl`. The stock client ignores both and talks to the page origin, so a
+ * cross-origin `serverUrl` without a custom `ClientCtor` is rejected with a clear error.
  */
 export function createWebGmeBrowserConnector(
   options: WebGmeBrowserConnectorOptions = {},
@@ -82,7 +102,23 @@ export function createWebGmeBrowserConnector(
 
       const cfg: Record<string, unknown> = { ...(options.gmeConfig ?? {}) };
       if (connectOpts.serverUrl) {
-        cfg['server'] = connectOpts.serverUrl;
+        const target = parseServerUrl(connectOpts.serverUrl);
+        const pageOrigin = (globalThis as { location?: { origin?: string } }).location?.origin;
+        if (!options.ClientCtor && pageOrigin && pageOrigin !== target.origin) {
+          // The stock browser Client (webgme.classes.build.js) always opens its socket on the
+          // page origin and only reads `gmeConfig.server.port` for karma runs.
+          throw new Error(
+            `The stock WebGME browser Client connects to the page origin (${pageOrigin}), not to "${target.origin}". ` +
+              'Serve the page from the WebGME server, proxy /socket.io, /api and /rest to it, or pass a custom `ClientCtor`.',
+          );
+        }
+        cfg['server'] = {
+          ...(typeof cfg['server'] === 'object' && cfg['server'] !== null ? cfg['server'] : {}),
+          protocol: target.protocol,
+          host: target.hostname,
+          port: target.port,
+        };
+        cfg['serverUrl'] = connectOpts.serverUrl;
       }
 
       const client = new Ctor(cfg);

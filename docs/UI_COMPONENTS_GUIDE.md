@@ -239,6 +239,17 @@ Covers classic WebGME library management (AddOrUpdateLibraryDialog and the tree-
 
 ---
 
+## Testing Against a Real Server
+
+All components are also exercised against a real `webgme-engine` server and the stock browser client (in-memory, no auth, no Docker): `pnpm test:live`, with `pnpm live:start|stop|status|reset|logs` for interactive use. Client-contract notes that custom clients and flavors should respect:
+
+- `getJsonMeta()` / `getOwnJsonMeta()` list rule targets as path strings with parallel `minItems` / `maxItems` arrays. Read them with `getMetaRuleItems(rule)` / `findMetaRuleItem(rule, id)` from `@webgme-viz/visualizer`, which also accepts `{ id, min, max }` items.
+- Create pointer and set rules with `setPointerMeta` (rule-level limits decide pointer vs set); `addPointerRuleTarget` / `removePointerRuleTarget` in `@webgme-viz/flavor-meta` do this.
+- `setMemberRegistry(path, memberPath, setId, name, value)` takes the member before the set; `copyMoreNodes` / `moveMoreNodes` take `parentId` inside the parameters.
+- The stock client has no `getValidConnectionTypes`; the ModelEditor derives connection types from the META (`resolveValidConnectionTypes`) unless the client provides the method.
+
+See [`LIVE_TEST_ENVIRONMENT.md`](LIVE_TEST_ENVIRONMENT.md) for the full list of findings and fixes.
+
 ## Roadmap Note: Multi-Selection on the Canvas
 
 Single-node / single-edge selection is currently active on `<gme-diagram-canvas>` (left-click selects, left-click on background deselects).

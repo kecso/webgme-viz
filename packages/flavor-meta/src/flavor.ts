@@ -1,12 +1,17 @@
 import {
   createPropertiesAction,
+  findMetaRuleItem,
+  getMetaRuleItems,
   type ActionFormSchema,
+  type CreateWidgetConfig,
+  type CreateWidgetItem,
   type FlavorActionDescriptor,
   type FlavorModalHandler,
   type GmeClientLike,
   type VisualizationFlavor,
 } from '@webgme-viz/visualizer';
 import { checkMetaConsistency } from './consistency.js';
+import { addPointerRuleTarget, removePointerRuleTarget, type PointerRuleKind } from './pointer-rules.js';
 import {
   ALL_META_RELATION_KINDS,
   MetaSheetScope,
@@ -28,6 +33,47 @@ export interface CreateMetaEditorFlavorOptions extends MetaEditorFlavorOptions {
   actions?: readonly FlavorActionDescriptor[];
   /** Decoupled modal handler (AttributeDetails, Cardinality, CreateMetaNode, ConsistencyReport) */
   onModalRequest?: FlavorModalHandler;
+  /** Overrides for the default part-browser config (`createMetaCreateWidgetConfig()`) */
+  createWidget?: CreateWidgetConfig;
+}
+
+/**
+ * Lists every meta concept of the project as a part-browser item, library
+ * concepts included under their fully qualified names (classic MetaEditor uses
+ * `getValidChildrenTypesDetailed(null, true)`, i.e. all meta nodes). Dropping an
+ * item onto a sheet either shows it there or derives a new meta type from it.
+ */
+export function resolveAllMetaConcepts(client: GmeClientLike): CreateWidgetItem[] {
+  const items: CreateWidgetItem[] = [];
+  for (const node of client.getAllMetaNodes?.() ?? []) {
+    const id = node.getId();
+    if (id === '' || node.getRegistry('isMetaDocItem') === true || node.isLibraryRoot?.()) continue;
+    const namespace = node.getNamespace?.() ?? '';
+    const shortName = String(node.getAttribute('name') ?? id);
+    items.push({
+      id,
+      name: namespace ? (node.getFullyQualifiedName?.() ?? `${namespace}.${shortName}`) : shortName,
+      namespace,
+      category: namespace ? `${namespace} · Library` : 'Meta Types',
+      description: namespace
+        ? 'Library concept: show it on this sheet or derive a new meta type'
+        : 'Show on this sheet or derive a new meta type',
+      isAbstract: Boolean(node.isAbstract?.() || node.getRegistry('isAbstract') === true),
+      isConnection: Boolean(node.isConnection?.()),
+      color: node.getRegistry('color') as string | undefined,
+      borderColor: node.getRegistry('borderColor') as string | undefined,
+    });
+  }
+  return items;
+}
+
+export function createMetaCreateWidgetConfig(overrides: CreateWidgetConfig = {}): CreateWidgetConfig {
+  return {
+    hideAbstract: false,
+    hideConnections: false,
+    resolveItems: (_ctx, client) => resolveAllMetaConcepts(client),
+    ...overrides,
+  };
 }
 
 export const WEB_GME_ATTRIBUTE_TYPES = [
@@ -543,7 +589,7 @@ function buildMetaActions(scope: MetaSheetScope): FlavorActionDescriptor[] {
           client.setRegistry?.(newId, 'isAbstract', true);
         }
         client.addMember?.(rootId, newId, sheetId);
-        client.setMemberRegistry?.(rootId, sheetId, newId, 'position', pos);
+        client.setMemberRegistry?.(rootId, newId, sheetId, 'position', pos);
       });
     },
   };
@@ -728,7 +774,7 @@ function buildMetaActions(scope: MetaSheetScope): FlavorActionDescriptor[] {
       const gmeNode = client.getNode(nodeId);
       const pointers = gmeNode?.getOwnJsonMeta?.().pointers ?? {};
       const fmtTargets = (ptrName: string) => {
-        const items = pointers[ptrName]?.items ?? [];
+        const items = getMetaRuleItems(pointers[ptrName]);
         if (items.length === 0) return '(none)';
         return items
           .map((i) => `${String(client.getNode(i.id)?.getAttribute('name') ?? i.id)} [${formatMultiplicity(i.min, i.max)}]`)
@@ -862,11 +908,11 @@ function buildMetaActions(scope: MetaSheetScope): FlavorActionDescriptor[] {
       let curMin: number | undefined;
       let curMax: number | undefined;
       if (parsed.kind === 'containment') {
-        const item = srcMeta?.children?.items?.find((x) => x.id === parsed.dstId);
+        const item = findMetaRuleItem(srcMeta?.children, parsed.dstId);
         curMin = item?.min;
         curMax = item?.max;
       } else if (parsed.relName) {
-        const item = srcMeta?.pointers?.[parsed.relName]?.items?.find((x) => x.id === parsed.dstId);
+        const item = findMetaRuleItem(srcMeta?.pointers?.[parsed.relName], parsed.dstId);
         curMin = item?.min;
         curMax = item?.max;
       }
@@ -929,16 +975,16 @@ function buildMetaActions(scope: MetaSheetScope): FlavorActionDescriptor[] {
       const nextName = modalResult['name'].trim();
       if (!nextName || nextName === parsed.relName) return;
 
-      const item = client
-        .getNode(parsed.srcId)
-        ?.getOwnJsonMeta?.()
-        .pointers?.[parsed.relName]?.items?.find((x) => x.id === parsed.dstId);
+      const item = findMetaRuleItem(
+        client.getNode(parsed.srcId)?.getOwnJsonMeta?.().pointers?.[parsed.relName],
+        parsed.dstId,
+      );
       const min = item?.min ?? -1;
       const max = item?.max ?? (parsed.kind === 'pointer' ? 1 : -1);
 
       withTx(client, `Rename ${parsed.kind} to ${nextName}`, () => {
-        client.delPointerMetaTarget?.(parsed.srcId, parsed.relName!, parsed.dstId);
-        client.setPointerMetaTarget?.(parsed.srcId, nextName, parsed.dstId, min, max);
+        removePointerRuleTarget(client, parsed.srcId, parsed.relName!, parsed.dstId);
+        addPointerRuleTarget(client, parsed.srcId, nextName, parsed.dstId, parsed.kind as PointerRuleKind, min, max);
       });
     },
   };
@@ -1000,6 +1046,7 @@ export function createMetaEditorFlavor(
     shapeContributor: scope.shapeResolver,
     actions,
     onModalRequest: options.onModalRequest,
+    createWidget: createMetaCreateWidgetConfig(options.createWidget),
     capabilities: {
       allowRotation: false,
       connectToConnection: false,

@@ -97,7 +97,7 @@ export function createClientLibraryService(
   } else if (c.getProjects) {
     service.listSourceProjects = async () => {
       const list = await call<Array<{ _id: string; branches?: Record<string, string> }>>((cb) =>
-        c.getProjects!({ branches: true, rights: true }, cb),
+        c.getProjects!({ branches: true, rights: true, info: true }, cb),
       );
       return (list ?? []).map((p) => ({ id: p._id, branches: { ...(p.branches ?? {}) } }));
     };

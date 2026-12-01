@@ -1,0 +1,71 @@
+{
+  "registry": {
+    "MetaSheets": [
+      { "SetID": "MetaAspectSet_blocks", "title": "Blocks", "order": 1 },
+      { "SetID": "MetaAspectSet_wiring", "title": "Wiring", "order": 2 }
+    ]
+  },
+  "children": [
+    {
+      "id": "@name:Component",
+      "attributes": { "name": "Component" },
+      "pointers": { "base": "@meta:FCO" },
+      "registry": { "isAbstract": true },
+      "attribute_meta": { "label": { "type": "string" } },
+      "children_meta": { "@meta:Port": { "min": 0, "max": -1 }, "min": -1, "max": -1 }
+    },
+    { "id": "@name:Source", "attributes": { "name": "Source" }, "pointers": { "base": "@meta:Component" }, "registry": { "color": "#dbeafe" } },
+    {
+      "id": "@name:Gain",
+      "attributes": { "name": "Gain" },
+      "pointers": { "base": "@meta:Component" },
+      "attribute_meta": { "k": { "type": "float" } },
+      "registry": { "color": "#dcfce7" }
+    },
+    { "id": "@name:Sink", "attributes": { "name": "Sink" }, "pointers": { "base": "@meta:Component" }, "registry": { "color": "#fee2e2" } },
+    {
+      "id": "@name:Port",
+      "attributes": { "name": "Port" },
+      "pointers": { "base": "@meta:FCO" },
+      "attribute_meta": { "direction": { "type": "string" } }
+    },
+    {
+      "id": "@name:Signal",
+      "attributes": { "name": "Signal" },
+      "pointers": { "base": "@meta:FCO" },
+      "pointer_meta": {
+        "src": { "@meta:Port": { "min": 1, "max": 1 }, "min": 1, "max": 1 },
+        "dst": { "@meta:Port": { "min": 1, "max": 1 }, "min": 1, "max": 1 }
+      }
+    },
+    {
+      "id": "@name:System",
+      "attributes": { "name": "System" },
+      "pointers": { "base": "@meta:FCO" },
+      "children_meta": {
+        "@meta:Component": { "min": 0, "max": -1 },
+        "@meta:Signal": { "min": 0, "max": -1 },
+        "min": -1,
+        "max": -1
+      }
+    }
+  ],
+  "sets": {
+    "MetaAspectSet": ["@name:Component", "@name:Source", "@name:Gain", "@name:Sink", "@name:Port", "@name:Signal", "@name:System"],
+    "MetaAspectSet_blocks": ["@name:Component", "@name:Source", "@name:Gain", "@name:Sink", "@name:System"],
+    "MetaAspectSet_wiring": ["@name:Port", "@name:Signal"]
+  },
+  "member_registry": {
+    "MetaAspectSet_blocks": {
+      "@name:Component": { "position": { "x": 260, "y": 40 } },
+      "@name:Source": { "position": { "x": 40, "y": 240 } },
+      "@name:Gain": { "position": { "x": 260, "y": 240 } },
+      "@name:Sink": { "position": { "x": 480, "y": 240 } },
+      "@name:System": { "position": { "x": 560, "y": 40 } }
+    },
+    "MetaAspectSet_wiring": {
+      "@name:Port": { "position": { "x": 80, "y": 60 } },
+      "@name:Signal": { "position": { "x": 360, "y": 60 } }
+    }
+  }
+}
