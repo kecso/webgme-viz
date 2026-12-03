@@ -1,3 +1,5 @@
+import type { ToolbarButtonItemLike, ToolbarDisplayMode } from '@webgme-viz/visualizer';
+
 export type ProjectManagerMode = 'panel' | 'popup';
 
 export type ProjectManagerTab = 'projects' | 'branches' | 'history';
@@ -136,7 +138,12 @@ export type CreateProjectSource =
   | { readonly kind: 'blank' }
   | { readonly kind: 'seed'; readonly seed: SeedDescriptor }
   | { readonly kind: 'duplicate'; readonly projectId: string }
-  | { readonly kind: 'package'; readonly blobHash: string; readonly withHistory?: boolean };
+  | { readonly kind: 'package'; readonly blobHash: string; readonly withHistory?: boolean }
+  | {
+      readonly kind: 'custom';
+      readonly flavorId: string;
+      readonly payload: Readonly<Record<string, unknown>>;
+    };
 
 export interface CreateProjectRequest {
   readonly projectName: string;
@@ -288,10 +295,143 @@ export interface ProjectServiceLike {
 }
 
 export type ProjectServiceCapabilities = Readonly<Record<ProjectManagerActionId, boolean>> & {
+  readonly closeProject: boolean;
   readonly tags: boolean;
   readonly seeds: boolean;
   readonly watch: boolean;
 };
+
+/** 14x14 inline SVG icons shared between `<gme-project-manager>` and `wireProjectManager`. */
+export const PM_ICON_PROJECTS =
+  '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5A1.5 1.5 0 0 1 3.5 2h3.2l1.3 1.5h4.5A1.5 1.5 0 0 1 14 5v7.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 12.5z"/></svg>';
+
+export const PM_ICON_SYNC_UP =
+  '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 12V3.5"/><path d="M4.5 7 8 3.5 11.5 7"/><path d="M3 13.5h10"/></svg>';
+
+export const PM_ICON_CLOSE =
+  '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 2.5H3.5A1.5 1.5 0 0 0 2 4v8a1.5 1.5 0 0 0 1.5 1.5H6"/><path d="M10.5 11 14 8l-3.5-3"/><path d="M6 8h8"/></svg>';
+
+export interface ProjectCreateFlavorContext {
+  readonly projectName: string;
+  readonly ownerId: string;
+  readonly projectKind: string;
+  readonly values: Readonly<Record<string, unknown>>;
+  readonly setValues: (patch: Readonly<Record<string, unknown>>) => void;
+  readonly setProjectName: (name: string) => void;
+  readonly requestRender: () => void;
+}
+
+export interface ProjectCreateFlavor {
+  readonly id: string;
+  readonly label: string;
+  readonly hideBuiltinSources?: boolean;
+  readonly initialValues?: () => Record<string, unknown>;
+  readonly render: (container: HTMLElement, context: ProjectCreateFlavorContext) => void;
+  readonly validate?: (values: Readonly<Record<string, unknown>>) => string | null;
+  readonly create?: (request: CreateProjectRequest) => Promise<string>;
+}
+
+export interface PreOpenPromptOption {
+  readonly id: string;
+  readonly label: string;
+  readonly description?: string;
+  readonly variant?: 'default' | 'primary' | 'danger';
+  readonly input?: {
+    readonly label: string;
+    readonly placeholder?: string;
+    readonly defaultValue?: string;
+    readonly required?: boolean;
+  };
+}
+
+export interface PreOpenPromptRequest {
+  readonly title: string;
+  readonly message: string;
+  readonly options: readonly PreOpenPromptOption[];
+  readonly cancelLabel?: string;
+}
+
+export interface PreOpenPromptResult {
+  readonly optionId: string;
+  readonly inputValue?: string;
+}
+
+export interface BeforeOpenProjectContext {
+  readonly projectId: string;
+  readonly project: ProjectSummary | null;
+  readonly branchName: string | null;
+  readonly promptChoice: (request: PreOpenPromptRequest) => Promise<PreOpenPromptResult | null>;
+}
+
+export type BeforeOpenProjectDecision =
+  | void
+  | 'proceed'
+  | 'cancel'
+  | {
+      readonly action: 'proceed';
+      readonly projectId?: string;
+      readonly branchName?: string | null;
+      readonly notice?: string;
+      readonly refresh?: boolean;
+    }
+  | {
+      readonly action: 'cancel';
+      readonly notice?: string;
+    };
+
+export type ProjectBadgeTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger';
+
+export interface ProjectBadge {
+  readonly label: string;
+  readonly title?: string;
+  readonly tone?: ProjectBadgeTone;
+}
+
+export type ProjectSyncState =
+  | 'unlinked'
+  | 'synced'
+  | 'ahead'
+  | 'behind'
+  | 'diverged'
+  | 'syncing'
+  | 'offline'
+  | 'error';
+
+export interface ProjectSyncAction {
+  readonly id: string;
+  readonly label: string;
+  readonly title?: string;
+  readonly variant?: 'default' | 'primary' | 'danger';
+  readonly disabled?: boolean;
+}
+
+export interface ProjectSyncStatus {
+  readonly state: ProjectSyncState;
+  readonly summary: string;
+  readonly detail?: string;
+  readonly badgeText?: string;
+  readonly canSyncUp?: boolean;
+  readonly actions?: readonly ProjectSyncAction[];
+}
+
+export interface ProjectSyncResult {
+  readonly ok: boolean;
+  readonly message?: string;
+  readonly status?: ProjectSyncStatus;
+  readonly refresh?: boolean;
+}
+
+export interface ProjectSyncProvider {
+  readonly getStatus: (session: ProjectSession) => Promise<ProjectSyncStatus | null>;
+  readonly sync: (session: ProjectSession, actionId?: string) => Promise<ProjectSyncResult>;
+  readonly onStatusChange?: (listener: (status: ProjectSyncStatus | null) => void) => () => void;
+}
+
+export interface ProjectManagerToolbarQuickActions {
+  readonly syncUp?: boolean;
+  readonly closeProject?: boolean;
+  readonly showIcons?: boolean;
+}
 
 export interface ProjectManagerConfig {
   /** Explicit whitelist of visible tabs (default all) */
@@ -315,6 +455,20 @@ export interface ProjectManagerConfig {
    * (classic AssetWidget). When omitted, imports take a blob hash instead.
    */
   readonly uploadPackage?: (file: File) => Promise<string>;
+  /** Domain flavor extension for creating new projects with external source requirements. */
+  readonly createFlavor?: ProjectCreateFlavor;
+  /** Preflight hook invoked before opening a project or switching branches. */
+  readonly beforeOpenProject?: (
+    context: BeforeOpenProjectContext,
+  ) => Promise<BeforeOpenProjectDecision> | BeforeOpenProjectDecision;
+  /** Custom choice-prompt renderer overriding the built-in choice dialog. */
+  readonly promptChoice?: (request: PreOpenPromptRequest) => Promise<PreOpenPromptResult | null>;
+  /** Optional badges rendered alongside project list entries. */
+  readonly getProjectBadges?: (project: ProjectSummary) => readonly ProjectBadge[];
+  /** Optional session-bound sync provider surfaced in the panel and toolbar quick actions. */
+  readonly syncProvider?: ProjectSyncProvider;
+  /** Enables optional Sync Up and Close Project quick actions in `<gme-project-manager>`'s toolbar slot. */
+  readonly toolbarQuickActions?: ProjectManagerToolbarQuickActions;
 }
 
 export interface ConfirmRequest {
@@ -634,6 +788,7 @@ export function getServiceCapabilities(service: ProjectServiceLike | null | unde
     deleteTag: has(s.deleteTag),
     viewCommit: has(s.selectCommit),
     squashCommits: has(s.squashCommits),
+    closeProject: has(s.closeProject),
     tags: has(s.getTags),
     seeds: has(s.listSeeds),
     watch: has(s.watchProjects) || has(s.watchProject),
@@ -672,7 +827,8 @@ const READ_ACTIONS = new Set<ProjectManagerActionId>([
  * delete for delete/transfer — as in classic ProjectInfoDialog).
  */
 export function isActionAvailable(action: ProjectManagerActionId, ctx: ActionContext): boolean {
-  if (!ctx.capabilities[action]) return false;
+  const canCustomCreate = action === 'createProject' && typeof ctx.config?.createFlavor?.create === 'function';
+  if (!ctx.capabilities[action] && !canCustomCreate) return false;
   if (ctx.config?.hiddenActions?.includes(action)) return false;
   const rights = ctx.rights;
   if (rights) {
@@ -687,6 +843,112 @@ export function resolveVisibleTabs(config: ProjectManagerConfig = {}): ProjectMa
   const base = config.tabs && config.tabs.length > 0 ? config.tabs : ALL_PROJECT_MANAGER_TABS;
   const hidden = new Set(config.hiddenTabs ?? []);
   return ALL_PROJECT_MANAGER_TABS.filter((t) => base.includes(t) && !hidden.has(t));
+}
+
+export interface BuildProjectToolbarButtonConfig {
+  readonly id?: string;
+  readonly label?: string;
+  readonly icon?: string;
+  readonly displayMode?: ToolbarDisplayMode;
+  readonly title?: string;
+  readonly group?: string;
+}
+
+export interface BuildProjectToolbarItemsInput {
+  readonly session: ProjectSession;
+  readonly userId: string | null;
+  readonly busy: string | null;
+  readonly canCloseProject: boolean;
+  readonly hasSyncProvider: boolean;
+  readonly syncStatus: ProjectSyncStatus | null;
+  readonly toolbarButton?: BuildProjectToolbarButtonConfig;
+  readonly syncUpButton?: boolean | BuildProjectToolbarButtonConfig;
+  readonly closeButton?: boolean | BuildProjectToolbarButtonConfig;
+  readonly showIcons?: boolean;
+  readonly onOpenManager: () => void | Promise<void>;
+  readonly onSyncUp: () => void | Promise<void>;
+  readonly onCloseProject: () => void | Promise<void>;
+}
+
+export function formatSessionToolbarLabel(session: ProjectSession, userId: string | null): string {
+  if (!session.projectId) return 'Projects';
+  const name = formatProjectDisplayName(session.projectId, userId);
+  return session.branchName ? `${name} · ${session.branchName}` : `${name} @ ${shortHash(session.commitHash)}`;
+}
+
+/**
+ * Builds toolbar items and a deterministic change-detection signature shared by
+ * `<gme-project-manager>` and `wireProjectManager`.
+ */
+export function buildProjectToolbarItems(
+  input: BuildProjectToolbarItemsInput,
+): { items: ToolbarButtonItemLike[]; signature: string } {
+  const btn = input.toolbarButton ?? {};
+  const label = btn.label ?? formatSessionToolbarLabel(input.session, input.userId);
+  const showIcons = input.showIcons === true;
+  const mainIcon = btn.icon ?? (showIcons ? PM_ICON_PROJECTS : undefined);
+  const mainMode = btn.displayMode ?? (showIcons ? 'icon-text' : undefined);
+  const items: ToolbarButtonItemLike[] = [
+    {
+      id: btn.id ?? 'global:project-manager',
+      kind: 'button',
+      label,
+      ...(mainIcon ? { icon: mainIcon } : {}),
+      ...(mainMode ? { displayMode: mainMode } : {}),
+      title: btn.title ?? 'Open Project Manager (projects, branches, tags & history)',
+      group: btn.group ?? 'project',
+      onClick: input.onOpenManager,
+    },
+  ];
+
+  const sigParts: string[] = [`pm:${label}:${mainIcon ?? ''}:${mainMode ?? ''}`];
+  const hasProject = Boolean(input.session.projectId);
+  const isBusy = Boolean(input.busy);
+
+  if (input.syncUpButton) {
+    const cfg = typeof input.syncUpButton === 'object' ? input.syncUpButton : {};
+    const disabled =
+      !hasProject || isBusy || !input.hasSyncProvider || input.syncStatus?.canSyncUp === false;
+    const summary = input.syncStatus?.summary;
+    const baseTitle = cfg.title ?? 'Sync Up: commit and push to bound remote';
+    const title = summary ? `${baseTitle} (${summary})` : baseTitle;
+    const syncIcon = cfg.icon ?? PM_ICON_SYNC_UP;
+    const syncMode = cfg.displayMode ?? 'icon-only';
+    const badgeText = input.syncStatus?.badgeText;
+    items.push({
+      id: cfg.id ?? 'project:sync-up',
+      kind: 'button',
+      label: cfg.label ?? 'Sync Up',
+      icon: syncIcon,
+      displayMode: syncMode,
+      title,
+      group: cfg.group ?? btn.group ?? 'project',
+      disabled,
+      ...(badgeText ? { badgeText } : {}),
+      onClick: input.onSyncUp,
+    });
+    sigParts.push(`sync:${disabled}:${badgeText ?? ''}:${title}`);
+  }
+
+  if (input.closeButton) {
+    const cfg = typeof input.closeButton === 'object' ? input.closeButton : {};
+    const disabled = !hasProject || isBusy || !input.canCloseProject;
+    const title = cfg.title ?? 'Close active project';
+    items.push({
+      id: cfg.id ?? 'project:close',
+      kind: 'button',
+      label: cfg.label ?? 'Close Project',
+      icon: cfg.icon ?? PM_ICON_CLOSE,
+      displayMode: cfg.displayMode ?? 'icon-only',
+      title,
+      group: cfg.group ?? btn.group ?? 'project',
+      disabled,
+      onClick: input.onCloseProject,
+    });
+    sigParts.push(`close:${disabled}:${title}`);
+  }
+
+  return { items, signature: sigParts.join('|') };
 }
 
 export function errorMessage(err: unknown): string {

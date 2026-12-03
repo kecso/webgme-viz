@@ -354,6 +354,11 @@ export function createClientProjectService(
           ),
         );
       }
+      if (src.kind === 'custom') {
+        throw new Error(
+          'Custom project source requires createFlavor.create or a custom ProjectServiceLike.createProject implementation.',
+        );
+      }
       if (!c.seedProject) throw new Error('Seeding projects is not supported by this client.');
       const seed =
         src.kind === 'seed'

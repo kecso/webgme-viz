@@ -1,11 +1,12 @@
 import type {
   GmeClientLike,
   GmeWorkspaceStore,
+  ToolbarDisplayMode,
   ToolbarRegistryLike,
 } from '@webgme-viz/visualizer';
 import {
-  formatProjectDisplayName,
-  shortHash,
+  buildProjectToolbarItems,
+  type BuildProjectToolbarButtonConfig,
   type ProjectManagerConfig,
   type ProjectManagerMode,
   type ProjectManagerTab,
@@ -30,11 +31,13 @@ export interface ProjectManagerElementLike {
   removeEventListener?(type: string, listener: (ev: Event) => void): void;
 }
 
-export interface ProjectManagerToolbarButtonOptions {
+export interface ProjectManagerToolbarButtonOptions extends BuildProjectToolbarButtonConfig {
   readonly sourceId?: string;
   readonly id?: string;
   /** Static label; defaults to the open `project · branch` (or "Projects") */
   readonly label?: string;
+  readonly icon?: string;
+  readonly displayMode?: ToolbarDisplayMode;
   readonly title?: string;
   readonly group?: string;
   readonly priority?: number;
@@ -53,6 +56,12 @@ export interface WireProjectManagerOptions {
   /** Registers a toolbar button that opens the popup (or calls `onFocusPanel` in panel mode) */
   toolbarRegistry?: ToolbarRegistryLike;
   toolbarButton?: ProjectManagerToolbarButtonOptions;
+  /** Optional Sync Up quick action button contributed alongside the Project Manager button. */
+  syncUpButton?: boolean | BuildProjectToolbarButtonConfig;
+  /** Optional Close Project quick action button contributed alongside the Project Manager button. */
+  closeButton?: boolean | BuildProjectToolbarButtonConfig;
+  /** Render default icons on toolbar items when true (default `false` unless quick actions enabled). */
+  showToolbarIcons?: boolean;
   onOpen?: (session: ProjectSession & { source: 'user' | 'service' }) => void;
   onChange?: (event: Exclude<ProjectManagerEvent, { type: 'session' }>) => void;
   onFocusPanel?: () => void;
@@ -71,13 +80,13 @@ export interface WiredProjectManager {
   dispose(): void;
 }
 
-function sessionLabel(session: ProjectSession, userId: string | null): string {
-  if (!session.projectId) return 'Projects';
-  const name = formatProjectDisplayName(session.projectId, userId);
-  return session.branchName ? `${name} · ${session.branchName}` : `${name} @ ${shortHash(session.commitHash)}`;
-}
-
-const CHANGE_EVENTS = ['gme-project-change', 'gme-ref-change', 'gme-merge-complete', 'gme-project-export'];
+const CHANGE_EVENTS = [
+  'gme-project-change',
+  'gme-ref-change',
+  'gme-merge-complete',
+  'gme-project-export',
+  'gme-project-sync',
+];
 
 /**
  * Self-contained wiring helper for `@webgme-viz/project-manager`, for use
@@ -103,7 +112,10 @@ export function wireProjectManager(options: WireProjectManagerOptions = {}): Wir
 
   let mode: ProjectManagerMode = options.mode ?? 'popup';
   target.mode = mode;
-  if (options.config) target.config = options.config;
+  if (options.config) {
+    target.config = options.config;
+    controller.setConfig(options.config);
+  }
   if (options.service) target.setService(options.service);
   else if (options.client) target.setClient(options.client);
 
@@ -133,27 +145,37 @@ export function wireProjectManager(options: WireProjectManagerOptions = {}): Wir
   if (options.toolbarRegistry) {
     const reg = options.toolbarRegistry;
     const btn = options.toolbarButton ?? {};
-    let lastLabel = '';
+    let lastSignature = '';
     const register = () => {
       const s = controller.getState();
-      const label = btn.label ?? sessionLabel(s.session, s.userId);
-      if (label === lastLabel) return;
-      lastLabel = label;
+      const cfg = controller.getConfig();
+      const quick = cfg.toolbarQuickActions;
+      const syncUpButton = options.syncUpButton ?? quick?.syncUp;
+      const closeButton = options.closeButton ?? quick?.closeProject;
+      const showIcons = options.showToolbarIcons ?? quick?.showIcons;
+      const { items, signature } = buildProjectToolbarItems({
+        session: s.session,
+        userId: s.userId,
+        busy: s.busy,
+        canCloseProject: s.capabilities.closeProject,
+        hasSyncProvider: Boolean(cfg.syncProvider),
+        syncStatus: s.syncStatus,
+        toolbarButton: btn,
+        syncUpButton,
+        closeButton,
+        showIcons,
+        onOpenManager: () => {
+          if (mode === 'popup') target.openPopup();
+          else options.onFocusPanel?.();
+        },
+        onSyncUp: () => void controller.runSync('sync-up'),
+        onCloseProject: () => void controller.closeProject(),
+      });
+      if (signature === lastSignature) return;
+      lastSignature = signature;
       unregisterToolbar = reg.registerSource(
         btn.sourceId ?? 'component:project-manager',
-        [
-          {
-            id: btn.id ?? 'global:project-manager',
-            kind: 'button',
-            label,
-            title: btn.title ?? 'Open Project Manager (projects, branches, tags & history)',
-            group: btn.group ?? 'project',
-            onClick: () => {
-              if (mode === 'popup') target.openPopup();
-              else options.onFocusPanel?.();
-            },
-          },
-        ],
+        items,
         { priority: btn.priority ?? 5 },
       );
     };
@@ -170,6 +192,7 @@ export function wireProjectManager(options: WireProjectManagerOptions = {}): Wir
     },
     setConfig(config) {
       target.config = config;
+      controller.setConfig(config);
     },
     setService(service) {
       target.setService(service);

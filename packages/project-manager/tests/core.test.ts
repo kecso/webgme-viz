@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  EMPTY_SESSION,
+  PM_ICON_CLOSE,
+  PM_ICON_PROJECTS,
+  PM_ICON_SYNC_UP,
   buildProjectId,
+  buildProjectToolbarItems,
   deriveSnapshotSeeds,
   errorMessage,
   filterProjects,
@@ -203,5 +208,81 @@ describe('@webgme-viz/project-manager: core helpers', () => {
     expect(isActionAvailable('createProject', { capabilities: caps, rights: ro })).toBe(true);
     expect(isActionAvailable('squashCommits', { capabilities: caps, config: { hiddenActions: ['squashCommits'] } })).toBe(false);
     expect(isActionAvailable('createProject', { capabilities: none })).toBe(false);
+    expect(caps.closeProject).toBe(true);
+    expect(none.closeProject).toBe(false);
+    expect(
+      isActionAvailable('createProject', {
+        capabilities: none,
+        config: {
+          createFlavor: {
+            id: 'git',
+            label: 'Git',
+            render: () => {},
+            create: async () => 'guest+New',
+          },
+        },
+      }),
+    ).toBe(true);
+  });
+
+  it('builds project manager, sync-up and close toolbar items with icons and change signatures', () => {
+    const noop = () => {};
+    const closed = buildProjectToolbarItems({
+      session: EMPTY_SESSION,
+      userId: 'alice',
+      busy: null,
+      canCloseProject: true,
+      hasSyncProvider: true,
+      syncStatus: null,
+      syncUpButton: true,
+      closeButton: true,
+      showIcons: true,
+      onOpenManager: noop,
+      onSyncUp: noop,
+      onCloseProject: noop,
+    });
+    expect(closed.items).toHaveLength(3);
+    expect(closed.items[0]).toMatchObject({
+      id: 'global:project-manager',
+      label: 'Projects',
+      icon: PM_ICON_PROJECTS,
+      displayMode: 'icon-text',
+    });
+    expect(closed.items[1]).toMatchObject({
+      id: 'project:sync-up',
+      icon: PM_ICON_SYNC_UP,
+      displayMode: 'icon-only',
+      disabled: true,
+    });
+    expect(closed.items[2]).toMatchObject({
+      id: 'project:close',
+      icon: PM_ICON_CLOSE,
+      displayMode: 'icon-only',
+      disabled: true,
+    });
+
+    const open = buildProjectToolbarItems({
+      session: { projectId: 'alice+Drone', branchName: 'main', commitHash: '#1234567', readOnly: false },
+      userId: 'alice',
+      busy: null,
+      canCloseProject: true,
+      hasSyncProvider: true,
+      syncStatus: { state: 'ahead', summary: '1 local commit', badgeText: '1', canSyncUp: true },
+      syncUpButton: true,
+      closeButton: true,
+      showIcons: true,
+      onOpenManager: noop,
+      onSyncUp: noop,
+      onCloseProject: noop,
+    });
+    expect(open.signature).not.toBe(closed.signature);
+    expect(open.items[0]?.label).toBe('Drone · main');
+    expect(open.items[1]).toMatchObject({
+      id: 'project:sync-up',
+      disabled: false,
+      badgeText: '1',
+      title: 'Sync Up: commit and push to bound remote (1 local commit)',
+    });
+    expect(open.items[2]).toMatchObject({ id: 'project:close', disabled: false });
   });
 });

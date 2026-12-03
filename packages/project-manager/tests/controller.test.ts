@@ -496,4 +496,178 @@ describe('@webgme-viz/project-manager: ProjectManagerController', () => {
     expect(ctl.getState().merge).toBeNull();
     expect(events.some((e) => e.type === 'merge-conflict-delegated')).toBe(true);
   });
+
+  it('runs beforeOpenProject preflight with proceed, cancel, promptChoice, redirect and openBranch', async () => {
+    const svc = new InMemoryProjectService({
+      now: () => NOW,
+      projects: [{ name: 'Demo', branches: [{ name: 'dev' }] }],
+    });
+    const ctl = new ProjectManagerController({ service: svc });
+    await ctl.refresh();
+
+    // 1. Cancel via choice prompt
+    ctl.setPromptChoice(async (req) => {
+      expect(req.options).toHaveLength(2);
+      expect(ctl.getState().busy).toBeNull();
+      return null;
+    });
+    ctl.setConfig({
+      beforeOpenProject: async ({ promptChoice }) => {
+        const picked = await promptChoice({
+          title: 'Sync check',
+          message: 'Remote moved ahead',
+          options: [
+            { id: 'branch', label: 'Start branch' },
+            { id: 'catchup', label: 'Catch up' },
+          ],
+        });
+        return picked ? { action: 'proceed' } : { action: 'cancel', notice: 'Open cancelled.' };
+      },
+    });
+    expect(await ctl.openProject('guest+Demo')).toBe(false);
+    expect(ctl.getState().session.projectId).toBeNull();
+    expect(ctl.getState().notice).toBe('Open cancelled.');
+
+    // 2. Redirect branch + refresh + notice
+    ctl.setConfig({
+      beforeOpenProject: () => ({
+        action: 'proceed',
+        branchName: 'dev',
+        refresh: true,
+        notice: 'Switched to dev after sync.',
+      }),
+    });
+    expect(await ctl.openProject('guest+Demo')).toBe(true);
+    expect(ctl.getState().session).toMatchObject({ projectId: 'guest+Demo', branchName: 'dev' });
+    expect(ctl.getState().notice).toBe('Switched to dev after sync.');
+
+    // 3. String 'cancel' inside openBranch keeps open session intact
+    ctl.setConfig({
+      beforeOpenProject: () => 'cancel',
+    });
+    expect(await ctl.openBranch('master')).toBe(false);
+    expect(ctl.getState().session.branchName).toBe('dev');
+
+    // 4. Error in beforeOpenProject fails cleanly without throwing
+    ctl.setConfig({
+      beforeOpenProject: () => {
+        throw new Error('Remote unreachable');
+      },
+    });
+    expect(await ctl.openProject('guest+Demo')).toBe(false);
+    expect(ctl.getState().error).toBe('Remote unreachable');
+    ctl.dispose();
+  });
+
+  it('supports createFlavor validation and custom create handlers with or without service.createProject', async () => {
+    const customSpy = vi.fn(async () => 'guest+CustomRepo');
+    const svc = new InMemoryProjectService({ now: () => NOW });
+    // Strip service.createProject to verify createFlavor.create works standalone
+    const minimalSvc: ProjectServiceLike = {
+      getUserId: () => svc.getUserId(),
+      listProjects: () => svc.listProjects(),
+      getBranches: (id) => svc.getBranches(id),
+      getHistory: (id, s, n) => svc.getHistory(id, s, n),
+      getCommits: (id, b, n) => svc.getCommits(id, b, n),
+      selectProject: (id, b) => svc.selectProject(id, b),
+    };
+    const ctl = new ProjectManagerController({
+      service: minimalSvc,
+      config: {
+        createFlavor: {
+          id: 'repo-folder',
+          label: 'From Repo',
+          render: () => {},
+          validate: (v) => (!v['folder'] ? 'Folder is required.' : null),
+          create: async (req) => {
+            await svc.createProject(req);
+            return customSpy();
+          },
+        },
+      },
+    });
+    expect(ctl.can('createProject', null)).toBe(true);
+    expect(
+      await ctl.createProject({
+        projectName: 'CustomRepo',
+        source: { kind: 'custom', flavorId: 'repo-folder', payload: {} },
+      }),
+    ).toBeUndefined();
+    expect(ctl.getState().error).toBe('Folder is required.');
+
+    const createdId = await ctl.createProject({
+      projectName: 'CustomRepo',
+      source: { kind: 'custom', flavorId: 'repo-folder', payload: { folder: 'models/drone' } },
+    });
+    expect(createdId).toBe('guest+CustomRepo');
+    expect(customSpy).toHaveBeenCalledOnce();
+    expect(ctl.getState().session.projectId).toBe('guest+CustomRepo');
+    ctl.dispose();
+  });
+
+  it('tracks syncProvider status on open/close, pushes live updates, and runs manual sync actions', async () => {
+    const svc = new InMemoryProjectService({ now: () => NOW, projects: [{ name: 'Demo' }] });
+    let emitStatus: ((s: { state: 'synced' | 'ahead' | 'error'; summary: string } | null) => void) | null = null;
+    let shouldFailGet = false;
+    let nextOk = true;
+    const syncCalls: Array<string | undefined> = [];
+    const ctl = new ProjectManagerController({
+      service: svc,
+      config: {
+        syncProvider: {
+          getStatus: async (s) => {
+            if (shouldFailGet) throw new Error('Status offline');
+            return { state: 'synced', summary: `${s.branchName} clean` };
+          },
+          sync: async (_s, actionId) => {
+            syncCalls.push(actionId);
+            if (!nextOk) return { ok: false, message: 'Remote ahead; aborting push.' };
+            return { ok: true, message: 'Pushed 1 commit.', refresh: true };
+          },
+          onStatusChange: (cb) => {
+            emitStatus = cb;
+            return () => {
+              emitStatus = null;
+            };
+          },
+        },
+      },
+    });
+
+    // No open project -> runSync fails cleanly
+    expect(await ctl.runSync('sync-up')).toBeNull();
+    expect(ctl.getState().error).toBe('No project selected.');
+
+    await ctl.openProject('guest+Demo');
+    await flush();
+    expect(ctl.getState().syncStatus).toEqual({ state: 'synced', summary: 'master clean' });
+
+    emitStatus?.({ state: 'ahead', summary: '2 local changes' });
+    expect(ctl.getState().syncStatus).toEqual({ state: 'ahead', summary: '2 local changes' });
+
+    const okRes = await ctl.runSync('sync-up');
+    expect(okRes?.ok).toBe(true);
+    expect(syncCalls).toEqual(['sync-up']);
+    expect(ctl.getState().notice).toBe('Pushed 1 commit.');
+
+    nextOk = false;
+    const failRes = await ctl.runSync('sync-up');
+    expect(failRes?.ok).toBe(false);
+    expect(ctl.getState().error).toBe('Remote ahead; aborting push.');
+
+    shouldFailGet = true;
+    await ctl.refreshSyncStatus();
+    expect(ctl.getState().syncStatus).toEqual({ state: 'error', summary: 'Status offline' });
+
+    await ctl.closeProject();
+    expect(ctl.getState().syncStatus).toBeNull();
+
+    // Missing syncProvider
+    ctl.setConfig({});
+    expect(emitStatus).toBeNull();
+    await ctl.openProject('guest+Demo');
+    expect(await ctl.runSync()).toBeNull();
+    expect(ctl.getState().error).toBe('No sync provider configured.');
+    ctl.dispose();
+  });
 });

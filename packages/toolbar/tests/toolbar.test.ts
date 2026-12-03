@@ -11,7 +11,9 @@ import {
   createGlobalFunctionHouse,
   createMultiEditorToolbarCoordinator,
   getGlobalToolbarRegistry,
+  resolveToolbarItemDisplayMode,
   resolveToolbarItemPlacement,
+  resolveToolbarItemTooltip,
   wireFooter,
   wireToolbar,
   type ToolbarElementLike,
@@ -425,5 +427,48 @@ describe('@webgme-viz/toolbar: Registry, Function Houses, Wiring & Multi-Editor 
     expect(optInTargets).toEqual(['/ctx', '/ctx/n1']);
     binding.dispose();
     viz.destroy();
+  });
+
+  it('resolves icon display modes and tooltips (item > instance > global > text) and preserves icon fields', () => {
+    expect(resolveToolbarItemDisplayMode({ icon: '<svg></svg>' })).toBe('text');
+    expect(resolveToolbarItemDisplayMode({ icon: '<svg></svg>' }, { displayMode: 'icon-only' })).toBe('icon-only');
+    expect(
+      resolveToolbarItemDisplayMode(
+        { icon: '<svg></svg>' },
+        { displayMode: 'icon-only' },
+        { displayMode: 'icon-text' },
+      ),
+    ).toBe('icon-text');
+    expect(
+      resolveToolbarItemDisplayMode(
+        { icon: '<svg></svg>', displayMode: 'icon-only' },
+        { displayMode: 'text' },
+        { displayMode: 'icon-text' },
+      ),
+    ).toBe('icon-only');
+    // Graceful fallback to text when icon-only item has no icon
+    expect(resolveToolbarItemDisplayMode({}, { displayMode: 'icon-only' })).toBe('text');
+
+    expect(resolveToolbarItemTooltip({ label: 'Sync', title: 'Sync Up now' }, 'icon-only')).toBe('Sync Up now');
+    expect(resolveToolbarItemTooltip({ label: 'Sync' }, 'icon-only')).toBe('Sync');
+    expect(resolveToolbarItemTooltip({ label: 'Sync' }, 'text')).toBeUndefined();
+
+    const reg = new ToolbarRegistry();
+    reg.configure({ displayMode: 'icon-only' });
+    reg.registerSource('src:icons', [
+      { id: 'btn:sync', kind: 'button', label: 'Sync Up', icon: '<svg></svg>', onClick: () => {} },
+      {
+        id: 'btn:proj',
+        kind: 'button',
+        label: 'Demo · main',
+        icon: '<svg></svg>',
+        displayMode: 'icon-text',
+        onClick: () => {},
+      },
+    ]);
+    const items = reg.getVisibleItems();
+    expect(items[0]).toMatchObject({ id: 'btn:sync', icon: '<svg></svg>' });
+    expect(items[1]).toMatchObject({ id: 'btn:proj', displayMode: 'icon-text' });
+    expect(reg.getConfig().displayMode).toBe('icon-only');
   });
 });

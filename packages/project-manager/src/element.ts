@@ -5,6 +5,7 @@ import {
   type GmeWorkspaceStore,
 } from '@webgme-viz/visualizer';
 import {
+  buildProjectToolbarItems,
   formatProjectDisplayName,
   formatRelativeTime,
   getCommitRefLabels,
@@ -17,6 +18,11 @@ import {
   type CommitSummary,
   type CreateProjectSource,
   type MergeConflictItem,
+  type PreOpenPromptRequest,
+  type PreOpenPromptResult,
+  type ProjectBadge,
+  type ProjectBadgeTone,
+  type ProjectCreateFlavorContext,
   type ProjectListFilter,
   type ProjectManagerConfig,
   type ProjectManagerMode,
@@ -25,6 +31,8 @@ import {
   type ProjectSession,
   type ProjectSortKey,
   type ProjectSummary,
+  type ProjectSyncState,
+  type ProjectSyncStatus,
   type SeedDescriptor,
 } from './core.js';
 import {
@@ -60,6 +68,7 @@ interface CreateDraft {
   duplicateId: string;
   blobHash: string;
   withHistory: boolean;
+  customValues: Record<string, unknown>;
 }
 
 interface InfoDraft {
@@ -87,6 +96,13 @@ interface DialogState {
   readonly danger?: boolean;
   values: Record<string, string>;
   resolve(values: Record<string, string> | null): void;
+}
+
+interface ChoiceDialogState {
+  readonly request: PreOpenPromptRequest;
+  selectedOptionId: string;
+  inputs: Record<string, string>;
+  resolve(result: PreOpenPromptResult | null): void;
 }
 
 type Overlay = { kind: 'create' } | { kind: 'info' } | null;
@@ -127,12 +143,13 @@ export class GmeProjectManagerElement extends BaseHTMLElement {
   private createDraft: CreateDraft | null = null;
   private infoDraft: InfoDraft | null = null;
   private dialog: DialogState | null = null;
+  private choiceDialog: ChoiceDialogState | null = null;
 
   private workspace: GmeWorkspaceStore | null = null;
   private unsubWorkspaceContext: (() => void) | null = null;
   private unsubWorkspaceState: (() => void) | null = null;
   private unsubToolbar: (() => void) | null = null;
-  private toolbarLabel = '';
+  private toolbarSignature = '';
   /** `project|branch` (or `project|@commit`) last reported, so head moves do not count as "open" */
   private lastOpenTarget = '';
   private readonly unsubController: Array<() => void> = [];
@@ -292,6 +309,39 @@ export class GmeProjectManagerElement extends BaseHTMLElement {
         .pm-pill.view { background: #0f172a; color: #ffffff; }
         .pm-pill.rights { background: #f1f5f9; color: #334155; }
         .pm-pill.kind { background: #ede9fe; color: #5b21b6; }
+        .pm-pill.pm-badge-neutral { background: #f1f5f9; color: #334155; }
+        .pm-pill.pm-badge-info { background: #dbeafe; color: #1e40af; }
+        .pm-pill.pm-badge-success { background: #dcfce7; color: #166534; }
+        .pm-pill.pm-badge-warning { background: #fef3c7; color: #92400e; }
+        .pm-pill.pm-badge-danger { background: #fee2e2; color: #991b1b; }
+        .pm-sync-bar {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          padding: 6px 12px;
+          background: #f8fafc;
+          border-bottom: 1px solid #e2e8f0;
+          font-size: 11px;
+        }
+        .pm-sync-bar .pm-sync-summary { flex: 1; color: #334155; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .pm-flavor-host { margin: 8px 0 12px; max-width: 520px; }
+        .pm-choice-list { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
+        .pm-choice-card {
+          display: flex;
+          flex-direction: column;
+          gap: 3px;
+          text-align: left;
+          padding: 8px 10px;
+          border: 1px solid #cbd5e1;
+          border-radius: 6px;
+          background: #ffffff;
+          cursor: pointer;
+          font: inherit;
+        }
+        .pm-choice-card:hover { background: #f8fafc; }
+        .pm-choice-card.selected { border-color: #2563eb; background: #eff6ff; }
+        .pm-choice-title { font-size: 12px; font-weight: 600; color: #0f172a; }
+        .pm-choice-desc { font-size: 11px; color: #475569; line-height: 1.35; }
         .pm-section { padding: 8px 10px 4px; font-size: 11px; font-weight: 700; color: #334155; display: flex; align-items: center; justify-content: space-between; }
         .pm-empty { padding: 22px 12px; text-align: center; color: #94a3b8; }
         .pm-history { position: relative; }
@@ -339,13 +389,14 @@ export class GmeProjectManagerElement extends BaseHTMLElement {
     this.backdropEl = shadow.querySelector('.pm-backdrop')!;
     this.panelEl = shadow.querySelector('.pm-panel')!;
     this.backdropEl.addEventListener('click', (ev) => {
-      if (this._mode === 'popup' && ev.target === this.backdropEl && !this.dialog) this.close();
+      if (this._mode === 'popup' && ev.target === this.backdropEl && !this.dialog && !this.choiceDialog) this.close();
     });
 
     this.unsubController.push(
       this.controller.subscribe(() => this.onStateChange()),
       this.controller.onEvent((ev) => this.onControllerEvent(ev)),
     );
+    this.controller.setPromptChoice((req) => this.openChoiceDialog(req));
     this.controller.setOnMergeConflict(async (ctx) => {
       if (this._onMergeConflict) {
         return await this._onMergeConflict(ctx);
@@ -437,6 +488,7 @@ export class GmeProjectManagerElement extends BaseHTMLElement {
     this.controller.setConfig(this._config);
     const tabs = resolveVisibleTabs(this._config);
     if (!tabs.includes(this._tab) && tabs[0]) this._tab = tabs[0];
+    this.syncToolbarButton();
     this.render();
   }
 
@@ -482,7 +534,8 @@ export class GmeProjectManagerElement extends BaseHTMLElement {
     this.keydownHandler = (ev: KeyboardEvent) => {
       if (ev.key !== 'Escape' || !this.isOpen) return;
       ev.preventDefault();
-      if (this.dialog) this.finishDialog(null);
+      if (this.choiceDialog) this.finishChoiceDialog(null);
+      else if (this.dialog) this.finishDialog(null);
       else if (this.overlay) {
         this.overlay = null;
         this.render();
@@ -495,6 +548,7 @@ export class GmeProjectManagerElement extends BaseHTMLElement {
     if (!this.isOpen) return;
     this.isOpen = false;
     this.backdropEl.classList.remove('open');
+    if (this.choiceDialog) this.finishChoiceDialog(null);
     if (this.dialog) this.finishDialog(null);
     if (this.keydownHandler) {
       window.removeEventListener('keydown', this.keydownHandler);
@@ -539,7 +593,7 @@ export class GmeProjectManagerElement extends BaseHTMLElement {
   private unbindWorkspace(): void {
     this.unsubToolbar?.();
     this.unsubToolbar = null;
-    this.toolbarLabel = '';
+    this.toolbarSignature = '';
     this.unsubWorkspaceState?.();
     this.unsubWorkspaceState = null;
     this.workspace = null;
@@ -617,37 +671,35 @@ export class GmeProjectManagerElement extends BaseHTMLElement {
         a.rel = 'noopener';
         a.click();
       }
+    } else if (ev.type === 'sync') {
+      fire('gme-project-sync', ev);
     }
-  }
-
-  private sessionLabel(): string {
-    const s = this.controller.getState();
-    if (!s.session.projectId) return 'Projects';
-    const name = formatProjectDisplayName(s.session.projectId, s.userId);
-    if (s.session.branchName) return `${name} · ${s.session.branchName}`;
-    return `${name} @ ${shortHash(s.session.commitHash)}`;
   }
 
   private syncToolbarButton(): void {
     const reg = this.workspace?.getToolbarRegistry();
     if (!reg || this.getAttribute('toolbar-button') === 'false') return;
-    const label = this.getAttribute('toolbar-label') ?? this.sessionLabel();
-    if (label === this.toolbarLabel && this.unsubToolbar) return;
-    this.toolbarLabel = label;
-    this.unsubToolbar = reg.registerSource(
-      'component:project-manager',
-      [
-        {
-          id: 'global:project-manager',
-          kind: 'button',
-          label,
-          title: 'Open Project Manager (projects, branches, tags & history)',
-          group: 'project',
-          onClick: () => this.activate(),
-        },
-      ],
-      { priority: 5 },
-    );
+    const s = this.controller.getState();
+    const labelAttr = this.getAttribute('toolbar-label') ?? undefined;
+    const quick = this._config.toolbarQuickActions;
+    const { items, signature } = buildProjectToolbarItems({
+      session: s.session,
+      userId: s.userId,
+      busy: s.busy,
+      canCloseProject: s.capabilities.closeProject,
+      hasSyncProvider: Boolean(this._config.syncProvider),
+      syncStatus: s.syncStatus,
+      toolbarButton: labelAttr !== undefined ? { label: labelAttr } : undefined,
+      syncUpButton: quick?.syncUp,
+      closeButton: quick?.closeProject,
+      showIcons: quick?.showIcons,
+      onOpenManager: () => this.activate(),
+      onSyncUp: () => void this.controller.runSync('sync-up'),
+      onCloseProject: () => void this.controller.closeProject(),
+    });
+    if (signature === this.toolbarSignature && this.unsubToolbar) return;
+    this.toolbarSignature = signature;
+    this.unsubToolbar = reg.registerSource('component:project-manager', items, { priority: 5 });
   }
 
   /** Toolbar button behavior: open the popup, or ask the host to reveal the docked panel. */
@@ -690,6 +742,32 @@ export class GmeProjectManagerElement extends BaseHTMLElement {
     this.render();
   }
 
+  private openChoiceDialog(request: PreOpenPromptRequest): Promise<PreOpenPromptResult | null> {
+    if (this.choiceDialog) this.finishChoiceDialog(null);
+    if (this._mode === 'popup' && !this.isOpen) this.openPopup();
+    return new Promise((resolve) => {
+      const inputs: Record<string, string> = {};
+      for (const opt of request.options) {
+        if (opt.input) inputs[opt.id] = opt.input.defaultValue ?? '';
+      }
+      this.choiceDialog = {
+        request,
+        selectedOptionId: request.options[0]?.id ?? '',
+        inputs,
+        resolve,
+      };
+      this.render();
+    });
+  }
+
+  private finishChoiceDialog(result: PreOpenPromptResult | null): void {
+    const d = this.choiceDialog;
+    if (!d) return;
+    this.choiceDialog = null;
+    d.resolve(result);
+    this.render();
+  }
+
   render(): void {
     if (typeof document === 'undefined') return;
     const root = this.shadowRoot;
@@ -711,6 +789,7 @@ export class GmeProjectManagerElement extends BaseHTMLElement {
     }
     this.panelEl.appendChild(tabBar);
     this.renderMessages(state);
+    this.renderSyncBar(state);
 
     if (!this.controller.getService()) {
       this.panelEl.appendChild(
@@ -728,6 +807,7 @@ export class GmeProjectManagerElement extends BaseHTMLElement {
     if (this.overlay?.kind === 'info') this.panelEl.appendChild(this.renderInfo(state));
     if (state.merge && state.merge.status !== 'running') this.panelEl.appendChild(this.renderMerge(state));
     if (this.dialog) this.panelEl.appendChild(this.renderDialog(this.dialog));
+    if (this.choiceDialog) this.panelEl.appendChild(this.renderChoiceDialog(this.choiceDialog));
 
     const body = this.panelEl.querySelector('.pm-body');
     if (body) body.scrollTop = scrollTop;
@@ -761,6 +841,11 @@ export class GmeProjectManagerElement extends BaseHTMLElement {
       session.textContent = 'No project open';
     }
     header.appendChild(session);
+    if (s.projectId && state.capabilities.closeProject) {
+      const closeProjBtn = button('Close project', () => void this.controller.closeProject(), 'pm-btn', Boolean(state.busy));
+      closeProjBtn.title = 'Close active project';
+      header.appendChild(closeProjBtn);
+    }
     const refresh = button('⟳', () => void this.controller.refresh(), 'pm-icon-btn');
     refresh.title = 'Refresh';
     header.appendChild(refresh);
@@ -785,6 +870,39 @@ export class GmeProjectManagerElement extends BaseHTMLElement {
       m.appendChild(button('×', () => this.controller.clearMessages(), 'pm-icon-btn'));
       this.panelEl.appendChild(m);
     }
+  }
+
+  private renderSyncBar(state: ProjectManagerState): void {
+    if (!state.session.projectId || !state.syncStatus) return;
+    const st: ProjectSyncStatus = state.syncStatus;
+    const bar = el('div', 'pm-sync-bar');
+    const pill = el('span', `pm-pill pm-badge-${syncStateTone(st.state)}`, `sync: ${st.state}`);
+    const summary = el('span', 'pm-sync-summary', st.summary);
+    if (st.detail) summary.title = st.detail;
+    bar.append(pill, summary);
+    const busy = Boolean(state.busy);
+    if (st.actions && st.actions.length > 0) {
+      for (const act of st.actions) {
+        const b = button(
+          act.label,
+          () => void this.controller.runSync(act.id),
+          `pm-btn${act.variant === 'primary' ? ' primary' : act.variant === 'danger' ? ' danger' : ''}`,
+          busy || Boolean(act.disabled),
+        );
+        if (act.title) b.title = act.title;
+        bar.appendChild(b);
+      }
+    } else if (this._config.syncProvider) {
+      const syncBtn = button(
+        'Sync Up',
+        () => void this.controller.runSync('sync-up'),
+        'pm-btn primary',
+        busy || st.canSyncUp === false,
+      );
+      syncBtn.title = 'Export, commit, and push to remote';
+      bar.appendChild(syncBtn);
+    }
+    this.panelEl.appendChild(bar);
   }
 
   private renderProjects(state: ProjectManagerState): void {
@@ -868,6 +986,13 @@ export class GmeProjectManagerElement extends BaseHTMLElement {
     if (state.session.projectId === p.id) {
       nameTd.append(' ');
       nameTd.appendChild(el('span', 'pm-pill open', 'open'));
+    }
+    const badges: readonly ProjectBadge[] = this._config.getProjectBadges?.(p) ?? [];
+    for (const badge of badges) {
+      nameTd.append(' ');
+      const pill = el('span', `pm-pill pm-badge-${badge.tone ?? 'neutral'}`, badge.label);
+      if (badge.title) pill.title = badge.title;
+      nameTd.appendChild(pill);
     }
     if (p.owner !== state.userId) nameTd.appendChild(el('div', 'pm-muted', `owner: ${p.owner}`));
     if (p.info.description) nameTd.appendChild(el('div', 'pm-muted', p.info.description));
@@ -1299,15 +1424,17 @@ export class GmeProjectManagerElement extends BaseHTMLElement {
 
   private startCreate(): void {
     const state = this.controller.getState();
+    const flavor = this._config.createFlavor;
     this.createDraft = {
       name: '',
       ownerId: state.userId ?? state.owners[0] ?? '',
       kind: '',
-      source: 'blank',
+      source: flavor ? 'custom' : 'blank',
       seedKey: '',
       duplicateId: state.focusedProjectId ?? '',
       blobHash: '',
       withHistory: false,
+      customValues: flavor?.initialValues?.() ?? {},
     };
     this.overlay = { kind: 'create' };
     void this.controller.loadCreateOptions();
@@ -1317,6 +1444,8 @@ export class GmeProjectManagerElement extends BaseHTMLElement {
   private renderCreate(state: ProjectManagerState): HTMLElement {
     const ctl = this.controller;
     const d = this.createDraft!;
+    const flavor = this._config.createFlavor;
+    if (!flavor && d.source === 'custom') d.source = 'blank';
     const overlay = el('div', 'pm-overlay');
     const form = el('div', 'pm-form');
     form.appendChild(el('h3', '', 'Create new project'));
@@ -1360,24 +1489,48 @@ export class GmeProjectManagerElement extends BaseHTMLElement {
 
     const seeds = ctl.getAvailableSeeds();
     const readable = state.projects.filter((p) => p.rights.read);
-    const sources: Array<{ kind: CreateSourceKind; label: string; enabled: boolean }> = [
+    const builtinSources: Array<{ kind: CreateSourceKind; label: string; enabled: boolean }> = [
       { kind: 'blank', label: 'Blank', enabled: true },
       { kind: 'seed', label: 'From seed / snapshot', enabled: seeds.length > 0 },
       { kind: 'duplicate', label: 'Duplicate project', enabled: this._config.allowDuplication !== false && readable.length > 0 },
       { kind: 'package', label: 'Import .webgmex', enabled: true },
     ];
-    const seg = el('div', 'pm-seg');
-    for (const s of sources) {
-      seg.appendChild(
-        button(s.label, () => {
-          d.source = s.kind;
-          this.render();
-        }, `pm-btn${d.source === s.kind ? ' active' : ''}`, !s.enabled),
-      );
+    const sources = flavor
+      ? (flavor.hideBuiltinSources ? [] : [{ kind: 'custom' as const, label: flavor.label, enabled: true }, ...builtinSources])
+      : builtinSources;
+    if (sources.length > 0) {
+      const seg = el('div', 'pm-seg');
+      for (const s of sources) {
+        seg.appendChild(
+          button(s.label, () => {
+            d.source = s.kind;
+            this.render();
+          }, `pm-btn${d.source === s.kind ? ' active' : ''}`, !s.enabled),
+        );
+      }
+      form.appendChild(field('Source')).appendChild(seg);
     }
-    form.appendChild(field('Source')).appendChild(seg);
 
-    if (d.source === 'seed') {
+    if (d.source === 'custom' && flavor) {
+      const host = el('div', 'pm-flavor-host');
+      const ctx: ProjectCreateFlavorContext = {
+        projectName: d.name,
+        ownerId: owner,
+        projectKind: d.kind,
+        values: d.customValues,
+        setValues: (patch) => {
+          d.customValues = { ...d.customValues, ...patch };
+        },
+        setProjectName: (name) => {
+          d.name = name;
+          nameInput.value = name;
+          validate();
+        },
+        requestRender: () => this.render(),
+      };
+      flavor.render(host, ctx);
+      form.appendChild(host);
+    } else if (d.source === 'seed') {
       const f = field('Seed');
       const sel = document.createElement('select');
       const fileSeeds = seeds.filter((s) => s.type === 'file');
@@ -1474,6 +1627,9 @@ export class GmeProjectManagerElement extends BaseHTMLElement {
   }
 
   private buildCreateSource(d: CreateDraft, seeds: readonly SeedDescriptor[]): CreateProjectSource | null {
+    if (d.source === 'custom' && this._config.createFlavor) {
+      return { kind: 'custom', flavorId: this._config.createFlavor.id, payload: { ...d.customValues } };
+    }
     if (d.source === 'seed') {
       const seed = seeds.find((s) => seedKey(s) === d.seedKey);
       return seed ? { kind: 'seed', seed } : null;
@@ -1682,6 +1838,87 @@ export class GmeProjectManagerElement extends BaseHTMLElement {
       if (!active?.dataset?.['key']?.startsWith('dialog-')) (first ?? ok).focus();
     });
     return wrap;
+  }
+
+  private renderChoiceDialog(d: ChoiceDialogState): HTMLElement {
+    const req = d.request;
+    const wrap = el('div', 'pm-dialog-wrap');
+    const box = el('div', 'pm-dialog');
+    const form = el('div', 'pm-form');
+    form.appendChild(el('h3', '', req.title));
+    if (req.message) form.appendChild(el('p', '', req.message));
+
+    const list = el('div', 'pm-choice-list');
+    for (const opt of req.options) {
+      const selected = d.selectedOptionId === opt.id;
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = `pm-choice-card${selected ? ' selected' : ''}`;
+      card.appendChild(el('span', 'pm-choice-title', opt.label));
+      if (opt.description) card.appendChild(el('span', 'pm-choice-desc', opt.description));
+      card.addEventListener('click', () => {
+        d.selectedOptionId = opt.id;
+        this.render();
+      });
+      list.appendChild(card);
+    }
+    form.appendChild(list);
+
+    const activeOpt = req.options.find((o) => o.id === d.selectedOptionId) ?? req.options[0];
+    if (activeOpt?.input) {
+      const inpCfg = activeOpt.input;
+      const fl = field(inpCfg.label);
+      const ctrl = input(d.inputs[activeOpt.id] ?? '', inpCfg.placeholder ?? '');
+      ctrl.dataset['key'] = `choice-${activeOpt.id}`;
+      ctrl.addEventListener('input', () => {
+        d.inputs[activeOpt.id] = ctrl.value;
+        this.render();
+      });
+      fl.appendChild(ctrl);
+      form.appendChild(fl);
+    }
+    box.appendChild(form);
+
+    const missingRequired = Boolean(activeOpt?.input?.required && !d.inputs[activeOpt.id]?.trim());
+    const footer = el('div', 'pm-footer');
+    footer.appendChild(button(req.cancelLabel ?? 'Cancel', () => this.finishChoiceDialog(null), 'pm-btn'));
+    const confirmVariant =
+      activeOpt?.variant === 'danger' ? 'pm-btn danger' : activeOpt?.variant === 'primary' ? 'pm-btn primary' : 'pm-btn primary';
+    const confirmBtn = button(
+      activeOpt?.label ?? 'Continue',
+      () =>
+        this.finishChoiceDialog({
+          optionId: activeOpt?.id ?? d.selectedOptionId,
+          ...(activeOpt?.input ? { inputValue: d.inputs[activeOpt.id] ?? '' } : {}),
+        }),
+      confirmVariant,
+      missingRequired,
+    );
+    footer.appendChild(confirmBtn);
+    box.appendChild(footer);
+    wrap.appendChild(box);
+    wrap.addEventListener('click', (ev) => {
+      if (ev.target === wrap) this.finishChoiceDialog(null);
+    });
+    return wrap;
+  }
+}
+
+function syncStateTone(state: ProjectSyncState): ProjectBadgeTone {
+  switch (state) {
+    case 'synced':
+      return 'success';
+    case 'ahead':
+    case 'syncing':
+      return 'info';
+    case 'behind':
+    case 'diverged':
+    case 'offline':
+      return 'warning';
+    case 'error':
+      return 'danger';
+    default:
+      return 'neutral';
   }
 }
 

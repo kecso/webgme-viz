@@ -324,12 +324,18 @@ export interface ModalHostLike {
   getVisualizer?(): WebGMEVisualizer | null;
 }
 
+export type ToolbarDisplayMode = 'icon-only' | 'icon-text' | 'text';
+
 export interface ToolbarButtonItemLike {
   readonly id: string;
   readonly kind: 'button';
   readonly label: string;
+  readonly icon?: string;
+  readonly displayMode?: ToolbarDisplayMode;
   readonly title?: string;
   readonly group?: string;
+  readonly placement?: 'toolbar' | 'footer';
+  readonly align?: 'start' | 'end';
   readonly disabled?: boolean;
   readonly active?: boolean;
   readonly badgeText?: string;

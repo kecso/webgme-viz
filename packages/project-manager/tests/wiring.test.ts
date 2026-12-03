@@ -153,4 +153,59 @@ describe('@webgme-viz/project-manager: wiring & workspace session', () => {
     expect(ws.getState()).toMatchObject({ projectId: 'q', branchName: 'master', commitHash: null });
     expect(states.length).toBeGreaterThan(3);
   });
+
+  it('contributes optional syncUp and closeProject quick actions with icons and updates with syncStatus', async () => {
+    const { el, controller, listeners } = fakeElement();
+    const svc = new InMemoryProjectService({ projects: [{ name: 'Drone' }] });
+    const batches: ToolbarButtonItemLike[][] = [];
+    const syncMock = vi.fn(async () => ({
+      ok: true,
+      message: 'Synced up',
+      status: { state: 'synced' as const, summary: 'Up to date', canSyncUp: true },
+    }));
+    const wired = wireProjectManager({
+      element: el,
+      service: svc,
+      config: {
+        syncProvider: {
+          getStatus: async () => ({ state: 'ahead', summary: '2 edits', badgeText: '2', canSyncUp: true }),
+          sync: syncMock,
+        },
+      },
+      toolbarRegistry: {
+        registerSource: (_src, list) => {
+          batches.push([...list]);
+          return () => {};
+        },
+      },
+      showToolbarIcons: true,
+      syncUpButton: true,
+      closeButton: true,
+    });
+
+    // Initially no project open -> Sync Up & Close disabled
+    expect(batches.at(-1)?.map((i) => i.id)).toEqual(['global:project-manager', 'project:sync-up', 'project:close']);
+    expect(batches.at(-1)?.[0]?.displayMode).toBe('icon-text');
+    expect(batches.at(-1)?.[1]).toMatchObject({ displayMode: 'icon-only', disabled: true });
+    expect(batches.at(-1)?.[2]).toMatchObject({ displayMode: 'icon-only', disabled: true });
+
+    await controller.openProject('guest+Drone');
+    await Promise.resolve();
+    await Promise.resolve();
+    const openBatch = batches.at(-1)!;
+    expect(openBatch[1]).toMatchObject({ id: 'project:sync-up', disabled: false, badgeText: '2' });
+    expect(openBatch[2]).toMatchObject({ id: 'project:close', disabled: false });
+
+    await openBatch[1]!.onClick();
+    await Promise.resolve();
+    expect(syncMock).toHaveBeenCalledTimes(1);
+    expect(batches.at(-1)?.[1]?.badgeText).toBeUndefined();
+
+    listeners.get('gme-project-sync')?.({ detail: { type: 'sync' } } as unknown as Event);
+
+    await batches.at(-1)![2]!.onClick();
+    await Promise.resolve();
+    expect(controller.getState().session.projectId).toBeNull();
+    wired.dispose();
+  });
 });

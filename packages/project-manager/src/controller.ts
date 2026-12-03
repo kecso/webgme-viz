@@ -16,6 +16,8 @@ import {
   type ExportResult,
   type MergeResult,
   type MergeSelection,
+  type PreOpenPromptRequest,
+  type PreOpenPromptResult,
   type ProjectManagerActionId,
   type ProjectManagerConfig,
   type ProjectRights,
@@ -23,6 +25,8 @@ import {
   type ProjectServiceLike,
   type ProjectSession,
   type ProjectSummary,
+  type ProjectSyncResult,
+  type ProjectSyncStatus,
   type SeedDescriptor,
   type TagSummary,
   type UpdateProjectRequest,
@@ -62,6 +66,7 @@ export interface ProjectManagerState {
   readonly tags: readonly TagSummary[];
   readonly history: ProjectHistoryState;
   readonly merge: ProjectMergeState | null;
+  readonly syncStatus: ProjectSyncStatus | null;
   /** Label of the running user operation, if any */
   readonly busy: string | null;
   readonly error: string | null;
@@ -101,7 +106,10 @@ export type ProjectManagerEvent =
       readonly theirs: string;
       readonly result: MergeResult;
     }
-  | { readonly type: 'export'; readonly projectId: string; readonly result: ExportResult };
+  | { readonly type: 'export'; readonly projectId: string; readonly result: ExportResult }
+  | { readonly type: 'sync'; readonly projectId: string; readonly actionId?: string; readonly result: ProjectSyncResult };
+
+export type PromptChoiceDelegate = (request: PreOpenPromptRequest) => Promise<PreOpenPromptResult | null>;
 
 export interface MergeConflictDelegateContext {
   readonly projectId: string;
@@ -148,12 +156,15 @@ export class ProjectManagerController {
   private config: ProjectManagerConfig;
   private readonly now: () => number;
   private onMergeConflict: MergeConflictDelegate | null = null;
+  private promptChoiceDelegate: PromptChoiceDelegate | null = null;
   private state: ProjectManagerState;
   private readonly listeners = new Set<(state: ProjectManagerState) => void>();
   private readonly eventListeners = new Set<(event: ProjectManagerEvent) => void>();
   private serviceUnsubs: Array<() => void> = [];
   private unwatchFocused: (() => void) | null = null;
+  private unsubSyncProvider: (() => void) | null = null;
   private historyToken = 0;
+  private syncToken = 0;
   private busyToken = 0;
   private userOps = 0;
 
@@ -163,10 +174,15 @@ export class ProjectManagerController {
     this.onMergeConflict = options.onMergeConflict ?? null;
     this.state = this.initialState(null);
     if (options.service) this.setService(options.service);
+    this.bindSyncProvider();
   }
 
   setOnMergeConflict(delegate: MergeConflictDelegate | null): void {
     this.onMergeConflict = delegate;
+  }
+
+  setPromptChoice(delegate: PromptChoiceDelegate | null): void {
+    this.promptChoiceDelegate = delegate;
   }
 
   getState(): ProjectManagerState {
@@ -183,6 +199,7 @@ export class ProjectManagerController {
 
   setConfig(config: ProjectManagerConfig): void {
     this.config = { ...config };
+    this.bindSyncProvider();
     this.emit();
   }
 
@@ -218,6 +235,9 @@ export class ProjectManagerController {
   }
 
   dispose(): void {
+    this.unsubSyncProvider?.();
+    this.unsubSyncProvider = null;
+    this.syncToken += 1;
     this.teardownService();
     this.service = null;
     this.listeners.clear();
@@ -386,21 +406,27 @@ export class ProjectManagerController {
     if (!svc?.selectProject) return this.fail('Opening projects is not supported by this service.');
     const project = this.getProject(projectId);
     if (project && !project.rights.read) return this.fail('You do not have read access to this project.');
+    let finalProjectId = projectId;
     const ok = await this.run('Opening project…', async () => {
-      await svc.selectProject!(projectId, branchName);
-      const branch = branchName ?? (project?.branches['master'] ? 'master' : null);
+      const next = await this.runBeforeOpen(projectId, branchName);
+      if (!next) return false;
+      finalProjectId = next.projectId;
+      const targetProject = this.getProject(finalProjectId) ?? project;
+      await svc.selectProject!(finalProjectId, next.branchName);
+      const branch = next.branchName ?? (targetProject?.branches['master'] ? 'master' : null);
       this.applySession(
         svc.getSession?.() ?? {
-          projectId,
+          projectId: finalProjectId,
           branchName: branch,
-          commitHash: branch ? (project?.branches[branch] ?? null) : null,
-          readOnly: project ? !project.rights.write : false,
+          commitHash: branch ? (targetProject?.branches[branch] ?? null) : null,
+          readOnly: targetProject ? !targetProject.rights.write : false,
         },
         'user',
       );
+      if (next.notice) this.patch({ notice: next.notice });
       return true;
     });
-    if (ok && this.state.focusedProjectId !== projectId) this.focusProject(projectId);
+    if (ok && this.state.focusedProjectId !== finalProjectId) this.focusProject(finalProjectId);
     return Boolean(ok);
   }
 
@@ -413,18 +439,28 @@ export class ProjectManagerController {
       return this.openProject(projectId, branchName);
     }
     const ok = await this.run(`Opening branch ${branchName}…`, async () => {
-      await svc.selectBranch!(branchName);
-      const branch = this.state.branches.find((b) => b.name === branchName);
-      const rights = this.getRights(projectId);
+      const next = await this.runBeforeOpen(projectId, branchName);
+      if (!next) return false;
+      const targetId = next.projectId;
+      const targetBranch = next.branchName ?? branchName;
+      if (targetId !== projectId) {
+        if (!svc.selectProject) throw new Error('Opening projects is not supported by this service.');
+        await svc.selectProject(targetId, targetBranch);
+      } else {
+        await svc.selectBranch!(targetBranch);
+      }
+      const branch = this.state.branches.find((b) => b.name === targetBranch);
+      const rights = this.getRights(targetId);
       this.applySession(
         svc.getSession?.() ?? {
-          projectId,
-          branchName,
+          projectId: targetId,
+          branchName: targetBranch,
           commitHash: branch?.commitHash ?? null,
           readOnly: rights ? !rights.write : false,
         },
         'user',
       );
+      if (next.notice) this.patch({ notice: next.notice });
       return true;
     });
     return Boolean(ok);
@@ -473,7 +509,13 @@ export class ProjectManagerController {
     options: { open?: boolean } = {},
   ): Promise<string | undefined> {
     const svc = this.service;
-    if (!svc?.createProject) {
+    const flavor =
+      request.source.kind === 'custom' && this.config.createFlavor?.id === request.source.flavorId
+        ? this.config.createFlavor
+        : undefined;
+    const createFn =
+      flavor?.create ?? (svc?.createProject ? (req: CreateProjectRequest) => svc.createProject!(req) : undefined);
+    if (!createFn) {
       this.fail('Creating projects is not supported by this service.');
       return undefined;
     }
@@ -490,14 +532,21 @@ export class ProjectManagerController {
       this.fail('Duplicating projects is disabled.');
       return undefined;
     }
+    if (request.source.kind === 'custom' && flavor?.validate) {
+      const flavorInvalid = flavor.validate(request.source.payload);
+      if (flavorInvalid) {
+        this.fail(flavorInvalid);
+        return undefined;
+      }
+    }
     const projectId = await this.run('Creating project…', async () => {
-      const id = await svc.createProject!({ ...request, projectName: request.projectName.trim(), ownerId });
+      const id = await createFn({ ...request, projectName: request.projectName.trim(), ownerId });
       this.emitEvent({ type: 'project', change: 'created', projectId: id });
       return id;
     });
     if (!projectId) return undefined;
     await this.refreshProjects();
-    if (options.open !== false && svc.selectProject) await this.openProject(projectId);
+    if (options.open !== false && svc?.selectProject) await this.openProject(projectId);
     return projectId;
   }
 
@@ -825,6 +874,63 @@ export class ProjectManagerController {
     if (this.state.merge) this.patch({ merge: null });
   }
 
+  async refreshSyncStatus(): Promise<ProjectSyncStatus | null> {
+    const provider = this.config.syncProvider;
+    const session = this.state.session;
+    if (!provider || !session.projectId) {
+      if (this.state.syncStatus !== null) this.patch({ syncStatus: null });
+      return null;
+    }
+    const token = ++this.syncToken;
+    try {
+      const status = await provider.getStatus(session);
+      if (token !== this.syncToken || this.state.session.projectId !== session.projectId) {
+        return this.state.syncStatus;
+      }
+      this.patch({ syncStatus: status });
+      return status;
+    } catch (err) {
+      if (token !== this.syncToken || this.state.session.projectId !== session.projectId) {
+        return this.state.syncStatus;
+      }
+      const errStatus: ProjectSyncStatus = { state: 'error', summary: errorMessage(err) };
+      this.patch({ syncStatus: errStatus });
+      return errStatus;
+    }
+  }
+
+  async runSync(actionId?: string): Promise<ProjectSyncResult | null> {
+    const provider = this.config.syncProvider;
+    const session = this.state.session;
+    if (!provider) {
+      this.fail('No sync provider configured.');
+      return null;
+    }
+    if (!session.projectId) {
+      this.fail('No project selected.');
+      return null;
+    }
+    const res = await this.run('Syncing…', async () => {
+      const result = await provider.sync(session, actionId);
+      if (result.status !== undefined) {
+        this.patch({ syncStatus: result.status });
+      } else {
+        await this.refreshSyncStatus();
+      }
+      this.emitEvent({ type: 'sync', projectId: session.projectId!, actionId, result });
+      if (result.refresh) {
+        await this.afterRefChange();
+      }
+      if (!result.ok) {
+        this.patch({ error: result.message ?? 'Sync failed.', notice: null });
+      } else if (result.message) {
+        this.patch({ notice: result.message });
+      }
+      return result;
+    });
+    return res ?? null;
+  }
+
   private isOpenBranch(projectId: string, branchName: string): boolean {
     return this.state.session.projectId === projectId && this.state.session.branchName === branchName;
   }
@@ -839,10 +945,71 @@ export class ProjectManagerController {
 
   private applySession(session: ProjectSession, source: 'user' | 'service'): void {
     if (sameSession(session, this.state.session)) return;
-    this.patch({ session });
+    this.patch({ session, ...(session.projectId ? {} : { syncStatus: null }) });
     // Live services report the switch themselves while the user's operation is still running.
     this.emitEvent({ type: 'session', session, source: this.userOps > 0 ? 'user' : source });
     if (session.projectId && !this.state.focusedProjectId) this.focusProject(session.projectId);
+    if (session.projectId) void this.refreshSyncStatus();
+    else this.syncToken += 1;
+  }
+
+  private bindSyncProvider(): void {
+    this.unsubSyncProvider?.();
+    this.unsubSyncProvider = null;
+    const provider = this.config.syncProvider;
+    if (provider?.onStatusChange) {
+      this.unsubSyncProvider = provider.onStatusChange((status) => {
+        if (this.state.session.projectId) this.patch({ syncStatus: status });
+      });
+    }
+    if (this.state.session.projectId) {
+      void this.refreshSyncStatus();
+    } else if (this.state.syncStatus !== null) {
+      this.patch({ syncStatus: null });
+    }
+  }
+
+  private async runBeforeOpen(
+    projectId: string,
+    branchName: string | null,
+  ): Promise<{ projectId: string; branchName: string | null; notice?: string } | null> {
+    const hook = this.config.beforeOpenProject;
+    if (!hook) return { projectId, branchName };
+    const prevBusy = this.state.busy;
+    const promptChoice = async (req: PreOpenPromptRequest): Promise<PreOpenPromptResult | null> => {
+      const handler = this.config.promptChoice ?? this.promptChoiceDelegate;
+      if (!handler) return null;
+      this.patch({ busy: null });
+      try {
+        return await handler(req);
+      } finally {
+        if (prevBusy) this.patch({ busy: prevBusy });
+      }
+    };
+    const decision = await hook({
+      projectId,
+      project: this.getProject(projectId),
+      branchName,
+      promptChoice,
+    });
+    if (decision === 'cancel') return null;
+    if (decision && typeof decision === 'object') {
+      if (decision.action === 'cancel') {
+        if (decision.notice) this.patch({ notice: decision.notice });
+        return null;
+      }
+      if (decision.refresh) {
+        await this.refreshProjects();
+        const targetId = decision.projectId ?? projectId;
+        if (this.state.focusedProjectId === targetId) await this.refreshRefs();
+      }
+      return {
+        projectId: decision.projectId ?? projectId,
+        branchName: decision.branchName !== undefined ? decision.branchName : branchName,
+        notice: decision.notice,
+      };
+    }
+    return { projectId, branchName };
   }
 
   private pageSize(): number {
@@ -888,6 +1055,7 @@ export class ProjectManagerController {
       tags: [],
       history: EMPTY_HISTORY,
       merge: null,
+      syncStatus: null,
       busy: null,
       error: null,
       notice: null,

@@ -266,6 +266,8 @@ export class InMemoryProjectService implements ProjectServiceLike {
       message = `Seeded from ${src.seed.name}`;
     } else if (src.kind === 'package') {
       message = `Imported package ${src.blobHash.slice(0, 8)}`;
+    } else if (src.kind === 'custom') {
+      message = `Initial commit (${src.flavorId})`;
     }
 
     const stamp = new Date(this.now()).toISOString();

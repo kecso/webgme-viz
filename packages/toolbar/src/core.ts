@@ -1,4 +1,6 @@
-import type { WebGMEVisualizer } from '@webgme-viz/visualizer';
+import type { ToolbarDisplayMode, WebGMEVisualizer } from '@webgme-viz/visualizer';
+
+export type { ToolbarDisplayMode };
 
 export type ToolbarMode = 'inplace' | 'popup';
 
@@ -21,6 +23,10 @@ interface ToolbarItemBase {
   readonly id: string;
   readonly kind: ToolbarItemKind;
   readonly label?: string;
+  /** Optional inline SVG markup (`<svg ...>...</svg>`) or short symbol rendered as an icon. */
+  readonly icon?: string;
+  /** Controls icon vs. text presentation (`'icon-only'`, `'icon-text'`, `'text'`). */
+  readonly displayMode?: ToolbarDisplayMode;
   readonly title?: string;
   readonly group?: string;
   readonly disabled?: boolean;
@@ -92,6 +98,33 @@ export function resolveToolbarItemPlacement(
 }
 
 /**
+ * Resolves the effective display mode for a toolbar item:
+ * `item.displayMode` > `instanceConfig.displayMode` > `globalConfig.displayMode` > `'text'`.
+ * Falls back to `'text'` if `'icon-only'` is requested without an `icon`.
+ */
+export function resolveToolbarItemDisplayMode(
+  item: Pick<ToolbarItemDescriptor, 'icon' | 'displayMode'>,
+  globalConfig?: ToolbarConfig,
+  instanceConfig?: ToolbarConfig,
+): ToolbarDisplayMode {
+  const mode = item.displayMode ?? instanceConfig?.displayMode ?? globalConfig?.displayMode ?? 'text';
+  if (mode === 'icon-only' && !item.icon) return 'text';
+  return mode;
+}
+
+/**
+ * Resolves the tooltip string for a toolbar item. Ensures `'icon-only'` items
+ * expose their `label` as a tooltip when no explicit `title` is supplied.
+ */
+export function resolveToolbarItemTooltip(
+  item: Pick<ToolbarItemDescriptor, 'label' | 'title'>,
+  mode: ToolbarDisplayMode,
+): string | undefined {
+  if (item.title !== undefined) return item.title;
+  return mode === 'icon-only' ? item.label : undefined;
+}
+
+/**
  * Integrator-level toolbar configuration. Components freely contribute functions
  * when active; the integrator decides which functions/sources/kinds/placements to expose.
  */
@@ -112,6 +145,8 @@ export interface ToolbarConfig {
   readonly hiddenPlacements?: readonly ToolbarPlacement[];
   /** Optional explicit ordering of item IDs (unlisted items follow in source priority order) */
   readonly order?: readonly string[];
+  /** Default icon/text display mode for items that do not override `displayMode`. */
+  readonly displayMode?: ToolbarDisplayMode;
 }
 
 interface RegisteredSource {

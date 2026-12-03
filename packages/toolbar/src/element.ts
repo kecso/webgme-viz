@@ -7,6 +7,8 @@ import {
 } from '@webgme-viz/visualizer';
 import {
   getGlobalToolbarRegistry,
+  resolveToolbarItemDisplayMode,
+  resolveToolbarItemTooltip,
   type ToolbarConfig,
   type ToolbarItemDescriptor,
   type ToolbarMode,
@@ -144,6 +146,30 @@ export class GmeToolbarElement extends BaseHTMLElement {
           color: #dc2626;
         }
         .tb-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+        .tb-btn.icon-only {
+          padding: 4px 6px;
+          min-width: 26px;
+          justify-content: center;
+        }
+        .tb-icon {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          width: 14px;
+          height: 14px;
+          flex-shrink: 0;
+          line-height: 1;
+        }
+        .tb-icon svg {
+          width: 14px;
+          height: 14px;
+          display: block;
+          fill: none;
+          stroke: currentColor;
+          stroke-width: 1.8;
+          stroke-linecap: round;
+          stroke-linejoin: round;
+        }
         .tb-btn-badge {
           background: rgba(15, 23, 42, 0.14);
           padding: 0 5px;
@@ -429,6 +455,9 @@ export class GmeToolbarElement extends BaseHTMLElement {
   }
 
   protected renderItem(item: ToolbarItemDescriptor): HTMLElement {
+    const mode = resolveToolbarItemDisplayMode(item, this._registry.getConfig(), this._config);
+    const tooltip = resolveToolbarItemTooltip(item, mode);
+
     if (item.kind === 'button') {
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -438,8 +467,20 @@ export class GmeToolbarElement extends BaseHTMLElement {
       if (item.variant === 'primary') btn.classList.add('primary');
       if (item.variant === 'danger') btn.classList.add('danger');
       btn.disabled = Boolean(item.disabled);
-      if (item.title) btn.title = item.title;
-      btn.textContent = item.label;
+      btn.setAttribute('aria-label', item.label);
+      if (tooltip) btn.title = tooltip;
+      if (item.icon && mode === 'icon-only') {
+        btn.classList.add('icon-only');
+        btn.appendChild(createIconSpan(item.icon));
+      } else if (item.icon && mode === 'icon-text') {
+        btn.appendChild(createIconSpan(item.icon));
+        const lbl = document.createElement('span');
+        lbl.className = 'tb-btn-label';
+        lbl.textContent = item.label;
+        btn.appendChild(lbl);
+      } else {
+        btn.textContent = item.label;
+      }
       if (item.badgeText) {
         const b = document.createElement('span');
         b.className = 'tb-btn-badge';
@@ -457,7 +498,7 @@ export class GmeToolbarElement extends BaseHTMLElement {
       const wrap = document.createElement('label');
       wrap.className = 'tb-dropdown-wrap';
       wrap.dataset['tbId'] = item.id;
-      if (item.title) wrap.title = item.title;
+      if (tooltip) wrap.title = tooltip;
       if (item.label) wrap.append(document.createTextNode(`${item.label}:`));
       const sel = document.createElement('select');
       sel.className = 'tb-dropdown';
@@ -480,15 +521,23 @@ export class GmeToolbarElement extends BaseHTMLElement {
       const lbl = document.createElement('label');
       lbl.className = 'tb-switch';
       lbl.dataset['tbId'] = item.id;
-      if (item.title) lbl.title = item.title;
+      if (tooltip) lbl.title = tooltip;
       const cb = document.createElement('input');
       cb.type = 'checkbox';
       cb.checked = item.checked;
       cb.disabled = Boolean(item.disabled);
+      cb.setAttribute('aria-label', item.label);
+      if (item.icon && mode === 'icon-only') {
+        lbl.classList.add('icon-only');
+        lbl.append(cb, createIconSpan(item.icon));
+      } else if (item.icon && mode === 'icon-text') {
+        lbl.append(cb, createIconSpan(item.icon), document.createTextNode(item.label));
+      } else {
+        lbl.append(cb, document.createTextNode(item.label));
+      }
       cb.addEventListener('change', () => {
         void item.onChange(cb.checked);
       });
-      lbl.append(cb, document.createTextNode(item.label));
       return lbl;
     }
 
@@ -496,8 +545,9 @@ export class GmeToolbarElement extends BaseHTMLElement {
       const span = document.createElement('span');
       span.className = `tb-badge ${item.tone ?? 'neutral'}`;
       span.dataset['tbId'] = item.id;
-      if (item.title) span.title = item.title;
-      span.textContent = item.label ? `${item.label}: ${item.text}` : item.text;
+      if (tooltip) span.title = tooltip;
+      if (item.icon) span.appendChild(createIconSpan(item.icon));
+      span.appendChild(document.createTextNode(item.label ? `${item.label}: ${item.text}` : item.text));
       return span;
     }
 
@@ -509,13 +559,28 @@ export class GmeToolbarElement extends BaseHTMLElement {
     inp.placeholder = item.placeholder ?? 'Search...';
     inp.value = item.value ?? '';
     inp.disabled = Boolean(item.disabled);
-    if (item.title) inp.title = item.title;
+    if (tooltip) inp.title = tooltip;
     inp.addEventListener('input', () => item.onInput(inp.value));
     return inp;
   }
 
   /** Subclass hook fired when a toolbar/footer button is clicked. */
   protected onItemAction(_item: ToolbarItemDescriptor): void {}
+}
+
+function createIconSpan(icon: string): HTMLSpanElement {
+  const span = document.createElement('span');
+  span.className = 'tb-icon';
+  span.setAttribute('aria-hidden', 'true');
+  const trimmed = icon.trim();
+  const safeSvg =
+    /^<svg[\s>]/i.test(trimmed) &&
+    /<\/svg>$/i.test(trimmed) &&
+    !/<script/i.test(trimmed) &&
+    !/\son[a-z]+\s*=/i.test(trimmed);
+  if (safeSvg) span.innerHTML = trimmed;
+  else span.textContent = trimmed;
+  return span;
 }
 
 export function defineToolbarElement(tagName = 'gme-toolbar'): void {
