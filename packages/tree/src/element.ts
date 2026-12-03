@@ -10,7 +10,10 @@ import {
   collectAncestorIds,
   collectExpandableIds,
   filterTree,
+  filterTreeByDiffStatus,
   flattenTree,
+  hasTreeDiffAnnotations,
+  type TreeDiffFilterMode,
   type TreeFlavor,
   type TreeMode,
   type TreeNode,
@@ -71,10 +74,12 @@ export class GmeTreeElement<
   protected _mode: TreeMode = 'panel';
   protected _flavor: TreeFlavor<TConfig, TMeta>;
   protected _config: TConfig = {} as TConfig;
+  private showHiddenInternalsOverride: boolean | null = null;
   private _titleOverride: string | null = null;
   private expandedIds = new Set<string>();
   private expandedInitialized = false;
   private query = '';
+  private diffFilter: TreeDiffFilterMode = 'all';
   private isOpen = false;
   private selectedId: string | null = null;
   private keydownHandler: ((ev: KeyboardEvent) => void) | null = null;
@@ -184,6 +189,7 @@ export class GmeTreeElement<
           line-height: 1;
         }
         .tr-icon-btn:hover { background: #f1f5f9; color: #0f172a; }
+        .tr-icon-btn.active { background: #dbeafe; border-color: #2563eb; color: #1d4ed8; font-weight: 700; }
         .tr-search {
           padding: 8px 10px;
           border-bottom: 1px solid #e2e8f0;
@@ -214,11 +220,41 @@ export class GmeTreeElement<
         .tr-row:hover { background: #f1f5f9; }
         .tr-row.selected { background: #dbeafe; color: #1e40af; font-weight: 600; }
         .tr-row.active-obj { outline: 1px solid #93c5fd; }
+        .tr-row.is-ghost .tr-name { opacity: 0.65; text-decoration: line-through; color: #b91c1c; }
+        .tr-row.hl-focus { outline: 2px solid #2563eb; background: #eff6ff; }
+        .tr-row.hl-conflicted { outline: 1.5px solid #dc2626; background: #fef2f2; }
+        .tr-row.hl-soft-warning { outline: 1.5px solid #d97706; background: #fffbeb; }
+        .tr-row.hl-cascade-drop { outline: 1.5px dashed #ea580c; background: #fff7ed; }
+        .tr-row.hl-cascade-resolve { outline: 1.5px solid #16a34a; background: #f0fdf4; }
+        .tr-row.hl-added { outline: 1.5px solid #16a34a; }
+        .tr-row.hl-modified { outline: 1.5px solid #0284c7; }
+        .tr-row.hl-moved { outline: 1.5px dashed #0891b2; }
+        .tr-row.hl-deleted { outline: 1.5px dashed #dc2626; }
         .tr-row.disabled {
           color: #94a3b8;
           cursor: default;
         }
         .tr-row.disabled:hover { background: transparent; }
+        .tr-diff-filters {
+          display: flex;
+          gap: 4px;
+          padding: 6px 10px 0;
+        }
+        .tr-filter-chip {
+          font-size: 10px;
+          font-weight: 600;
+          padding: 2px 7px;
+          border-radius: 999px;
+          border: 1px solid #cbd5e1;
+          background: #ffffff;
+          color: #475569;
+          cursor: pointer;
+        }
+        .tr-filter-chip.active {
+          background: #1e293b;
+          border-color: #1e293b;
+          color: #ffffff;
+        }
         .tr-twist {
           width: 14px;
           text-align: center;
@@ -258,7 +294,9 @@ export class GmeTreeElement<
         }
         .tr-badge.tone-info { background: #e0f2fe; color: #0369a1; }
         .tr-badge.tone-accent { background: #dbeafe; color: #1d4ed8; font-weight: 600; }
-        .tr-badge.tone-warning { background: #fef3c7; color: #b45309; }
+        .tr-badge.tone-success { background: #dcfce7; color: #15803d; font-weight: 700; }
+        .tr-badge.tone-warning { background: #fef3c7; color: #b45309; font-weight: 700; }
+        .tr-badge.tone-danger { background: #fee2e2; color: #b91c1c; font-weight: 700; }
         .tr-badge.tone-muted { background: #f8fafc; color: #94a3b8; border: 1px solid #e2e8f0; }
         .tr-count { font-size: 10px; color: #94a3b8; flex-shrink: 0; }
         .tr-empty { padding: 20px 10px; text-align: center; color: #94a3b8; font-size: 12px; }
@@ -352,7 +390,22 @@ export class GmeTreeElement<
   }
 
   private getEffectiveConfig(): Record<string, unknown> {
-    return (this.pickerConfigOverride ?? this._config) as Record<string, unknown>;
+    const baseCfg = (this.pickerConfigOverride ?? this._config) as Record<string, unknown>;
+    if (this.showHiddenInternalsOverride !== null) {
+      return { ...baseCfg, showHiddenInternals: this.showHiddenInternalsOverride };
+    }
+    return baseCfg;
+  }
+
+  get showHiddenInternals(): boolean {
+    if (this.showHiddenInternalsOverride !== null) return this.showHiddenInternalsOverride;
+    const baseCfg = (this.pickerConfigOverride ?? this._config) as Record<string, unknown>;
+    return Boolean(baseCfg['showHiddenInternals']);
+  }
+
+  set showHiddenInternals(value: boolean) {
+    this.showHiddenInternalsOverride = Boolean(value);
+    this.render();
   }
 
   connectedCallback(): void {
@@ -414,6 +467,7 @@ export class GmeTreeElement<
       } else {
         const c = ws.getClient();
         if (c !== this.client) this.setClient(c);
+        else if (this._mode === 'panel' || this.isOpen) this.render();
       }
     };
 
@@ -711,6 +765,26 @@ export class GmeTreeElement<
     });
     actions.append(expandAllBtn, collapseAllBtn);
 
+    const effCfg = this.getEffectiveConfig();
+    const hiddenRelidPrefixes = (effCfg['hiddenRelidPrefixes'] as readonly string[] | undefined) ?? [];
+    if (hiddenRelidPrefixes.length > 0) {
+      const showingInternals = Boolean(effCfg['showHiddenInternals']);
+      const toggleBtn = document.createElement('button');
+      toggleBtn.type = 'button';
+      toggleBtn.className = showingInternals ? 'tr-icon-btn active' : 'tr-icon-btn';
+      toggleBtn.dataset['action'] = 'toggle-internals';
+      toggleBtn.setAttribute('aria-pressed', String(showingInternals));
+      toggleBtn.textContent = 'Raw';
+      toggleBtn.title = showingInternals
+        ? 'Hide internal nodes matching hiddenRelidPrefixes'
+        : 'Show internal nodes (debug)';
+      toggleBtn.addEventListener('click', () => {
+        this.showHiddenInternalsOverride = !showingInternals;
+        this.render();
+      });
+      actions.appendChild(toggleBtn);
+    }
+
     if (this._mode === 'popup') {
       const closeBtn = document.createElement('button');
       closeBtn.type = 'button';
@@ -806,8 +880,35 @@ export class GmeTreeElement<
     const cfg = this.getEffectiveConfig();
     const buildCtx = { client: this.client, config: cfg, visualizer: this.visualizer };
     const fullTree = flavor.buildTree(buildCtx);
-    const filtered = filterTree(fullTree, this.query);
-    const rows = flattenTree(filtered, this.expandedIds, this.query.trim().length > 0);
+    const hasDiff = hasTreeDiffAnnotations(fullTree);
+
+    if (hasDiff && !this.pickerActive) {
+      const bar = document.createElement('div');
+      bar.className = 'tr-diff-filters';
+      const modes: Array<{ id: TreeDiffFilterMode; label: string }> = [
+        { id: 'all', label: 'All' },
+        { id: 'changed', label: 'Changed' },
+        { id: 'conflicts', label: 'Conflicts' },
+      ];
+      for (const m of modes) {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = `tr-filter-chip${this.diffFilter === m.id ? ' active' : ''}`;
+        chip.textContent = m.label;
+        chip.addEventListener('click', () => {
+          this.diffFilter = m.id;
+          this.renderTree(treeEl, confirmBtn);
+        });
+        bar.appendChild(chip);
+      }
+      treeEl.appendChild(bar);
+    }
+
+    const diffFiltered = hasDiff ? filterTreeByDiffStatus(fullTree, this.diffFilter) : fullTree;
+    const filtered = filterTree(diffFiltered, this.query);
+    const forceExpand =
+      this.query.trim().length > 0 || (hasDiff && this.diffFilter !== 'all');
+    const rows = flattenTree(filtered, this.expandedIds, forceExpand);
 
     if (rows.length === 0) {
       const empty = document.createElement('div');
@@ -818,12 +919,18 @@ export class GmeTreeElement<
     }
 
     const sel = !this.pickerActive ? this.visualizer?.engine.getSelection() : undefined;
+    const wsState = this.workspace?.getState();
     const selSet = new Set<string>([
       ...(sel?.nodeIds ?? []),
       ...(sel?.edgeIds ?? []),
+      ...(wsState?.selectionNodeIds ?? []),
       ...(this.selectedId !== null ? [this.selectedId] : []),
     ]);
-    const activeObjId = !this.pickerActive ? this.visualizer?.getContext().activeObjectId : undefined;
+    const activeObjId = !this.pickerActive
+      ? (this.visualizer?.getContext().activeObjectId ?? wsState?.activeObjectId)
+      : undefined;
+    const transientHighlights = wsState?.transientHighlights ?? {};
+    const protectedMode = Boolean(wsState?.protectedMode);
     const showCounts =
       typeof cfg['showCounts'] === 'boolean' ? Boolean(cfg['showCounts']) : (flavor.showCounts ?? true);
 
@@ -844,9 +951,15 @@ export class GmeTreeElement<
       }
       if (row.node.selectable && selSet.has(row.node.id)) el.classList.add('selected');
       if (activeObjId === row.node.id) el.classList.add('active-obj');
+      if (row.node.ghost) el.classList.add('is-ghost');
+      const hl = transientHighlights[row.node.id];
+      if (hl) el.classList.add(`hl-${hl}`);
       el.style.paddingLeft = `${6 + row.depth * 16}px`;
 
-      const canDrag = !this.pickerActive && Boolean(row.node.draggable && flavor.getDragPayload);
+      const canDrag =
+        !this.pickerActive &&
+        !protectedMode &&
+        Boolean(row.node.draggable && flavor.getDragPayload);
       el.draggable = canDrag;
 
       const twist = document.createElement('span');

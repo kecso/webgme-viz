@@ -20,8 +20,12 @@ import {
   inspectNodeProperties,
   resetPropertyValue,
   resolveEffectivePropertyGroups,
+  type PropertyDiffMeta,
   type PropertyItem,
+  type PropertySetEntry,
 } from './core.js';
+
+type PropertyTabId = PropertyGroup | 'sets';
 
 const GROUP_LABELS: Record<PropertyGroup, string> = {
   attributes: 'Attributes',
@@ -29,6 +33,17 @@ const GROUP_LABELS: Record<PropertyGroup, string> = {
   meta: 'Meta',
   preferences: 'Preferences',
 };
+
+function formatDiffVal(v: unknown): string {
+  if (v === undefined) return 'unset';
+  if (v === null) return 'null';
+  if (typeof v === 'string') return v;
+  try {
+    return JSON.stringify(v);
+  } catch {
+    return String(v);
+  }
+}
 
 export interface AttachPropertyEditorOptions {
   /** Automatically mirror visualizer selection changes (default `true` for panel mode, `false` for popup mode) */
@@ -62,7 +77,8 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
   private _groups: PropertyGroup[] | null = null;
   private _config: PropertyEditorConfig = {};
   private popupConfigOverride: PropertyEditorConfig | null = null;
-  private activeGroup: PropertyGroup = 'attributes';
+  private showHiddenInternalsOverride: boolean | null = null;
+  private activeGroup: PropertyTabId = 'attributes';
   private nodeIds: string[] = [];
   private followSelection = true;
   private fallbackToActiveObject = true;
@@ -179,6 +195,20 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
           flex-shrink: 0;
         }
         .pe-close-btn:hover { background: #f1f5f9; color: #0f172a; }
+        .pe-header-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+        .pe-debug-btn {
+          border: 1px solid #cbd5e1;
+          background: #ffffff;
+          color: #475569;
+          border-radius: 4px;
+          height: 22px;
+          padding: 0 6px;
+          font-size: 10px;
+          font-weight: 600;
+          cursor: pointer;
+        }
+        .pe-debug-btn:hover { background: #f1f5f9; color: #0f172a; }
+        .pe-debug-btn.active { background: #dbeafe; border-color: #2563eb; color: #1d4ed8; }
         .pe-tabs {
           display: flex;
           border-bottom: 1px solid #e2e8f0;
@@ -383,6 +413,53 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
         }
         .pe-reset-placeholder { width: 22px; height: 22px; }
         .pe-error { font-size: 10px; color: #dc2626; }
+        .pe-row.has-diff { border-left: 3px solid #0284c7; padding-left: 6px; }
+        .pe-row.has-conflict { border-left: 3px solid #dc2626; padding-left: 6px; background: #fef2f2; }
+        .pe-diff-chips {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 4px;
+          margin-top: 4px;
+        }
+        .pe-diff-chip {
+          font-size: 10px;
+          padding: 1px 5px;
+          border-radius: 3px;
+          background: #f1f5f9;
+          color: #334155;
+          font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        }
+        .pe-diff-chip.mine { background: #dcfce7; color: #166534; }
+        .pe-diff-chip.theirs { background: #e0f2fe; color: #075985; }
+        .pe-diff-chip.conflict { background: #fee2e2; color: #991b1b; font-weight: 700; font-family: inherit; }
+        .pe-set-card {
+          border: 1px solid #e2e8f0;
+          border-radius: 6px;
+          padding: 8px 10px;
+          margin-bottom: 8px;
+          background: #f8fafc;
+        }
+        .pe-set-head {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 6px;
+          font-weight: 700;
+          margin-bottom: 5px;
+        }
+        .pe-set-members {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 4px;
+        }
+        .pe-set-member {
+          font-size: 11px;
+          padding: 2px 6px;
+          border-radius: 4px;
+          background: #ffffff;
+          border: 1px solid #cbd5e1;
+          color: #0f172a;
+        }
         .pe-footer {
           padding: 8px 12px;
           border-top: 1px solid #e2e8f0;
@@ -589,6 +666,15 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
     this.render();
   }
 
+  get showHiddenInternals(): boolean {
+    return Boolean(this.getEffectiveConfig().showHiddenInternals);
+  }
+
+  set showHiddenInternals(value: boolean) {
+    this.showHiddenInternalsOverride = Boolean(value);
+    this.render();
+  }
+
   private getEffectiveConfig(): PropertyEditorConfig {
     const flavorCfg = this.visualizer?.getFlavor().propertyEditor ?? {};
     const merged: PropertyEditorConfig = {
@@ -620,6 +706,22 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
         ...(this._config.readOnlyPointers ?? []),
         ...(this.popupConfigOverride?.readOnlyPointers ?? []),
       ],
+      hiddenPointerPrefixes: [
+        ...(flavorCfg.hiddenPointerPrefixes ?? []),
+        ...(this._config.hiddenPointerPrefixes ?? []),
+        ...(this.popupConfigOverride?.hiddenPointerPrefixes ?? []),
+      ],
+      hiddenSetPrefixes: [
+        ...(flavorCfg.hiddenSetPrefixes ?? []),
+        ...(this._config.hiddenSetPrefixes ?? []),
+        ...(this.popupConfigOverride?.hiddenSetPrefixes ?? []),
+      ],
+      showHiddenInternals:
+        this.showHiddenInternalsOverride ??
+        this.popupConfigOverride?.showHiddenInternals ??
+        this._config.showHiddenInternals ??
+        flavorCfg.showHiddenInternals ??
+        false,
       pointerPicker: {
         ...(flavorCfg.pointerPicker ?? {}),
         ...(this._config.pointerPicker ?? {}),
@@ -639,7 +741,7 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
   set groups(value: readonly PropertyGroup[]) {
     this._groups = value.length > 0 ? [...value] : null;
     const eff = this.groups;
-    if (eff.length > 0 && !eff.includes(this.activeGroup)) {
+    if (eff.length > 0 && (this.activeGroup === 'sets' || !eff.includes(this.activeGroup))) {
       this.activeGroup = eff[0]!;
     }
     this.render();
@@ -720,7 +822,10 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
     const effGroups = resolveEffectivePropertyGroups(this.getEffectiveConfig());
     if (opts?.initialGroup && effGroups.includes(opts.initialGroup)) {
       this.activeGroup = opts.initialGroup;
-    } else if (effGroups.length > 0 && !effGroups.includes(this.activeGroup)) {
+    } else if (
+      effGroups.length > 0 &&
+      (this.activeGroup === 'sets' || !effGroups.includes(this.activeGroup))
+    ) {
       this.activeGroup = effGroups[0]!;
     }
     this.nodeIds = [...nodeIds];
@@ -774,11 +879,16 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
 
     const effectiveCfg = this.getEffectiveConfig();
     const visibleGroups = resolveEffectivePropertyGroups(effectiveCfg);
-    if (visibleGroups.length > 0 && !visibleGroups.includes(this.activeGroup)) {
-      this.activeGroup = visibleGroups[0]!;
+    const protectedMode = Boolean(this.workspace?.getState().protectedMode);
+    const inspection = inspectNodeProperties(this.client, this.nodeIds, {
+      ...effectiveCfg,
+      protectedMode,
+    });
+    const hasSetsTab = Boolean(inspection.sets && inspection.sets.length > 0);
+    const visibleTabs: PropertyTabId[] = hasSetsTab ? [...visibleGroups, 'sets'] : [...visibleGroups];
+    if (visibleTabs.length > 0 && !visibleTabs.includes(this.activeGroup)) {
+      this.activeGroup = visibleTabs[0]!;
     }
-
-    const inspection = inspectNodeProperties(this.client, this.nodeIds, effectiveCfg);
 
     // Header
     const header = document.createElement('div');
@@ -816,36 +926,72 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
       if (inspection.readOnly) {
         const roPill = document.createElement('span');
         roPill.className = 'pe-pill ro';
-        roPill.textContent = 'Read-only';
+        roPill.textContent = protectedMode ? 'Protected' : 'Read-only';
         metaRow.appendChild(roPill);
+      }
+      if (inspection.summary.diffStatus && inspection.summary.diffStatus !== 'unchanged') {
+        const stPill = document.createElement('span');
+        stPill.className = 'pe-pill';
+        stPill.textContent = inspection.summary.diffStatus;
+        metaRow.appendChild(stPill);
       }
       titleWrap.appendChild(metaRow);
     }
     header.appendChild(titleWrap);
 
-    if (this._mode === 'popup') {
-      const closeBtn = document.createElement('button');
-      closeBtn.type = 'button';
-      closeBtn.className = 'pe-close-btn';
-      closeBtn.title = 'Close (Esc)';
-      closeBtn.textContent = '×';
-      closeBtn.addEventListener('click', () => this.close());
-      header.appendChild(closeBtn);
+    const hasPrefixFilter =
+      (effectiveCfg.hiddenPointerPrefixes?.length ?? 0) > 0 ||
+      (effectiveCfg.hiddenSetPrefixes?.length ?? 0) > 0;
+    if (hasPrefixFilter || this._mode === 'popup') {
+      const headerActions = document.createElement('div');
+      headerActions.className = 'pe-header-actions';
+      if (hasPrefixFilter) {
+        const showingInternals = Boolean(effectiveCfg.showHiddenInternals);
+        const toggleBtn = document.createElement('button');
+        toggleBtn.type = 'button';
+        toggleBtn.className = showingInternals ? 'pe-debug-btn active' : 'pe-debug-btn';
+        toggleBtn.dataset['action'] = 'toggle-internals';
+        toggleBtn.setAttribute('aria-pressed', String(showingInternals));
+        toggleBtn.textContent = 'Raw';
+        toggleBtn.title = showingInternals
+          ? 'Hide internal pointers/sets matching prefix filters'
+          : 'Show internal pointers/sets (debug)';
+        toggleBtn.addEventListener('click', () => {
+          this.showHiddenInternalsOverride = !showingInternals;
+          this.render();
+        });
+        headerActions.appendChild(toggleBtn);
+      }
+      if (this._mode === 'popup') {
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'pe-close-btn';
+        closeBtn.title = 'Close (Esc)';
+        closeBtn.textContent = '×';
+        closeBtn.addEventListener('click', () => this.close());
+        headerActions.appendChild(closeBtn);
+      }
+      header.appendChild(headerActions);
     }
     this.panelEl.appendChild(header);
 
-    // Group Tabs
-    if (visibleGroups.length > 1) {
+    // Group Tabs (+ Sets & Mixins when present)
+    if (visibleTabs.length > 1) {
       const tabs = document.createElement('div');
       tabs.className = 'pe-tabs';
-      for (const grp of visibleGroups) {
+      for (const tab of visibleTabs) {
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = grp === this.activeGroup ? 'pe-tab active' : 'pe-tab';
-        const count = inspection.groups[grp].length;
-        btn.textContent = count > 0 ? `${GROUP_LABELS[grp]} (${count})` : GROUP_LABELS[grp];
+        btn.className = tab === this.activeGroup ? 'pe-tab active' : 'pe-tab';
+        if (tab === 'sets') {
+          const count = inspection.sets?.length ?? 0;
+          btn.textContent = count > 0 ? `Sets (${count})` : 'Sets';
+        } else {
+          const count = inspection.groups[tab].length;
+          btn.textContent = count > 0 ? `${GROUP_LABELS[tab]} (${count})` : GROUP_LABELS[tab];
+        }
         btn.addEventListener('click', () => {
-          this.activeGroup = grp;
+          this.activeGroup = tab;
           this.render();
         });
         tabs.appendChild(btn);
@@ -862,11 +1008,15 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
       empty.className = 'pe-empty';
       empty.textContent = 'Select a node or connection to inspect its properties.';
       body.appendChild(empty);
-    } else if (visibleGroups.length === 0) {
+    } else if (visibleTabs.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'pe-empty';
       empty.textContent = 'All property groups are hidden by configuration.';
       body.appendChild(empty);
+    } else if (this.activeGroup === 'sets') {
+      for (const s of inspection.sets ?? []) {
+        body.appendChild(this.renderSetCard(s));
+      }
     } else {
       const items = inspection.groups[this.activeGroup] ?? [];
       if (items.length === 0) {
@@ -930,6 +1080,8 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
           hideConnections: pickerCfg.hideConnections,
           maxDepth: pickerCfg.maxDepth,
           showInvalidNodes: pickerCfg.showInvalidNodes,
+          hiddenRelidPrefixes: pickerCfg.hiddenRelidPrefixes,
+          showHiddenInternals: pickerCfg.showHiddenInternals ?? effectiveCfg.showHiddenInternals,
         },
       });
     } finally {
@@ -959,6 +1111,82 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
     this.render();
   }
 
+  private renderDiffChips(diff: PropertyDiffMeta): HTMLDivElement {
+    const chips = document.createElement('div');
+    chips.className = 'pe-diff-chips';
+    if (diff.before !== undefined) {
+      const b = document.createElement('span');
+      b.className = 'pe-diff-chip';
+      b.textContent = `Base: ${formatDiffVal(diff.before)}`;
+      chips.appendChild(b);
+    }
+    if (diff.mine !== undefined) {
+      const m = document.createElement('span');
+      m.className = 'pe-diff-chip mine';
+      const who = diff.authors?.['mine'] ? ` (${diff.authors['mine']})` : '';
+      m.textContent = `Mine${who}: ${formatDiffVal(diff.mine)}`;
+      chips.appendChild(m);
+    } else if (diff.after !== undefined && diff.theirs === undefined) {
+      const a = document.createElement('span');
+      a.className = 'pe-diff-chip mine';
+      a.textContent = `Target: ${formatDiffVal(diff.after)}`;
+      chips.appendChild(a);
+    }
+    if (diff.theirs !== undefined) {
+      const t = document.createElement('span');
+      t.className = 'pe-diff-chip theirs';
+      const who = diff.authors?.['theirs'] ? ` (${diff.authors['theirs']})` : '';
+      t.textContent = `Theirs${who}: ${formatDiffVal(diff.theirs)}`;
+      chips.appendChild(t);
+    }
+    if (diff.conflictId) {
+      const c = document.createElement('span');
+      c.className = 'pe-diff-chip conflict';
+      c.textContent = diff.vizHint ? `Conflict (${diff.vizHint})` : 'Conflict';
+      chips.appendChild(c);
+    }
+    return chips;
+  }
+
+  private renderSetCard(entry: PropertySetEntry): HTMLDivElement {
+    const card = document.createElement('div');
+    card.className = 'pe-set-card';
+    const head = document.createElement('div');
+    head.className = 'pe-set-head';
+    const title = document.createElement('span');
+    title.textContent = entry.isMixin ? `${entry.name} (Mixins)` : entry.name;
+    head.appendChild(title);
+    if (entry.diff) {
+      const badge = document.createElement('span');
+      badge.className = `pe-diff-chip${entry.diff.conflictId ? ' conflict' : ''}`;
+      badge.textContent = entry.diff.status;
+      head.appendChild(badge);
+    }
+    card.appendChild(head);
+
+    const members = document.createElement('div');
+    members.className = 'pe-set-members';
+    if (entry.members.length === 0) {
+      const empty = document.createElement('span');
+      empty.className = 'pe-diff-chip';
+      empty.textContent = '(empty)';
+      members.appendChild(empty);
+    } else {
+      for (const m of entry.members) {
+        const pill = document.createElement('span');
+        pill.className = 'pe-set-member';
+        pill.textContent = m.name;
+        pill.title = m.id;
+        members.appendChild(pill);
+      }
+    }
+    card.appendChild(members);
+    if (entry.diff) {
+      card.appendChild(this.renderDiffChips(entry.diff));
+    }
+    return card;
+  }
+
   private renderRow(
     item: PropertyItem,
     nodeIds: readonly string[],
@@ -966,6 +1194,9 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
   ): HTMLDivElement {
     const row = document.createElement('div');
     row.className = 'pe-row';
+    if (item.diff) {
+      row.classList.add(item.diff.conflictId ? 'has-conflict' : 'has-diff');
+    }
 
     const keyEl = document.createElement('div');
     keyEl.className = item.isInherited ? 'pe-key inherited' : 'pe-key';
@@ -1110,6 +1341,10 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
       errEl.className = 'pe-error';
       errEl.textContent = err;
       ctrlWrap.appendChild(errEl);
+    }
+
+    if (item.diff) {
+      ctrlWrap.appendChild(this.renderDiffChips(item.diff));
     }
 
     let resetEl: HTMLElement;

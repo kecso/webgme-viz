@@ -16,9 +16,11 @@ import {
   createObjectBrowserFlavor,
   createPointerTargetFlavor,
   filterTree,
+  filterTreeByDiffStatus,
   findTreeNode,
   flattenTree,
   hasExplicitPointerRule,
+  hasTreeDiffAnnotations,
   INHERITANCE_BROWSER_FLAVOR_ID,
   isValidPointerTargetNode,
   OBJECT_BROWSER_FLAVOR_ID,
@@ -601,5 +603,118 @@ describe('@webgme-viz/tree: wireTree', () => {
     const w2 = wireTree({ element: minimalEl, toolbarRegistry });
     expect(await w2.openPicker()).toEqual({ confirmed: false, nodeId: null });
     w2.dispose();
+  });
+
+  it('enriches object-browser nodes with Aim 2 diff statuses, rollup badges, decorateNode, and filters by diff status', () => {
+    const client: GmeClientLike & { isDiffMergeActive?: () => boolean } = {
+      addUI: () => 't',
+      removeUI: () => {},
+      updateTerritory: () => {},
+      isDiffMergeActive: () => true,
+      getNode: (id: string): GmeNodeLike | null => {
+        const table: Record<
+          string,
+          {
+            name: string;
+            parent: string | null;
+            children: string[];
+            diff: 'unchanged' | 'added' | 'modified' | 'deleted' | 'moved' | 'conflicted' | 'soft-warning';
+            descConflicts?: number;
+          }
+        > = {
+          '': { name: 'ROOT', parent: null, children: ['/a', '/b', '/c', '/d', '/e', '/f'], diff: 'unchanged', descConflicts: 1 },
+          '/a': { name: 'Added', parent: '', children: [], diff: 'added' },
+          '/b': { name: 'Mod', parent: '', children: [], diff: 'modified' },
+          '/c': { name: 'Del', parent: '', children: [], diff: 'deleted' },
+          '/d': { name: 'Mov', parent: '', children: [], diff: 'moved' },
+          '/e': { name: 'Conf', parent: '', children: [], diff: 'conflicted' },
+          '/f': { name: 'Soft', parent: '', children: [], diff: 'soft-warning' },
+        };
+        const row = table[id];
+        if (!row) return null;
+        return {
+          getId: () => id,
+          getParentId: () => row.parent,
+          getChildrenIds: () => row.children,
+          getAttribute: (k) => (k === 'name' ? row.name : undefined),
+          getDiffStatus: () => row.diff,
+          getSubtreeDiffSummary: () =>
+            row.descConflicts ? { descendantChanges: 1, descendantConflicts: row.descConflicts, byStatus: {} } : null,
+        };
+      },
+    };
+
+    const roots = buildObjectBrowserTree(client, {
+      decorateNode: (_gme, base) => (base.id === '/a' ? { icon: '★' } : undefined),
+    });
+
+    expect(hasTreeDiffAnnotations(roots)).toBe(true);
+    const delNode = findTreeNode(roots, '/c');
+    expect(delNode?.ghost).toBe(true);
+    expect(delNode?.diffStatus).toBe('deleted');
+    expect(findTreeNode(roots, '/a')?.icon).toBe('★');
+    expect(findTreeNode(roots, '')?.badges.some((b) => b.text === '▼1')).toBe(true);
+
+    expect(filterTreeByDiffStatus(roots, 'all')).toHaveLength(1);
+    const changed = filterTreeByDiffStatus(roots, 'changed');
+    expect(changed[0]?.children).toHaveLength(6);
+    const conflicts = filterTreeByDiffStatus(roots, 'conflicts');
+    expect(conflicts[0]?.children.map((c) => c.id)).toEqual(['/e', '/f']);
+  });
+
+  it('filters hiddenRelidPrefixes in object-browser and pointer-target trees and reveals with showHiddenInternals', () => {
+    const table: Record<string, { name: string; parent: string | null; children: string[] }> = {
+      '': { name: 'ROOT', parent: null, children: ['/pkg'] },
+      '/pkg': { name: 'DronePkg', parent: '', children: ['/pkg/Part', '/pkg/-s1'] },
+      '/pkg/Part': { name: 'ElectricMotor', parent: '/pkg', children: ['/pkg/Part/shaft', '/pkg/Part/-s2'] },
+      '/pkg/Part/shaft': { name: 'shaft', parent: '/pkg/Part', children: [] },
+      '/pkg/Part/-s2': { name: 'mirrorBase', parent: '/pkg/Part', children: [] },
+      '/pkg/-s1': { name: 'mirrorPkg', parent: '/pkg', children: [] },
+    };
+    const client: GmeClientLike = {
+      addUI: () => 't',
+      removeUI: () => {},
+      updateTerritory: () => {},
+      getNode: (id: string): GmeNodeLike | null => {
+        const row = table[id];
+        if (!row) return null;
+        return {
+          getId: () => id,
+          getParentId: () => row.parent,
+          getChildrenIds: () => row.children,
+          getAttribute: (k) => (k === 'name' ? row.name : undefined),
+        };
+      },
+    };
+
+    const hiddenTree = buildObjectBrowserTree(client, { hiddenRelidPrefixes: ['-s'] });
+    const pkgNode = findTreeNode(hiddenTree, '/pkg')!;
+    expect(pkgNode.children.map((c) => c.id)).toEqual(['/pkg/Part']);
+    expect(pkgNode.childCount).toBe(1);
+    const partNode = findTreeNode(hiddenTree, '/pkg/Part')!;
+    expect(partNode.children.map((c) => c.id)).toEqual(['/pkg/Part/shaft']);
+    expect(partNode.childCount).toBe(1);
+
+    // At maxDepth, childCount should also exclude hidden relid prefixes
+    const shallowTree = buildObjectBrowserTree(client, { hiddenRelidPrefixes: ['-s'], maxDepth: 1 });
+    expect(findTreeNode(shallowTree, '/pkg')?.childCount).toBe(1);
+
+    const rawTree = buildObjectBrowserTree(client, {
+      hiddenRelidPrefixes: ['-s'],
+      showHiddenInternals: true,
+    });
+    expect(findTreeNode(rawTree, '/pkg')?.children.map((c) => c.id)).toEqual(['/pkg/Part', '/pkg/-s1']);
+    expect(findTreeNode(rawTree, '/pkg/Part')?.children.map((c) => c.id)).toEqual(['/pkg/Part/-s2', '/pkg/Part/shaft']);
+
+    // Pointer target picker also skips -s* mirrors unless showHiddenInternals is true
+    const targetTree = buildPointerTargetTree(client, { hiddenRelidPrefixes: ['-s'] });
+    expect(findTreeNode(targetTree, '/pkg/-s1')).toBeNull();
+    expect(findTreeNode(targetTree, '/pkg/Part/shaft')).not.toBeNull();
+
+    const targetRawTree = buildPointerTargetTree(client, {
+      hiddenRelidPrefixes: ['-s'],
+      showHiddenInternals: true,
+    });
+    expect(findTreeNode(targetRawTree, '/pkg/-s1')).not.toBeNull();
   });
 });

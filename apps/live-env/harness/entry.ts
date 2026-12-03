@@ -4,12 +4,15 @@
  * `/webgme.classes.build.js`; every webgme-viz package is bundled from source.
  */
 import * as app from '@webgme-viz/app';
+import * as consolePkg from '@webgme-viz/console';
 import * as partBrowser from '@webgme-viz/part-browser';
 import * as diagramCanvas from '@webgme-viz/diagram-canvas';
 import * as diagramCore from '@webgme-viz/diagram-core';
 import * as flavorMeta from '@webgme-viz/flavor-meta';
 import * as flavorModel from '@webgme-viz/flavor-model';
+import * as layoutElk from '@webgme-viz/layout-elk';
 import * as libraryManager from '@webgme-viz/library-manager';
+import * as mergeWorkbench from '@webgme-viz/merge-workbench';
 import * as objectBrowser from '@webgme-viz/object-browser';
 import * as pluginRunner from '@webgme-viz/plugin-runner';
 import * as projectManager from '@webgme-viz/project-manager';
@@ -129,12 +132,15 @@ async function disconnectAll(): Promise<void> {
 export const live = {
   viz: {
     app,
+    console: consolePkg,
     partBrowser,
     diagramCanvas,
     diagramCore,
     flavorMeta,
     flavorModel,
+    layoutElk,
     libraryManager,
+    mergeWorkbench,
     objectBrowser,
     pluginRunner,
     projectManager,

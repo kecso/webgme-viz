@@ -1,11 +1,18 @@
 import type { WebGmeDragPayload } from '@webgme-viz/diagram-core';
-import type { GmeClientLike, GmeNodeLike, WebGMEVisualizer } from '@webgme-viz/visualizer';
+import type {
+  DiffMergeStatus,
+  GmeClientLike,
+  GmeNodeLike,
+  WebGMEVisualizer,
+} from '@webgme-viz/visualizer';
 
 export type TreeMode = 'panel' | 'popup';
 
 export type TreeSelectionMode = 'none' | 'single' | 'multiple';
 
-export type TreeBadgeTone = 'neutral' | 'info' | 'accent' | 'warning' | 'muted';
+export type TreeBadgeTone = 'neutral' | 'info' | 'accent' | 'success' | 'warning' | 'danger' | 'muted';
+
+export type TreeDiffFilterMode = 'all' | 'changed' | 'conflicts';
 
 export interface TreeNodeBadge {
   readonly text: string;
@@ -32,6 +39,12 @@ export interface TreeNode<TMeta = Record<string, unknown>> {
   readonly draggable?: boolean;
   /** Optional metadata pills rendered to the right of the node label (e.g. meta type, META, Abstract). */
   readonly badges?: readonly TreeNodeBadge[];
+  /** Optional diff/merge status for Layer 1 tree decoration & filtering. */
+  readonly diffStatus?: DiffMergeStatus;
+  /** Optional descendant conflict count rollup. */
+  readonly descendantConflicts?: number;
+  /** Render row as a deleted/ghost item (dashed/strikethrough). */
+  readonly ghost?: boolean;
   /** Extra searchable text matched by `filterTree` in addition to `label`, `id`, and `subtitle`. */
   readonly searchText?: string;
   /** Flavor-specific structured metadata attached to the node. */
@@ -148,6 +161,50 @@ export function filterTree<TMeta = Record<string, unknown>>(
   };
 
   return filterList(roots);
+}
+
+/**
+ * Returns true if any node in `roots` carries a non-unchanged `diffStatus` or `ghost` flag.
+ */
+export function hasTreeDiffAnnotations<TMeta = Record<string, unknown>>(
+  roots: readonly TreeNode<TMeta>[],
+): boolean {
+  for (const n of roots) {
+    if ((n.diffStatus && n.diffStatus !== 'unchanged') || n.ghost || (n.descendantConflicts ?? 0) > 0) {
+      return true;
+    }
+    if (hasTreeDiffAnnotations(n.children)) return true;
+  }
+  return false;
+}
+
+/**
+ * Filters a tree by diff/merge status (`all` | `changed` | `conflicts`), preserving ancestors
+ * leading to matching nodes.
+ */
+export function filterTreeByDiffStatus<TMeta = Record<string, unknown>>(
+  roots: readonly TreeNode<TMeta>[],
+  mode: TreeDiffFilterMode,
+): TreeNode<TMeta>[] {
+  if (mode === 'all') return [...roots];
+  const matchesNode = (node: TreeNode<TMeta>): boolean => {
+    const status = node.diffStatus;
+    if (mode === 'conflicts') {
+      return status === 'conflicted' || status === 'soft-warning';
+    }
+    return Boolean((status && status !== 'unchanged') || node.ghost);
+  };
+  const walk = (nodes: readonly TreeNode<TMeta>[]): TreeNode<TMeta>[] => {
+    const out: TreeNode<TMeta>[] = [];
+    for (const node of nodes) {
+      const matchedChildren = walk(node.children);
+      if (matchesNode(node) || matchedChildren.length > 0) {
+        out.push({ ...node, children: matchedChildren });
+      }
+    }
+    return out;
+  };
+  return walk(roots);
 }
 
 /**

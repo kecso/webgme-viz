@@ -587,4 +587,116 @@ describe('@webgme-viz/visualizer: Property Editor Core (Attributes, Pointers, Me
     expect(client.baseCalls).toContain('delBase:/n1');
     expect(resetPropertyValue(client, ['/n1'], baseItem).ok).toBe(true);
   });
+
+  it('surfaces Aim 2 3-way diff metadata, mixins/sets, and protectedMode lock', () => {
+    const nodes = new Map<string, GmeNodeLike>();
+    nodes.set('/m1', {
+      getId: () => '/m1',
+      getParentId: () => '',
+      getChildrenIds: () => [],
+      getAttribute: (k) => (k === 'name' ? 'Mixin1' : undefined),
+    });
+    nodes.set('/mem1', {
+      getId: () => '/mem1',
+      getParentId: () => '',
+      getChildrenIds: () => [],
+      getAttribute: (k) => (k === 'name' ? 'Member1' : undefined),
+    });
+    nodes.set('/n1', {
+      getId: () => '/n1',
+      getParentId: () => '',
+      getChildrenIds: () => [],
+      getAttributeNames: () => ['name', 'speed'],
+      getAttribute: (k) => (k === 'name' ? 'Wheel' : k === 'speed' ? 42 : undefined),
+      getRegistryNames: () => ['validVisualizers', 'color'],
+      getRegistry: (k) => (k === 'color' ? '#ff0000' : 'ModelEditor'),
+      getPointerNames: () => ['ref'],
+      getPointerId: () => '/mem1',
+      getMixinPaths: () => ['/m1'],
+      getSetNames: () => ['pins', '_mixins'],
+      getMemberIds: (s) => (s === 'pins' ? ['/mem1'] : []),
+      getDiffStatus: () => 'conflicted',
+      getAttributeDiff: (k) =>
+        k === 'speed'
+          ? { status: 'conflicted', before: 10, mine: 42, theirs: 99, conflictId: 'c-attr-speed' }
+          : undefined,
+      getPointerDiff: (k) =>
+        k === 'ref' ? { status: 'modified', before: '/old', mine: '/mem1', theirs: '/mem1' } : undefined,
+      getRegistryDiff: (k) =>
+        k === 'color' || k === 'validVisualizers'
+          ? { status: 'modified', before: '#000000', mine: '#ff0000', theirs: '#ff0000' }
+          : undefined,
+      getMetaDiff: () => ({ status: 'modified', before: [], mine: ['/m1'], theirs: ['/m1'] }),
+      getSetDiff: (s) =>
+        s === 'pins'
+          ? {
+              status: 'conflicted',
+              entries: [{ key: '/mem1', status: 'conflicted', before: null, mine: '/mem1', theirs: null, conflictId: 'c-set-pins' }],
+            }
+          : undefined,
+    });
+
+    const diffClient: GmeClientLike & { isDiffMergeActive?: () => boolean } = {
+      addUI: () => 'u',
+      removeUI: () => {},
+      updateTerritory: () => {},
+      isDiffMergeActive: () => true,
+      getNode: (id) => nodes.get(id) ?? null,
+    };
+
+    const res = inspectNodeProperties(diffClient, ['/n1'], { protectedMode: true });
+    expect(res.readOnly).toBe(true);
+    expect(res.summary.diffStatus).toBe('conflicted');
+    const speedItem = res.groups.attributes.find((a) => a.name === 'speed');
+    expect(speedItem?.diff).toMatchObject({ status: 'conflicted', before: 10, mine: 42, theirs: 99, conflictId: 'c-attr-speed' });
+    expect(res.groups.pointers.find((p) => p.name === 'ref')?.diff?.status).toBe('modified');
+    expect(res.groups.meta.find((p) => p.name === 'validVisualizers')?.diff?.status).toBe('modified');
+    expect(res.groups.preferences.find((p) => p.name === 'color')?.diff?.status).toBe('modified');
+    expect(res.sets?.map((s) => s.name)).toEqual(['_mixins', 'pins']);
+    expect(res.sets?.find((s) => s.name === 'pins')?.diff?.status).toBe('conflicted');
+  });
+
+  it('filters hiddenPointerPrefixes and hiddenSetPrefixes unless showHiddenInternals is enabled', () => {
+    const nodes = new Map<string, GmeNodeLike>();
+    nodes.set('/target', {
+      getId: () => '/target',
+      getParentId: () => '',
+      getChildrenIds: () => [],
+      getAttribute: (k) => (k === 'name' ? 'TargetPort' : undefined),
+      getRegistry: () => undefined,
+    });
+    nodes.set('/n1', {
+      getId: () => '/n1',
+      getParentId: () => '',
+      getChildrenIds: () => [],
+      getAttributeNames: () => ['name'],
+      getAttribute: (k) => (k === 'name' ? 'PowerLink' : undefined),
+      getRegistry: () => undefined,
+      getPointerNames: () => ['src', 't-src', 't-target'],
+      getPointerId: () => '/target',
+      getSetNames: () => ['pins', 't-redefines', 't-subsets'],
+      getMemberIds: () => ['/target'],
+    });
+    const client: GmeClientLike = {
+      addUI: () => 'u',
+      removeUI: () => {},
+      updateTerritory: () => {},
+      getNode: (id) => nodes.get(id) ?? null,
+    };
+
+    const hiddenRes = inspectNodeProperties(client, ['/n1'], {
+      hiddenPointerPrefixes: ['t-'],
+      hiddenSetPrefixes: ['t-'],
+    });
+    expect(hiddenRes.groups.pointers.map((p) => p.name)).toEqual(['src']);
+    expect(hiddenRes.sets?.map((s) => s.name)).toEqual(['pins']);
+
+    const rawRes = inspectNodeProperties(client, ['/n1'], {
+      hiddenPointerPrefixes: ['t-'],
+      hiddenSetPrefixes: ['t-'],
+      showHiddenInternals: true,
+    });
+    expect(rawRes.groups.pointers.map((p) => p.name)).toEqual(['src', 't-src', 't-target']);
+    expect(rawRes.sets?.map((s) => s.name)).toEqual(['pins', 't-redefines', 't-subsets']);
+  });
 });

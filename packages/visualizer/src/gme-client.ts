@@ -94,6 +94,146 @@ export interface GmeNodeLike {
   getFullyQualifiedName?(): string;
   /** Root node id of the (fully qualified) library `name` (call on the project ROOT) */
   getLibraryRootId?(name: string): string | null;
+
+  // Optional Aim 2 Diff/Merge Annotation getters (`AnnotateDiffMergeCore` / `GMENode`)
+  getDiffStatus?(): DiffMergeStatus;
+  getDiffAttribution?(): DiffMergeAttribution;
+  getSubtreeDiffSummary?(): SubtreeDiffSummary;
+  getMoveInfo?(): MoveInfo | null;
+  getAttributeDiff?(name: string): PropertyDiffInfo;
+  getChangedAttributeNames?(): string[];
+  getRegistryDiff?(name: string): PropertyDiffInfo;
+  getChangedRegistryNames?(): string[];
+  getPointerDiff?(name: string): PropertyDiffInfo;
+  getChangedPointerNames?(): string[];
+  getSetDiff?(setName: string): SetDiffInfo;
+  getChangedSetNames?(): string[];
+  getMetaDiff?(family: string): PropertyDiffInfo & { entries?: PropertyDiffInfo[] };
+  getChangedMetaFamilies?(): string[];
+  getConflicts?(): ConflictInfo[];
+  getConflictingNodeIds?(): string[];
+}
+
+export type DiffMergeStatus =
+  | 'unchanged'
+  | 'added'
+  | 'modified'
+  | 'deleted'
+  | 'moved'
+  | 'conflicted'
+  | 'soft-warning';
+
+export type DiffMergeMode = 'diff' | 'merge';
+
+export type MergePerspective = 'tentative' | 'ancestor' | 'mine' | 'theirs';
+
+export type MergeChoice = 'mine' | 'theirs' | 'both' | 'none';
+
+export interface DiffMergeAttribution {
+  readonly status: DiffMergeStatus;
+  readonly sides: readonly ('mine' | 'theirs' | 'target')[];
+  readonly authors: Readonly<Record<string, string | undefined>>;
+  readonly deletedBy?: 'mine' | 'theirs' | 'target' | null;
+  readonly shadowOf?: string | null;
+  readonly originalPath?: string | null;
+}
+
+export interface SubtreeDiffSummary {
+  readonly directConflicts: number;
+  readonly descendantConflicts: number;
+  readonly softViolations: number;
+  readonly addedDescendants: number;
+  readonly modifiedDescendants: number;
+  readonly deletedDescendants: number;
+  readonly droppedCount: number;
+}
+
+export interface MoveInfo {
+  readonly pathBefore: string | null;
+  readonly pathAfter: string | null;
+  readonly oldParentPath?: string | null;
+  readonly newParentPath?: string | null;
+  readonly competingDestinations?: readonly string[];
+}
+
+export interface PropertyDiffInfo {
+  readonly subcategory: string;
+  readonly propertyId: string;
+  readonly key?: string | null;
+  readonly member?: string | null;
+  readonly status: DiffMergeStatus;
+  readonly before?: unknown;
+  readonly after?: unknown;
+  readonly mine?: unknown;
+  readonly theirs?: unknown;
+  readonly actions?: Readonly<Record<string, unknown>>;
+  readonly authors?: Readonly<Record<string, string | undefined>>;
+  readonly conflictId?: string | null;
+  readonly vizHint?: string | null;
+}
+
+export interface SetDiffInfo {
+  readonly setName: string;
+  readonly status: DiffMergeStatus;
+  readonly entries: readonly PropertyDiffInfo[];
+}
+
+export interface ConflictCounterpartRef {
+  readonly path: string;
+  readonly guid?: string;
+  readonly originalGuid?: string;
+  readonly role?: string;
+  readonly isShadow?: boolean;
+  readonly isOffDiagram?: boolean;
+}
+
+export interface ConflictPairEdge {
+  readonly mineOpId?: string;
+  readonly theirsOpId?: string;
+  readonly mineSummary?: string;
+  readonly theirsSummary?: string;
+  readonly mineAuthor?: string;
+  readonly theirsAuthor?: string;
+}
+
+export interface ConflictInfo {
+  readonly conflictId: string;
+  readonly kind: string;
+  readonly severity?: 'REAL' | 'SOFT' | string;
+  readonly vizHint?: string | null;
+  readonly summary: string;
+  readonly primaryPath: string;
+  readonly counterparts?: readonly ConflictCounterpartRef[];
+  readonly pairEdges?: readonly ConflictPairEdge[];
+  readonly allowedChoices: readonly MergeChoice[];
+  readonly currentChoice?: MergeChoice | null;
+  readonly resolved?: boolean;
+}
+
+export interface DroppedOpSummary {
+  readonly opId?: string;
+  readonly side?: 'mine' | 'theirs' | string;
+  readonly user?: string;
+  readonly author?: string;
+  readonly path?: string | null;
+  readonly reason?: string | null;
+  readonly label?: string;
+  readonly summary?: string;
+  readonly op?: Record<string, unknown>;
+}
+
+export interface MergeCostInfo {
+  readonly parents: readonly string[];
+  readonly authors: Readonly<Record<string, unknown>>;
+  readonly dropped: readonly DroppedOpSummary[];
+  readonly notes: readonly string[];
+}
+
+export interface CascadePreviewInfo {
+  readonly allowed: boolean;
+  readonly autoResolvedIds: readonly string[];
+  readonly droppedOpsCount: number;
+  readonly droppedSummaries: readonly DroppedOpSummary[];
 }
 
 import type { GmeMetaRule } from './meta-rules.js';
@@ -315,4 +455,40 @@ export interface GmeClientLike {
   delBase?(nodeId: string, msg?: string): void;
   addMixin?(nodeId: string, mixinId: string, msg?: string): void;
   delMixin?(nodeId: string, mixinId: string, msg?: string): void;
+
+  // Optional Aim 2 Diff/Merge Session & Resolution API (`Client` + `AnnotateDiffMergeCore`)
+  startDiff?(
+    baseRef: unknown,
+    targetRef: unknown,
+    optsOrCb: Record<string, unknown> | ((err: unknown, res?: unknown) => void),
+    callback?: (err: unknown, res?: unknown) => void,
+  ): void;
+  startMerge?(
+    ancestorRef: unknown,
+    mineRef: unknown,
+    theirsRef: unknown,
+    optsOrCb: Record<string, unknown> | ((err: unknown, res?: unknown) => void),
+    callback?: (err: unknown, res?: unknown) => void,
+  ): void;
+  endDiffMerge?(callback?: (err: unknown) => void): void;
+  isDiffMergeActive?(): boolean;
+  getDiffMergeMode?(): DiffMergeMode | null;
+  getMergePerspective?(): MergePerspective | null;
+  getAllConflicts?(): ConflictInfo[];
+  getMergeCost?(): MergeCostInfo | null;
+  getConflictCascadePreview?(conflictId: string, choice: MergeChoice): CascadePreviewInfo;
+  resolveConflict?(
+    conflictId: string,
+    choice: MergeChoice,
+    callback?: (err: unknown, res?: unknown) => void,
+  ): void;
+  unresolveConflict?(conflictId: string, callback?: (err: unknown, res?: unknown) => void): void;
+  setMergePerspective?(
+    perspective: MergePerspective,
+    callback?: (err: unknown, res?: unknown) => void,
+  ): void;
+  finalizeMerge?(
+    optsOrCb?: Record<string, unknown> | ((err: unknown, res?: unknown) => void),
+    callback?: (err: unknown, res?: unknown) => void,
+  ): void;
 }

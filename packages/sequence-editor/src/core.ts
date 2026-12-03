@@ -1,6 +1,7 @@
 import {
   TerritoryController,
   type GmeClientLike,
+  type HighlightChannel,
   type INodeScope,
   type ScopeContext,
   type WorkspaceEditorLike,
@@ -39,6 +40,9 @@ export class SequenceEditorController implements WorkspaceEditorLike {
   private readonly territory: TerritoryController;
   private readonly layoutOptions?: SequenceLayoutOptions;
   private activeObjectId: string | null;
+  private protectedMode = false;
+  private modelReadOnly = false;
+  private transientHighlights: Readonly<Record<string, HighlightChannel>> = {};
 
   private state: SequenceEditorState;
   private readonly listeners = new Set<SequenceEditorListener>();
@@ -227,6 +231,33 @@ export class SequenceEditorController implements WorkspaceEditorLike {
     this.emitState();
   }
 
+  setProtectedMode(active: boolean): void {
+    this.protectedMode = active;
+    const readOnly =
+      this.protectedMode ||
+      this.modelReadOnly ||
+      Boolean(this.client.isDiffMergeActive?.());
+    this.state = {
+      ...this.state,
+      readOnly,
+      ...(readOnly ? { draftFromLifelineId: null } : {}),
+    };
+    this.emitState();
+  }
+
+  setTransientHighlights(highlights: Readonly<Record<string, HighlightChannel>>): void {
+    this.transientHighlights = { ...highlights };
+    this.emitState();
+  }
+
+  getTransientHighlights(): Readonly<Record<string, HighlightChannel>> {
+    return this.transientHighlights;
+  }
+
+  reproject(): void {
+    this.refreshModel(this.territory.getLoadedIds());
+  }
+
   exportSvg(): string {
     return renderSequenceSvg(this.state.layout, {
       selectedNodeIds: this.state.selectionNodeIds,
@@ -242,10 +273,14 @@ export class SequenceEditorController implements WorkspaceEditorLike {
       loadedIds,
     );
     const layout = computeSequenceLayout(model, this.layoutOptions);
+    this.modelReadOnly = Boolean(model.readOnly);
     this.state = {
       ...this.state,
       activeObjectId: this.activeObjectId,
-      readOnly: Boolean(model.readOnly),
+      readOnly:
+        this.protectedMode ||
+        this.modelReadOnly ||
+        Boolean(this.client.isDiffMergeActive?.()),
       model,
       layout,
     };

@@ -240,6 +240,8 @@ describe('project manager on a live webgme server', () => {
         const svc = viz.projectManager.createClientProjectService(client, { restBaseUrl: 'api/v1' });
         const projectEvents: string[] = [];
         const offProjects = svc.watchProjects!((e) => projectEvents.push(`${e.type}:${e.projectId}`));
+        // Ensure watchDatabase joins DATABASE_ROOM on the server before creating the project (worker is warm after prior tests).
+        await svc.listProjects();
         const name = uniqueName('Watched');
         const id = await svc.createProject!({ projectName: name, source: { kind: 'blank' } });
         await waitFor(() => projectEvents.length > 0, 'a PROJECT_CREATED event');

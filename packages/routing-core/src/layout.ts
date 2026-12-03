@@ -1,6 +1,20 @@
-import type { Point, Rect, SceneEdge, SceneNode } from '@webgme-viz/diagram-core';
+import {
+  SideMask,
+  type CardinalSide,
+  type Point,
+  type Rect,
+  type SceneEdge,
+  type SceneNode,
+} from '@webgme-viz/diagram-core';
 
 export type LayoutDirection = 'LR' | 'TB' | 'RL' | 'BT';
+
+export interface LayoutPortInput {
+  id: string;
+  side?: CardinalSide;
+  localX?: number;
+  localY?: number;
+}
 
 export interface LayoutNodeInput {
   id: string;
@@ -10,12 +24,17 @@ export interface LayoutNodeInput {
   y?: number;
   pinned?: boolean;
   groupId?: string;
+  ports?: LayoutPortInput[];
+  partition?: number;
+  orderIndex?: number;
 }
 
 export interface LayoutEdgeInput {
   id: string;
   srcNodeId: string;
   dstNodeId: string;
+  srcPortId?: string;
+  dstPortId?: string;
   weight?: number;
 }
 
@@ -70,6 +89,14 @@ export interface ILayoutEngine {
   dispose(): void;
 }
 
+function sideMaskToCardinal(mask: number): CardinalSide | undefined {
+  if (mask === SideMask.N) return 'N';
+  if (mask === SideMask.E) return 'E';
+  if (mask === SideMask.S) return 'S';
+  if (mask === SideMask.W) return 'W';
+  return undefined;
+}
+
 export function packLayoutSnapshot(
   epoch: number,
   nodes: readonly SceneNode[],
@@ -78,17 +105,40 @@ export function packLayoutSnapshot(
 ): LayoutSnapshot {
   return {
     epoch,
-    nodes: nodes.map((n) => ({
-      id: n.id,
-      w: n.w,
-      h: n.h,
-      x: n.x,
-      y: n.y,
-    })),
+    nodes: nodes.map((n) => {
+      const partition =
+        typeof n.data?.layoutPartition === 'number' ? n.data.layoutPartition : undefined;
+      const orderIndex =
+        typeof n.data?.layoutOrderIndex === 'number' ? n.data.layoutOrderIndex : undefined;
+      const pinned = typeof n.data?.layoutPinned === 'boolean' ? n.data.layoutPinned : undefined;
+      const portsList = n.ports ?? [];
+      const ports: LayoutPortInput[] | undefined =
+        portsList.length > 0
+          ? portsList.map((p) => ({
+              id: p.id,
+              side: sideMaskToCardinal(p.sideMask),
+              localX: p.localX,
+              localY: p.localY,
+            }))
+          : undefined;
+      return {
+        id: n.id,
+        w: n.w,
+        h: n.h,
+        x: n.x,
+        y: n.y,
+        ...(pinned !== undefined ? { pinned } : {}),
+        ...(partition !== undefined ? { partition } : {}),
+        ...(orderIndex !== undefined ? { orderIndex } : {}),
+        ...(ports ? { ports } : {}),
+      };
+    }),
     edges: edges.map((e) => ({
       id: e.id,
       srcNodeId: e.src.nodeId,
       dstNodeId: e.dst.nodeId,
+      ...(e.src.portId ? { srcPortId: e.src.portId } : {}),
+      ...(e.dst.portId ? { dstPortId: e.dst.portId } : {}),
     })),
     options,
   };

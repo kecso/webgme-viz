@@ -390,4 +390,51 @@ describe('@webgme-viz/text-editor: spans, providers, Monaco adapter & Workspace 
     ctrl.destroy();
     expect(mockEditor.dispose).toHaveBeenCalled();
   });
+
+  it('enforces Layer 1 protectedMode, transientHighlights, reproject, and auto diff decorations', async () => {
+    const client = createTextMockClient(false);
+    client.put('/n1', 'BlockA', { code: 'line1\nline2' });
+    const baseGetNode = client.getNode.bind(client);
+    const diffClient: GmeClientLike & { isDiffMergeActive?: () => boolean } = {
+      ...client,
+      isDiffMergeActive: () => true,
+      getNode: (id: string) => {
+        const n = baseGetNode(id);
+        if (!n) return null;
+        return { ...n, getDiffStatus: () => 'conflicted' as const };
+      },
+    };
+
+    const ws = new GmeWorkspaceStore();
+    ws.setClient(diffClient);
+    ws.setActiveObject('/n1');
+    const ctrl = new TextEditorController({
+      client: diffClient,
+      provider: createAttributeTextProvider({ attributeName: 'code', language: 'text' }),
+      initialActiveObjectId: '/n1',
+    });
+    const unreg = ws.registerEditor('text-1', ctrl, { activate: true });
+
+    ctrl.start();
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(ctrl.getState().spans).toHaveLength(1);
+    expect(ctrl.getState().decorations.some((d) => d.id.startsWith('diff:') && d.severity === 'conflicted')).toBe(true);
+
+    ws.setProtectedMode(true);
+    expect(ctrl.getState().readOnly).toBe(true);
+    ctrl.setDraftText('edited while protected');
+    expect(await ctrl.commit()).toBe(false);
+
+    ws.setTransientHighlights({ '/n1': 'soft-warning' });
+    expect(ctrl.getState().decorations.some((d) => d.id.startsWith('hl:') && d.severity === 'warning')).toBe(true);
+    ws.requestReproject();
+    ws.setProtectedMode(false);
+    // Still read-only while diffClient.isDiffMergeActive() returns true
+    expect(ctrl.getState().readOnly).toBe(true);
+
+    unreg();
+    ctrl.destroy();
+    ws.dispose();
+  });
 });

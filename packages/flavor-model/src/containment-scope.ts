@@ -47,6 +47,14 @@ export interface ModelEditorFlavorOptions {
   connectToConnection?: boolean;
   allowRotation?: boolean;
   allowDragCopy?: boolean;
+  /** Hide children/ports whose relid starts with any of these prefixes (e.g. `['-s']`) unless `showHiddenInternals` is true. */
+  hiddenRelidPrefixes?: readonly string[];
+  /** Hide pointers whose name starts with any of these prefixes (e.g. `['t-']`) unless `showHiddenInternals` is true. */
+  hiddenPointerPrefixes?: readonly string[];
+  /** Hide sets whose name starts with any of these prefixes (e.g. `['t-']`) unless `showHiddenInternals` is true. */
+  hiddenSetPrefixes?: readonly string[];
+  /** Raw-debug toggle revealing nodes/pointers matching prefix filters (default `false`). */
+  showHiddenInternals?: boolean;
   isPortNode?: (node: GmeNodeLike, client: GmeClientLike) => boolean;
   onOpenNode?: (nodeId: string) => void;
   onNodeAction?: (
@@ -149,10 +157,25 @@ function readNodeRegistry(node: GmeNodeLike): Record<string, unknown> {
   return reg;
 }
 
-function readNodePointers(node: GmeNodeLike): Record<string, string | null> {
+function matchesAnyPrefix(name: string, prefixes: readonly string[]): boolean {
+  return prefixes.some((p) => p.length > 0 && name.startsWith(p));
+}
+
+function matchesRelidPrefix(nodeId: string, prefixes: readonly string[]): boolean {
+  if (prefixes.length === 0 || !nodeId) return false;
+  const idx = nodeId.lastIndexOf('/');
+  const relid = idx >= 0 ? nodeId.slice(idx + 1) : nodeId;
+  return matchesAnyPrefix(relid, prefixes);
+}
+
+function readNodePointers(
+  node: GmeNodeLike,
+  hiddenPointerPrefixes: readonly string[] = [],
+): Record<string, string | null> {
   const pointers: Record<string, string | null> = {};
   const names = node.getPointerNames?.() ?? [];
   for (const k of names) {
+    if (matchesAnyPrefix(k, hiddenPointerPrefixes)) continue;
     pointers[k] = node.getPointerId?.(k) ?? null;
   }
   return pointers;
@@ -191,6 +214,10 @@ export class ContainmentScope implements INodeScope {
   private readonly allowRotation: boolean;
   private readonly allowDragCopy: boolean;
   private readonly isPortNodeFn: (node: GmeNodeLike, client: GmeClientLike) => boolean;
+  private readonly hiddenRelidPrefixes: readonly string[];
+  private readonly hiddenPointerPrefixes: readonly string[];
+  private readonly hiddenSetPrefixes: readonly string[];
+  private showHiddenInternals: boolean;
   private readonly onOpenNode?: (nodeId: string) => void;
   private readonly onNodeAction?: ModelEditorFlavorOptions['onNodeAction'];
   private clipboard: ModelClipboardData | null = null;
@@ -202,8 +229,32 @@ export class ContainmentScope implements INodeScope {
     this.allowRotation = options.allowRotation ?? true;
     this.allowDragCopy = options.allowDragCopy ?? true;
     this.isPortNodeFn = options.isPortNode ?? defaultIsPortNode;
+    this.hiddenRelidPrefixes = options.hiddenRelidPrefixes ?? [];
+    this.hiddenPointerPrefixes = options.hiddenPointerPrefixes ?? [];
+    this.hiddenSetPrefixes = options.hiddenSetPrefixes ?? [];
+    this.showHiddenInternals = options.showHiddenInternals ?? false;
     this.onOpenNode = options.onOpenNode;
     this.onNodeAction = options.onNodeAction;
+  }
+
+  getShowHiddenInternals(): boolean {
+    return this.showHiddenInternals;
+  }
+
+  setShowHiddenInternals(show: boolean): void {
+    this.showHiddenInternals = Boolean(show);
+  }
+
+  getHiddenRelidPrefixes(): readonly string[] {
+    return this.hiddenRelidPrefixes;
+  }
+
+  getHiddenPointerPrefixes(): readonly string[] {
+    return this.hiddenPointerPrefixes;
+  }
+
+  getHiddenSetPrefixes(): readonly string[] {
+    return this.hiddenSetPrefixes;
   }
 
   resolvePatterns(ctx: ScopeContext, client: GmeClientLike): TerritoryPatterns {
@@ -257,8 +308,12 @@ export class ContainmentScope implements INodeScope {
         ? new Set(activeNode.getMemberIds?.(activeTabId) ?? [])
         : null;
 
+    const relidPrefixes = this.showHiddenInternals ? [] : this.hiddenRelidPrefixes;
+    const pointerPrefixes = this.showHiddenInternals ? [] : this.hiddenPointerPrefixes;
+
     const directChildren: GmeNodeLike[] = [];
     for (const cid of activeNode.getChildrenIds()) {
+      if (matchesRelidPrefix(cid, relidPrefixes)) continue;
       if (!loadedIds.has(cid)) continue;
       const child = client.getNode(cid);
       if (child) directChildren.push(child);
@@ -306,6 +361,7 @@ export class ContainmentScope implements INodeScope {
       // Collect port children
       const portChildren: PortChildInput[] = [];
       for (const grandChildId of gmeNode.getChildrenIds()) {
+        if (matchesRelidPrefix(grandChildId, relidPrefixes)) continue;
         if (!loadedIds.has(grandChildId)) continue;
         const gc = client.getNode(grandChildId);
         if (!gc || !this.isPortNodeFn(gc, client)) continue;
@@ -346,7 +402,7 @@ export class ContainmentScope implements INodeScope {
         data: {
           attributes: readNodeAttributes(gmeNode),
           registry: readNodeRegistry(gmeNode),
-          pointers: readNodePointers(gmeNode),
+          pointers: readNodePointers(gmeNode, pointerPrefixes),
         },
       };
 

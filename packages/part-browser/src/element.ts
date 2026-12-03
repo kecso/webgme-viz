@@ -398,6 +398,7 @@ export class GmePartBrowserElement extends BaseHTMLElement {
           this.setClient(c);
         } else {
           this.maybeWarmPreviews();
+          if (this._mode === 'panel' || this.isOpen) this.render();
         }
       }
     };
@@ -794,6 +795,12 @@ export class GmePartBrowserElement extends BaseHTMLElement {
     }
 
     const config = this.getEffectiveConfig();
+    const protectedMode = Boolean(
+      this.workspace?.getState().protectedMode ||
+        this.client.isProjectReadOnly?.() ||
+        this.client.isCommitReadOnly?.() ||
+        this.client.isDiffMergeActive?.(),
+    );
     const previews = this.previewsEnabled();
     const resolver = previews ? resolvePreviewShapeResolver(config) : null;
     if (resolver) this.watchShapeResolver(resolver);
@@ -809,18 +816,25 @@ export class GmePartBrowserElement extends BaseHTMLElement {
         lastCat = item.category;
       }
 
+      const itemDisabled = item.disabled || protectedMode;
       const row = document.createElement('div');
       row.className = 'pb-item';
       row.dataset['partId'] = item.id;
-      row.draggable = this._mode === 'panel' && !item.disabled;
-      row.tabIndex = item.disabled ? -1 : 0;
+      row.draggable = this._mode === 'panel' && !itemDisabled;
+      row.tabIndex = itemDisabled ? -1 : 0;
       row.setAttribute('role', 'button');
       row.setAttribute('aria-label', `Create ${item.name}`);
-      if (item.disabled) {
+      if (itemDisabled) {
         row.style.opacity = '0.5';
         row.setAttribute('aria-disabled', 'true');
       }
-      row.title = [item.name, item.description, item.disabled ? item.disabledReason : undefined].filter(Boolean).join('\n');
+      row.title = [
+        item.name,
+        item.description,
+        protectedMode ? 'Protected mode: edits locked' : item.disabled ? item.disabledReason : undefined,
+      ]
+        .filter(Boolean)
+        .join('\n');
 
       const preview = previews ? this.createPreviewElement(item, config, resolver!) : null;
       const leading = preview ?? this.createSwatch(item);
@@ -840,13 +854,17 @@ export class GmePartBrowserElement extends BaseHTMLElement {
       row.append(leading, textWrap);
 
       row.addEventListener('keydown', (ev) => {
-        if ((ev.key === 'Enter' || ev.key === ' ') && !item.disabled) {
+        if ((ev.key === 'Enter' || ev.key === ' ') && !itemDisabled) {
           ev.preventDefault();
           this.triggerCreate(item);
         }
       });
 
       row.addEventListener('dragstart', (ev) => {
+        if (itemDisabled) {
+          ev.preventDefault();
+          return;
+        }
         const payload = {
           version: 1 as const,
           sourceWidget: 'PartBrowser',
@@ -861,7 +879,7 @@ export class GmePartBrowserElement extends BaseHTMLElement {
       row.addEventListener('dragend', () => dragSession.end());
 
       row.addEventListener('click', () => {
-        if (!item.disabled) this.triggerCreate(item);
+        if (!itemDisabled) this.triggerCreate(item);
       });
 
       listEl.appendChild(row);

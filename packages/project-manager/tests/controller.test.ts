@@ -473,4 +473,27 @@ describe('@webgme-viz/project-manager: ProjectManagerController', () => {
     await anon.loadCreateOptions();
     expect(anon.getState().owners).toEqual([]);
   });
+
+  it('delegates merge conflicts when onMergeConflict returns true and falls back to inline state when it returns false', async () => {
+    const { ctl, events } = setup({ conflicts: true });
+    await ctl.openProject('guest+Demo');
+    await flush();
+
+    // Return false -> inline conflict state populated as before
+    ctl.setOnMergeConflict(() => false);
+    const resInline = await ctl.mergeBranch('dev');
+    expect(resInline?.status).toBe('conflict');
+    expect(ctl.getState().merge).not.toBeNull();
+
+    // Return true -> delegates and leaves inline modal closed
+    ctl.setOnMergeConflict(async (ctx) => {
+      expect(ctx.projectId).toBe('guest+Demo');
+      expect(ctx.mine).toBe('dev');
+      return true;
+    });
+    const resDelegated = await ctl.mergeBranch('dev');
+    expect(resDelegated).toBeNull();
+    expect(ctl.getState().merge).toBeNull();
+    expect(events.some((e) => e.type === 'merge-conflict-delegated')).toBe(true);
+  });
 });

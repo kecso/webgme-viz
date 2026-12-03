@@ -29,6 +29,7 @@ import {
 } from './core.js';
 import {
   ProjectManagerController,
+  type MergeConflictDelegate,
   type ProjectManagerEvent,
   type ProjectManagerState,
 } from './controller.js';
@@ -111,6 +112,7 @@ export class GmeProjectManagerElement extends BaseHTMLElement {
 
   private _mode: ProjectManagerMode = 'popup';
   private _config: ProjectManagerConfig = {};
+  private _onMergeConflict: MergeConflictDelegate | null = null;
   private _tab: ProjectManagerTab = 'projects';
   private explicitService: ProjectServiceLike | null = null;
   private client: GmeClientLike | null = null;
@@ -344,6 +346,19 @@ export class GmeProjectManagerElement extends BaseHTMLElement {
       this.controller.subscribe(() => this.onStateChange()),
       this.controller.onEvent((ev) => this.onControllerEvent(ev)),
     );
+    this.controller.setOnMergeConflict(async (ctx) => {
+      if (this._onMergeConflict) {
+        return await this._onMergeConflict(ctx);
+      }
+      const ev = new CustomEvent('gme-merge-conflict', {
+        detail: ctx,
+        bubbles: true,
+        composed: true,
+        cancelable: true,
+      });
+      this.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    });
   }
 
   connectedCallback(): void {
@@ -447,6 +462,14 @@ export class GmeProjectManagerElement extends BaseHTMLElement {
 
   getController(): ProjectManagerController {
     return this.controller;
+  }
+
+  get onMergeConflict(): MergeConflictDelegate | null {
+    return this._onMergeConflict;
+  }
+
+  set onMergeConflict(value: MergeConflictDelegate | null) {
+    this._onMergeConflict = value;
   }
 
   openPopup(tab?: ProjectManagerTab): void {
@@ -582,6 +605,9 @@ export class GmeProjectManagerElement extends BaseHTMLElement {
       fire('gme-ref-change', ev);
     } else if (ev.type === 'merge') {
       fire('gme-merge-complete', ev);
+    } else if (ev.type === 'merge-conflict-delegated') {
+      fire('gme-merge-conflict', ev);
+      if (this._mode === 'popup') this.close();
     } else if (ev.type === 'export') {
       fire('gme-project-export', ev);
       if (ev.result.downloadUrl && typeof document !== 'undefined') {

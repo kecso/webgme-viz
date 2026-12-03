@@ -75,6 +75,30 @@ export interface EdgeLabels {
   editableDstText?: boolean;
 }
 
+export type SceneDiffStatus =
+  | 'unchanged'
+  | 'added'
+  | 'modified'
+  | 'deleted'
+  | 'moved'
+  | 'conflicted'
+  | 'soft-warning';
+
+export type SceneBadgeTone =
+  | 'neutral'
+  | 'info'
+  | 'accent'
+  | 'success'
+  | 'warning'
+  | 'danger'
+  | 'muted';
+
+export interface SceneBadge {
+  text: string;
+  tone?: SceneBadgeTone;
+  title?: string;
+}
+
 export interface ScenePort {
   id: string;
   ownerNodeId: string;
@@ -99,6 +123,11 @@ export interface ScenePort {
   templateId?: string;
   /** Optional hover tooltip text */
   tooltip?: string;
+  status?: SceneDiffStatus;
+  ghost?: boolean;
+  opacity?: number;
+  badges?: readonly SceneBadge[];
+  cssClass?: string;
   data?: Record<string, unknown>;
 }
 
@@ -128,6 +157,11 @@ export interface SceneNode {
    */
   obstaclePolygon?: Point[];
   ports: ScenePort[];
+  status?: SceneDiffStatus;
+  ghost?: boolean;
+  opacity?: number;
+  badges?: readonly SceneBadge[];
+  cssClass?: string;
   /** Arbitrary flavor-specific payload (e.g. MetaCard attributes/aspects/constraints) */
   data?: Record<string, unknown>;
 }
@@ -144,6 +178,11 @@ export interface SceneEdge {
   routedPoints?: Point[];
   reconnectable?: boolean;
   editable?: boolean;
+  status?: SceneDiffStatus;
+  ghost?: boolean;
+  opacity?: number;
+  badges?: readonly SceneBadge[];
+  cssClass?: string;
   data?: Record<string, unknown>;
 }
 
@@ -155,7 +194,19 @@ export interface TabDescriptor {
   renamable?: boolean;
 }
 
-export type HighlightChannel = 'focus' | 'valid-target' | 'invalid-target' | 'search-match';
+export type HighlightChannel =
+  | 'focus'
+  | 'valid-target'
+  | 'invalid-target'
+  | 'search-match'
+  | 'added'
+  | 'modified'
+  | 'deleted'
+  | 'moved'
+  | 'conflicted'
+  | 'soft-warning'
+  | 'cascade-drop'
+  | 'cascade-resolve';
 
 export interface ConnectionTypeChoice {
   id: string;

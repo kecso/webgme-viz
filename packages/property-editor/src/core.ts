@@ -6,8 +6,10 @@ import {
   ALL_PROPERTY_GROUPS,
   createPropertiesAction,
   type CreatePropertiesActionOptions,
+  type DiffMergeStatus,
   type GmeClientLike,
   type GmeNodeLike,
+  type PropertyDiffInfo,
   type PropertyEditorConfig,
   type PropertyEditorMode,
   type PropertyGroup,
@@ -127,6 +129,29 @@ export const PREFERENCES_REGISTRY_SPEC: readonly RegistryKeyMeta[] = [
 
 export const PREFERENCES_REGISTRY_KEYS: readonly string[] = PREFERENCES_REGISTRY_SPEC.map((s) => s.key);
 
+export interface PropertyDiffMeta {
+  readonly status: DiffMergeStatus;
+  readonly before?: unknown;
+  readonly after?: unknown;
+  readonly mine?: unknown;
+  readonly theirs?: unknown;
+  readonly authors?: Readonly<Record<string, string | undefined>>;
+  readonly conflictId?: string | null;
+  readonly vizHint?: string | null;
+}
+
+export interface PropertySetMember {
+  readonly id: string;
+  readonly name: string;
+}
+
+export interface PropertySetEntry {
+  readonly name: string;
+  readonly isMixin: boolean;
+  readonly members: readonly PropertySetMember[];
+  readonly diff?: PropertyDiffMeta;
+}
+
 export interface PropertyItem {
   readonly key: string;
   readonly name: string;
@@ -149,6 +174,8 @@ export interface PropertyItem {
   readonly isPassword?: boolean;
   /** For pointer items: resolved target node's `name` attribute (if loaded) */
   readonly targetName?: string;
+  /** Optional 2-way/3-way diff annotation from `AnnotateDiffMergeCore` / `GMENode`. */
+  readonly diff?: PropertyDiffMeta;
 }
 
 export interface PropertyNodeSummary {
@@ -158,6 +185,7 @@ export interface PropertyNodeSummary {
   readonly libraryGuid?: string;
   readonly metaTypeId?: string;
   readonly metaTypeName?: string;
+  readonly diffStatus?: DiffMergeStatus;
 }
 
 export interface PropertyInspection {
@@ -165,9 +193,12 @@ export interface PropertyInspection {
   readonly readOnly: boolean;
   readonly summary?: PropertyNodeSummary;
   readonly groups: Record<PropertyGroup, PropertyItem[]>;
+  readonly sets?: readonly PropertySetEntry[];
 }
 
-export type InspectPropertiesOptions = PropertyEditorConfig;
+export type InspectPropertiesOptions = PropertyEditorConfig & {
+  readonly protectedMode?: boolean;
+};
 
 /** Resolves the effective ordered list of visible Property Editor tabs from config. */
 export function resolveEffectivePropertyGroups(
@@ -187,6 +218,10 @@ function isKeyListed(list: ReadonlySet<string>, group: PropertyGroup, name: stri
   return list.has(name) || list.has(`${group}.${name}`);
 }
 
+function matchesAnyPrefix(name: string, prefixes: readonly string[]): boolean {
+  return prefixes.some((p) => p.length > 0 && name.startsWith(p));
+}
+
 function valuesEqual(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (a === undefined || b === undefined || a === null || b === null) return false;
@@ -200,9 +235,29 @@ function valuesEqual(a: unknown, b: unknown): boolean {
   return false;
 }
 
-function isNodeReadOnly(node: GmeNodeLike, client: GmeClientLike): boolean {
+function toPropertyDiffMeta(raw: PropertyDiffInfo | undefined): PropertyDiffMeta | undefined {
+  if (!raw || (raw.status === 'unchanged' && !raw.conflictId)) return undefined;
+  return {
+    status: raw.status,
+    before: raw.before,
+    after: raw.after,
+    mine: raw.mine,
+    theirs: raw.theirs,
+    authors: raw.authors,
+    conflictId: raw.conflictId,
+    vizHint: raw.vizHint,
+  };
+}
+
+function isNodeReadOnly(
+  node: GmeNodeLike,
+  client: GmeClientLike,
+  protectedMode = false,
+): boolean {
   return Boolean(
-    client.isProjectReadOnly?.() ||
+    protectedMode ||
+      client.isDiffMergeActive?.() ||
+      client.isProjectReadOnly?.() ||
       client.isCommitReadOnly?.() ||
       node.isLibraryRoot?.() ||
       node.isLibraryElement?.(),
@@ -309,6 +364,9 @@ export function inspectNodeProperties(
   options: InspectPropertiesOptions = {},
 ): PropertyInspection {
   const showHidden = options.showHidden ?? false;
+  const showHiddenInternals = options.showHiddenInternals ?? false;
+  const hiddenPointerPrefixes = showHiddenInternals ? [] : (options.hiddenPointerPrefixes ?? []);
+  const hiddenSetPrefixes = showHiddenInternals ? [] : (options.hiddenSetPrefixes ?? []);
   const activeGroups = new Set<PropertyGroup>(resolveEffectivePropertyGroups(options));
   const hiddenKeys = new Set(options.hiddenKeys ?? []);
   const hiddenSubGroups = new Set(options.hiddenSubGroups ?? []);
@@ -329,24 +387,34 @@ export function inspectNodeProperties(
   if (nodes.length === 0) {
     return {
       nodeIds: [],
-      readOnly: Boolean(client.isProjectReadOnly?.() || client.isCommitReadOnly?.()),
+      readOnly: Boolean(
+        options.protectedMode ||
+          client.isDiffMergeActive?.() ||
+          client.isProjectReadOnly?.() ||
+          client.isCommitReadOnly?.(),
+      ),
       groups,
     };
   }
 
-  const allReadOnly = nodes.some((n) => isNodeReadOnly(n, client));
+  const diffActive = Boolean(client.isDiffMergeActive?.());
+  const allReadOnly = nodes.some((n) => isNodeReadOnly(n, client, options.protectedMode));
+  const singleNode = nodes.length === 1 ? nodes[0]! : null;
   let summary: PropertyNodeSummary | undefined;
-  if (nodes.length === 1) {
-    const single = nodes[0]!;
-    const metaTypeId = single.getMetaTypeId?.() ?? single.getBaseId?.() ?? undefined;
+  if (singleNode) {
+    const metaTypeId = singleNode.getMetaTypeId?.() ?? singleNode.getBaseId?.() ?? undefined;
     const metaTypeNode = metaTypeId ? client.getNode(metaTypeId) : null;
+    const diffStatus = diffActive ? singleNode.getDiffStatus?.() : undefined;
     summary = {
-      id: single.getId(),
-      name: String(single.getAttribute('name') ?? single.getId()),
-      guid: single.getGuid?.(),
-      libraryGuid: single.isLibraryElement?.() ? (single.getLibraryGuid?.() ?? undefined) : undefined,
+      id: singleNode.getId(),
+      name: String(singleNode.getAttribute('name') ?? singleNode.getId()),
+      guid: singleNode.getGuid?.(),
+      libraryGuid: singleNode.isLibraryElement?.()
+        ? (singleNode.getLibraryGuid?.() ?? undefined)
+        : undefined,
       metaTypeId: metaTypeId || undefined,
       metaTypeName: metaTypeNode ? String(metaTypeNode.getAttribute('name') ?? metaTypeId) : undefined,
+      ...(diffStatus ? { diffStatus } : {}),
     };
   }
 
@@ -367,6 +435,7 @@ export function inspectNodeProperties(
       const anyOwn = nodes.some((n) => isOwnAttribute(n, attrName));
       const metaReadonly = meta0?.['readonly'] === true && nodes.some((n) => !n.isMetaNode?.());
       const valueType = resolveAttributeValueType(meta0, vals[0]);
+      const diff = diffActive && singleNode ? toPropertyDiffMeta(singleNode.getAttributeDiff?.(attrName)) : undefined;
 
       groups.attributes.push({
         key: `attributes.${attrName}`,
@@ -385,6 +454,7 @@ export function inspectNodeProperties(
         multiline: meta0?.['multiline'] === true,
         multilineType: typeof meta0?.['multilineType'] === 'string' ? meta0['multilineType'] : undefined,
         isPassword: meta0?.['isPassword'] === true,
+        ...(diff ? { diff } : {}),
       });
     }
   }
@@ -399,6 +469,7 @@ export function inspectNodeProperties(
 
     for (const ptrName of commonPtrs) {
       if (isKeyListed(hiddenKeys, 'pointers', ptrName)) continue;
+      if (matchesAnyPrefix(ptrName, hiddenPointerPrefixes)) continue;
       const targets = nodes.map(
         (n) => n.getPointerId?.(ptrName) ?? (ptrName === 'base' ? (n.getBaseId?.() ?? null) : null),
       );
@@ -407,6 +478,7 @@ export function inspectNodeProperties(
       const targetNode = typeof targetId === 'string' ? client.getNode(targetId) : null;
       const targetName = targetNode ? String(targetNode.getAttribute('name') ?? targetId) : undefined;
       const anyOwn = nodes.some((n) => isOwnPointer(n, ptrName));
+      const diff = diffActive && singleNode ? toPropertyDiffMeta(singleNode.getPointerDiff?.(ptrName)) : undefined;
 
       groups.pointers.push({
         key: `pointers.${ptrName}`,
@@ -418,6 +490,7 @@ export function inspectNodeProperties(
         isInherited: !anyOwn,
         readOnly: isPointerReadOnly(ptrName, options, allReadOnly),
         targetName,
+        ...(diff ? { diff } : {}),
       });
     }
   }
@@ -437,6 +510,7 @@ export function inspectNodeProperties(
       });
       const isCommon = vals.every((v) => valuesEqual(v, vals[0]));
       const anyOwn = nodes.some((n) => isOwnRegistry(n, regKey));
+      const diff = diffActive && singleNode ? toPropertyDiffMeta(singleNode.getRegistryDiff?.(regKey)) : undefined;
 
       groups.meta.push({
         key: `meta.${regKey}`,
@@ -447,6 +521,7 @@ export function inspectNodeProperties(
         isCommon,
         isInherited: !anyOwn,
         readOnly: allReadOnly || isKeyListed(readOnlyKeys, 'meta', regKey),
+        ...(diff ? { diff } : {}),
       });
     }
   }
@@ -463,6 +538,7 @@ export function inspectNodeProperties(
       });
       const isCommon = vals.every((v) => valuesEqual(v, vals[0]));
       const anyOwn = nodes.some((n) => isOwnRegistry(n, spec.key));
+      const diff = diffActive && singleNode ? toPropertyDiffMeta(singleNode.getRegistryDiff?.(spec.key)) : undefined;
 
       groups.preferences.push({
         key: `preferences.${spec.key}`,
@@ -476,6 +552,54 @@ export function inspectNodeProperties(
         readOnly: allReadOnly || isKeyListed(readOnlyKeys, 'preferences', spec.key),
         desc: spec.desc,
         enumValues: spec.enumValues,
+        ...(diff ? { diff } : {}),
+      });
+    }
+  }
+
+  // 5. Sets & Mixins (single-node inspection)
+  const sets: PropertySetEntry[] = [];
+  if (singleNode) {
+    const resolveMembers = (ids: readonly string[]): PropertySetMember[] =>
+      ids.map((id) => {
+        const mNode = client.getNode(id);
+        return {
+          id,
+          name: mNode ? String(mNode.getAttribute('name') ?? id) : id,
+        };
+      });
+
+    const mixinIds = singleNode.getMixinPaths?.() ?? [];
+    const mixinMetaDiff = diffActive ? toPropertyDiffMeta(singleNode.getMetaDiff?.('mixins')) : undefined;
+    if (mixinIds.length > 0 || mixinMetaDiff) {
+      sets.push({
+        name: '_mixins',
+        isMixin: true,
+        members: resolveMembers(mixinIds),
+        ...(mixinMetaDiff ? { diff: mixinMetaDiff } : {}),
+      });
+    }
+
+    for (const setName of singleNode.getSetNames?.() ?? []) {
+      if (setName === '_mixins') continue;
+      if (matchesAnyPrefix(setName, hiddenSetPrefixes)) continue;
+      const memberIds = singleNode.getMemberIds?.(setName) ?? [];
+      const setDiffRaw = diffActive ? singleNode.getSetDiff?.(setName) : undefined;
+      const setDiff: PropertyDiffMeta | undefined =
+        setDiffRaw && setDiffRaw.status !== 'unchanged'
+          ? {
+              status: setDiffRaw.status,
+              before: setDiffRaw.entries.map((e) => e.before).filter((x) => x !== undefined),
+              mine: setDiffRaw.entries.map((e) => e.mine).filter((x) => x !== undefined),
+              theirs: setDiffRaw.entries.map((e) => e.theirs).filter((x) => x !== undefined),
+              conflictId: setDiffRaw.entries.find((e) => e.conflictId)?.conflictId ?? null,
+            }
+          : undefined;
+      sets.push({
+        name: setName,
+        isMixin: false,
+        members: resolveMembers(memberIds),
+        ...(setDiff ? { diff: setDiff } : {}),
       });
     }
   }
@@ -485,6 +609,7 @@ export function inspectNodeProperties(
     readOnly: allReadOnly,
     summary,
     groups,
+    ...(sets.length > 0 ? { sets } : {}),
   };
 }
 

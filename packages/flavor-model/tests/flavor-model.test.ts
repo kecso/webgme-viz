@@ -918,4 +918,82 @@ describe('@webgme-viz/flavor-model: ContainmentScope & ModelEditorFlavor', () =>
 
     viz.destroy();
   });
+
+  it('filters hiddenRelidPrefixes and hiddenPointerPrefixes in ContainmentScope unless showHiddenInternals is toggled', async () => {
+    const client = new InMemoryGmeClient();
+    client.put({ id: '', parentId: null, children: ['/meta', '/sys'], attrs: { name: 'ROOT' } });
+    client.put({ id: '/meta', parentId: '', children: ['/meta/Block', '/meta/Port'], attrs: { name: 'META' } });
+    client.put({ id: '/meta/Block', parentId: '/meta', children: [], attrs: { name: 'Block' } });
+    client.put({ id: '/meta/Port', parentId: '/meta', children: [], attrs: { name: 'Port' }, registry: { isPort: true } });
+    client.put({ id: '/sys', parentId: '', children: ['/sys/a', '/sys/b', '/sys/-s1'], attrs: { name: 'System' } });
+    client.put({
+      id: '/sys/a',
+      parentId: '/sys',
+      baseId: '/meta/Block',
+      children: ['/sys/a/p1', '/sys/a/-s2'],
+      attrs: { name: 'A' },
+      registry: { position: { x: 20, y: 20 } },
+      pointers: { 't-target': '/sys/b', customRef: '/sys/b' },
+    });
+    client.put({
+      id: '/sys/b',
+      parentId: '/sys',
+      baseId: '/meta/Block',
+      children: [],
+      attrs: { name: 'B' },
+      registry: { position: { x: 200, y: 20 } },
+    });
+    client.put({
+      id: '/sys/a/p1',
+      parentId: '/sys/a',
+      baseId: '/meta/Port',
+      children: [],
+      attrs: { name: 'p1' },
+      registry: { isPort: true },
+    });
+    client.put({
+      id: '/sys/-s1',
+      parentId: '/sys',
+      baseId: '/meta/Block',
+      children: [],
+      attrs: { name: 'mirror' },
+      registry: { position: { x: 10, y: 10 } },
+    });
+    client.put({
+      id: '/sys/a/-s2',
+      parentId: '/sys/a',
+      baseId: '/meta/Port',
+      children: [],
+      attrs: { name: 'mirrorPort' },
+      registry: { isPort: true },
+    });
+
+    const flavor = createModelEditorFlavor({
+      hiddenRelidPrefixes: ['-s'],
+      hiddenPointerPrefixes: ['t-'],
+      hiddenSetPrefixes: ['t-'],
+    });
+    const scope = flavor.scope;
+    expect(flavor.propertyEditor?.hiddenPointerPrefixes).toEqual(['t-']);
+    expect(flavor.propertyEditor?.hiddenSetPrefixes).toEqual(['t-']);
+
+    const ctx = { activeObjectId: '/sys', activeTabId: 'All' };
+    const loaded = new Set<string>(['/sys', '/sys/a', '/sys/a/p1', '/sys/a/-s2', '/sys/b', '/sys/-s1']);
+    const filtered = scope.project(ctx, client, loaded);
+    expect(filtered.nodes.some((n) => n.id === '/sys/-s1')).toBe(false);
+    const nodeA = filtered.nodes.find((n) => n.id === '/sys/a')!;
+    expect(nodeA.ports.some((p) => p.id === '/sys/a/-s2')).toBe(false);
+    expect((nodeA.data?.['pointers'] as Record<string, unknown>)['t-target']).toBeUndefined();
+    expect((nodeA.data?.['pointers'] as Record<string, unknown>)['customRef']).toBe('/sys/b');
+
+    const toggleAction = flavor.actions?.find((a) => a.id === 'model:toggle-internals');
+    expect(toggleAction).toBeDefined();
+    expect(scope.getShowHiddenInternals()).toBe(false);
+    scope.setShowHiddenInternals(true);
+    const raw = scope.project(ctx, client, loaded);
+    expect(raw.nodes.some((n) => n.id === '/sys/-s1')).toBe(true);
+    const rawNodeA = raw.nodes.find((n) => n.id === '/sys/a')!;
+    expect(rawNodeA.ports.some((p) => p.id === '/sys/a/-s2')).toBe(true);
+    expect((rawNodeA.data?.['pointers'] as Record<string, unknown>)['t-target']).toBe('/sys/b');
+  });
 });

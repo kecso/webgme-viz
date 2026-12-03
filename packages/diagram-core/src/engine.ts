@@ -10,6 +10,7 @@ import {
   type Rect,
   type SceneEdge,
   type SceneNode,
+  type Size,
   type TabDescriptor,
   type ViewportState,
 } from './types.js';
@@ -68,6 +69,7 @@ export class DiagramEngine {
   private selectedNodes = new Set<string>();
   private selectedEdges = new Set<string>();
   private highlights = new Map<HighlightChannel, Set<string>>();
+  private transientHighlights = new Map<HighlightChannel, Set<string>>();
   private viewport: ViewportState = { tx: 0, ty: 0, scale: 1 };
   private connectionDraft: ConnectionDraftState | null = null;
   private dropFeedback: ActiveDropFeedback | null = null;
@@ -217,6 +219,45 @@ export class DiagramEngine {
       tx: this.viewport.tx + dxScreen,
       ty: this.viewport.ty + dyScreen,
     });
+  }
+
+  fitToBounds(bounds: Rect, viewportSize: Size, padding = 40): ViewportState {
+    const vw = Math.max(1, viewportSize.w);
+    const vh = Math.max(1, viewportSize.h);
+    const pad = Math.max(0, padding);
+    const availW = Math.max(1, vw - pad * 2);
+    const availH = Math.max(1, vh - pad * 2);
+    const bw = Math.max(1, bounds.w);
+    const bh = Math.max(1, bounds.h);
+    const rawScale = Math.min(availW / bw, availH / bh);
+    const scale = Math.min(this.maxZoom, Math.max(this.minZoom, rawScale));
+    const cx = bounds.x + bounds.w / 2;
+    const cy = bounds.y + bounds.h / 2;
+    this.setViewport({
+      scale,
+      tx: vw / 2 - cx * scale,
+      ty: vh / 2 - cy * scale,
+    });
+    return this.getViewport();
+  }
+
+  focusRect(rect: Rect, viewportSize: Size, padding = 64): ViewportState {
+    const vw = Math.max(1, viewportSize.w);
+    const vh = Math.max(1, viewportSize.h);
+    const pad = Math.max(0, padding);
+    const availW = Math.max(1, vw - pad * 2);
+    const availH = Math.max(1, vh - pad * 2);
+    const rw = Math.max(1, rect.w);
+    const rh = Math.max(1, rect.h);
+    const scale = Math.min(this.maxZoom, Math.max(this.minZoom, Math.min(1, availW / rw, availH / rh)));
+    const cx = rect.x + rect.w / 2;
+    const cy = rect.y + rect.h / 2;
+    this.setViewport({
+      scale,
+      tx: vw / 2 - cx * scale,
+      ty: vh / 2 - cy * scale,
+    });
+    return this.getViewport();
   }
 
   screenToWorld(pt: Point): Point {
@@ -378,9 +419,25 @@ export class DiagramEngine {
 
   // ---- Highlighting & Search Helpers ----
 
+  private buildMergedHighlights(): Map<HighlightChannel, Set<string>> {
+    const merged = new Map<HighlightChannel, Set<string>>();
+    for (const [ch, ids] of this.highlights) {
+      merged.set(ch, new Set(ids));
+    }
+    for (const [ch, ids] of this.transientHighlights) {
+      const existing = merged.get(ch);
+      if (existing) {
+        for (const id of ids) existing.add(id);
+      } else {
+        merged.set(ch, new Set(ids));
+      }
+    }
+    return merged;
+  }
+
   setHighlights(channel: HighlightChannel, ids: Iterable<string>): void {
     this.highlights.set(channel, new Set(ids));
-    this.emit('highlightChange', this.highlights);
+    this.emit('highlightChange', this.buildMergedHighlights());
   }
 
   clearHighlights(channel?: HighlightChannel): void {
@@ -389,11 +446,50 @@ export class DiagramEngine {
     } else {
       this.highlights.clear();
     }
-    this.emit('highlightChange', this.highlights);
+    this.emit('highlightChange', this.buildMergedHighlights());
+  }
+
+  /**
+   * Sets transient entity-to-channel highlights (e.g. hover cascade previews or temporary
+   * conflict borders) without disturbing persistent `search-match` or `valid-target` sets.
+   */
+  setTransientHighlights(map: Readonly<Record<string, HighlightChannel>>): void {
+    this.transientHighlights.clear();
+    for (const [id, channel] of Object.entries(map)) {
+      let set = this.transientHighlights.get(channel);
+      if (!set) {
+        set = new Set();
+        this.transientHighlights.set(channel, set);
+      }
+      set.add(id);
+    }
+    this.emit('highlightChange', this.buildMergedHighlights());
+  }
+
+  clearTransientHighlights(): void {
+    if (this.transientHighlights.size === 0) return;
+    this.transientHighlights.clear();
+    this.emit('highlightChange', this.buildMergedHighlights());
   }
 
   getHighlights(channel: HighlightChannel): ReadonlySet<string> {
-    return this.highlights.get(channel) ?? new Set();
+    const persistent = this.highlights.get(channel);
+    const transient = this.transientHighlights.get(channel);
+    if (!persistent && !transient) return new Set();
+    if (!transient) return persistent!;
+    if (!persistent) return transient;
+    const out = new Set(persistent);
+    for (const id of transient) out.add(id);
+    return out;
+  }
+
+  getEntityHighlightChannels(id: string): HighlightChannel[] {
+    const channels: HighlightChannel[] = [];
+    const merged = this.buildMergedHighlights();
+    for (const [ch, ids] of merged) {
+      if (ids.has(id)) channels.push(ch);
+    }
+    return channels;
   }
 
   search(

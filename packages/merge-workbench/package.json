@@ -1,0 +1,25 @@
+{
+  "name": "@webgme-viz/merge-workbench",
+  "version": "0.1.0",
+  "description": "Reusable Layer 0 Diff/Merge Workbench components (<gme-merge-workbench>, <gme-merge-bar>, <gme-conflict-drawer>, <gme-cost-ledger>) for WebGME AnnotateDiffMergeCore",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    }
+  },
+  "dependencies": {
+    "@webgme-viz/diagram-core": "workspace:*",
+    "@webgme-viz/visualizer": "workspace:*"
+  },
+  "scripts": {
+    "build": "tsup src/index.ts --format esm,cjs --dts --sourcemap --clean",
+    "typecheck": "tsc --noEmit"
+  }
+}

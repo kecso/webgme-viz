@@ -1,0 +1,26 @@
+{
+  "name": "@webgme-viz/layout-elk",
+  "version": "0.1.0",
+  "description": "Flat port-aware and mental-map-anchored ELK layout engine for @webgme-viz/visualizer",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    }
+  },
+  "dependencies": {
+    "@webgme-viz/diagram-core": "workspace:*",
+    "@webgme-viz/routing-core": "workspace:*",
+    "elkjs": "^0.9.3"
+  },
+  "scripts": {
+    "build": "tsup src/index.ts --format esm,cjs --dts --sourcemap --clean",
+    "typecheck": "tsc --noEmit"
+  }
+}

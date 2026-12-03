@@ -1,3 +1,5 @@
+import type { HighlightChannel } from '@webgme-viz/diagram-core';
+export type { HighlightChannel };
 import type {
   ModalHostLike,
   RegisteredModalHandler,
@@ -27,6 +29,12 @@ export interface GmeWorkspaceState {
   readonly selectionEdgeIds: readonly string[];
   readonly hoveredNodeId: string | null;
   readonly readOnly: boolean;
+  /** True when an external coordinator (such as `@webgme-viz/merge-workbench`) locks model edits globally. */
+  readonly protectedMode: boolean;
+  /** Temporary border/semantic highlight overrides keyed by node/edge ID (e.g. hover cascade previews). */
+  readonly transientHighlights: Readonly<Record<string, HighlightChannel>>;
+  /** Monotonically incremented whenever a coordinator requests cross-editor reprojection. */
+  readonly reprojectRevision: number;
   readonly errorMessage?: string;
   /** Live `webgme-engine` socket state (`CONNECTED`, `DISCONNECTED`, `RECONNECTED`, ...) */
   readonly networkStatus: GmeNetworkStatus | null;
@@ -63,6 +71,9 @@ export interface WorkspaceEditorLike {
   onSelectionChange(listener: (selection: WorkspaceEditorSelection) => void): () => void;
   revealNode?(nodeId: string): void;
   setHoveredNode?(nodeId: string | null): void;
+  reproject?(): void;
+  setProtectedMode?(active: boolean): void;
+  setTransientHighlights?(highlights: Readonly<Record<string, HighlightChannel>>): void;
 }
 
 function isWebGmeVisualizer(
@@ -155,6 +166,9 @@ export class GmeWorkspaceStore {
     selectionEdgeIds: [],
     hoveredNodeId: null,
     readOnly: false,
+    protectedMode: false,
+    transientHighlights: {},
+    reprojectRevision: 0,
     networkStatus: null,
     branchStatus: null,
     commitQueueLength: 0,
@@ -181,7 +195,9 @@ export class GmeWorkspaceStore {
       status: client ? 'connected' : 'disconnected',
       projectId: meta.projectId !== undefined ? meta.projectId : this.state.projectId,
       branchName: meta.branchName !== undefined ? meta.branchName : this.state.branchName,
-      readOnly: Boolean(client?.isProjectReadOnly?.() || client?.isCommitReadOnly?.()),
+      readOnly:
+        this.state.protectedMode ||
+        Boolean(client?.isProjectReadOnly?.() || client?.isCommitReadOnly?.()),
       errorMessage: undefined,
       ...(client
         ? {}
@@ -216,7 +232,11 @@ export class GmeWorkspaceStore {
       >
     >,
   ): void {
-    this.updateState(patch);
+    const nextPatch =
+      patch.readOnly !== undefined && this.state.protectedMode
+        ? { ...patch, readOnly: true }
+        : patch;
+    this.updateState(nextPatch);
   }
 
   /** Appends a notification to the bounded workspace queue and returns the created record. */
@@ -315,8 +335,9 @@ export class GmeWorkspaceStore {
     if (session.branchName !== undefined) patch.branchName = session.branchName;
     if (session.commitHash !== undefined) patch.commitHash = session.commitHash;
     patch.readOnly =
-      session.readOnly ??
-      Boolean(this.client?.isProjectReadOnly?.() || this.client?.isCommitReadOnly?.());
+      this.state.protectedMode ||
+      (session.readOnly ??
+        Boolean(this.client?.isProjectReadOnly?.() || this.client?.isCommitReadOnly?.()));
     this.updateState(patch);
   }
 
@@ -361,6 +382,8 @@ export class GmeWorkspaceStore {
         status: 'disconnected',
         hoveredNodeId: null,
         readOnly: false,
+        protectedMode: false,
+        transientHighlights: {},
         errorMessage: undefined,
         networkStatus: null,
         branchStatus: null,
@@ -449,6 +472,15 @@ export class GmeWorkspaceStore {
 
     this.editors.set(editorId, { entry, unsubSelection, unsubToolbar, modalUnsubs });
 
+    if (this.state.protectedMode) {
+      entry.visualizer?.setProtectedMode(true);
+      entry.editor?.setProtectedMode?.(true);
+    }
+    if (Object.keys(this.state.transientHighlights).length > 0) {
+      entry.visualizer?.setTransientHighlights(this.state.transientHighlights);
+      entry.editor?.setTransientHighlights?.(this.state.transientHighlights);
+    }
+
     // Adopt client from editor if workspace does not have one yet
     if (!this.client) {
       this.client = isViz ? editor.getClient() : (editor.getClient?.() ?? null);
@@ -501,7 +533,9 @@ export class GmeWorkspaceStore {
       selectionNodeIds: [...sel.nodeIds],
       selectionEdgeIds: [...(sel.edgeIds ?? [])],
       status: this.client ? 'connected' : this.state.status,
-      readOnly: Boolean(this.client?.isProjectReadOnly?.() || this.client?.isCommitReadOnly?.()),
+      readOnly:
+        this.state.protectedMode ||
+        Boolean(this.client?.isProjectReadOnly?.() || this.client?.isCommitReadOnly?.()),
     });
   }
 
@@ -584,6 +618,51 @@ export class GmeWorkspaceStore {
       rec.entry.editor?.setHoveredNode?.(nodeId);
     }
     this.updateState({ hoveredNodeId: nodeId });
+  }
+
+  /**
+   * Globally locks or unlocks edits across all workspace components (even those not directly
+   * controlled by an external coordinator such as `@webgme-viz/merge-workbench`).
+   */
+  setProtectedMode(active: boolean): void {
+    if (this.state.protectedMode === active) return;
+    for (const rec of this.editors.values()) {
+      rec.entry.visualizer?.setProtectedMode(active);
+      rec.entry.editor?.setProtectedMode?.(active);
+    }
+    this.updateState({
+      protectedMode: active,
+      readOnly:
+        active ||
+        Boolean(this.client?.isProjectReadOnly?.() || this.client?.isCommitReadOnly?.()),
+    });
+  }
+
+  /**
+   * Publishes temporary node/edge border highlights (e.g. conflict focus or cascade preview)
+   * to every registered editor and subscriber.
+   */
+  setTransientHighlights(highlights: Readonly<Record<string, HighlightChannel>>): void {
+    const copy: Record<string, HighlightChannel> = { ...highlights };
+    for (const rec of this.editors.values()) {
+      rec.entry.visualizer?.setTransientHighlights(copy);
+      rec.entry.editor?.setTransientHighlights?.(copy);
+    }
+    this.updateState({ transientHighlights: copy });
+  }
+
+  clearTransientHighlights(): void {
+    if (Object.keys(this.state.transientHighlights).length === 0) return;
+    this.setTransientHighlights({});
+  }
+
+  /** Triggers reprojection across all registered editors and notifies workspace subscribers. */
+  requestReproject(): void {
+    for (const rec of this.editors.values()) {
+      rec.entry.visualizer?.reproject();
+      rec.entry.editor?.reproject?.();
+    }
+    this.updateState({ reprojectRevision: this.state.reprojectRevision + 1 });
   }
 
   /**

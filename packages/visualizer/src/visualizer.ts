@@ -8,8 +8,14 @@ import {
   type DropActionDescriptor,
   type DropTarget,
   type EndpointRef,
+  type HighlightChannel,
   type NodeDragMode,
   type Point,
+  type SceneBadge,
+  type SceneDiffStatus,
+  type SceneEdge,
+  type SceneNode,
+  type Size,
   type WebGmeDragPayload,
 } from '@webgme-viz/diagram-core';
 import {
@@ -74,6 +80,7 @@ export class WebGMEVisualizer {
   private layoutEngine: ILayoutEngine | null;
   private layoutOptions: LayoutOptions | undefined;
   private nodeDragModeOverride: NodeDragMode | null;
+  private protectedMode = false;
   private defaultModalHandler: FlavorModalHandler | null = null;
   private routeEpoch = 0;
   private routeAbort: AbortController | null = null;
@@ -174,6 +181,51 @@ export class WebGMEVisualizer {
     this.nodeDragModeOverride = mode;
   }
 
+  setProtectedMode(active: boolean): void {
+    this.protectedMode = active;
+    const clientReadOnly =
+      Boolean(this.options.client.isProjectReadOnly?.()) ||
+      Boolean(this.options.client.isCommitReadOnly?.()) ||
+      Boolean(this.options.client.isDiffMergeActive?.());
+    this.engine.readOnly = this.protectedMode || clientReadOnly;
+  }
+
+  setTransientHighlights(highlights: Readonly<Record<string, HighlightChannel>>): void {
+    this.engine.setTransientHighlights(highlights);
+  }
+
+  reproject(): void {
+    this.projectAndRoute(this.territory.getLoadedIds());
+  }
+
+  focusNode(nodeId: string, viewportSize: Size = { w: 800, h: 600 }, padding = 64): boolean {
+    const node = this.engine.getNode(nodeId);
+    if (!node) return false;
+    this.engine.focusRect({ x: node.x, y: node.y, w: node.w, h: node.h }, viewportSize, padding);
+    return true;
+  }
+
+  fitToContent(viewportSize: Size = { w: 800, h: 600 }, padding = 40): boolean {
+    const nodes = this.engine.getNodes();
+    if (nodes.length === 0) return false;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const n of nodes) {
+      if (n.x < minX) minX = n.x;
+      if (n.y < minY) minY = n.y;
+      if (n.x + n.w > maxX) maxX = n.x + n.w;
+      if (n.y + n.h > maxY) maxY = n.y + n.h;
+    }
+    this.engine.fitToBounds(
+      { x: minX, y: minY, w: maxX - minX, h: maxY - minY },
+      viewportSize,
+      padding,
+    );
+    return true;
+  }
+
   getNodeDragMode(): NodeDragMode {
     if (this.nodeDragModeOverride) return this.nodeDragModeOverride;
     const mode = this.flavor.capabilities.nodeDragMode ?? 'live';
@@ -271,21 +323,107 @@ export class WebGMEVisualizer {
 
   // ---- Internal Projection, Layout & Routing ----
 
+  private enrichDiffAnnotations(nodes: SceneNode[], edges: SceneEdge[]): void {
+    const client = this.options.client;
+    if (!client.isDiffMergeActive?.()) return;
+
+    const statusBadge = (status: SceneDiffStatus): SceneBadge | null => {
+      switch (status) {
+        case 'added':
+          return { text: '+', tone: 'success', title: 'Added' };
+        case 'modified':
+          return { text: '~', tone: 'info', title: 'Modified' };
+        case 'deleted':
+          return { text: '-', tone: 'danger', title: 'Deleted (ghost)' };
+        case 'moved':
+          return { text: 'M', tone: 'accent', title: 'Moved' };
+        case 'conflicted':
+          return { text: '!', tone: 'danger', title: 'Conflicted' };
+        case 'soft-warning':
+          return { text: '!', tone: 'warning', title: 'Soft warning' };
+        default:
+          return null;
+      }
+    };
+
+    for (const node of nodes) {
+      const gmeNode = client.getNode(node.id);
+      if (!gmeNode) continue;
+      const status = gmeNode.getDiffStatus?.();
+      if (status && status !== 'unchanged') {
+        if (!node.status) node.status = status;
+        if (node.ghost === undefined && status === 'deleted') {
+          node.ghost = true;
+          node.opacity = node.opacity ?? 0.55;
+        }
+        const badges: SceneBadge[] = [...(node.badges ?? [])];
+        const sb = statusBadge(status);
+        if (sb && !badges.some((b) => b.text === sb.text && b.tone === sb.tone)) {
+          badges.push(sb);
+        }
+        const summary = gmeNode.getSubtreeDiffSummary?.();
+        if (summary && summary.descendantConflicts > 0) {
+          badges.push({
+            text: `▼${summary.descendantConflicts}`,
+            tone: 'danger',
+            title: `${summary.descendantConflicts} descendant conflict(s)`,
+          });
+        }
+        const moveInfo = gmeNode.getMoveInfo?.();
+        if (moveInfo && status !== 'moved') {
+          badges.push({ text: 'M', tone: 'accent', title: `Moved from ${moveInfo.pathBefore ?? '?'}` });
+        }
+        if (badges.length > 0) node.badges = badges;
+      } else {
+        const summary = gmeNode.getSubtreeDiffSummary?.();
+        if (summary && summary.descendantConflicts > 0) {
+          const badges: SceneBadge[] = [...(node.badges ?? [])];
+          badges.push({
+            text: `▼${summary.descendantConflicts}`,
+            tone: 'danger',
+            title: `${summary.descendantConflicts} descendant conflict(s)`,
+          });
+          node.badges = badges;
+        }
+      }
+    }
+
+    for (const edge of edges) {
+      const gmeNode = client.getNode(edge.id);
+      if (!gmeNode) continue;
+      const status = gmeNode.getDiffStatus?.();
+      if (status && status !== 'unchanged') {
+        if (!edge.status) edge.status = status;
+        if (edge.ghost === undefined && status === 'deleted') {
+          edge.ghost = true;
+          edge.opacity = edge.opacity ?? 0.5;
+        }
+      }
+    }
+  }
+
   private projectAndRoute(loadedIds: ReadonlySet<string>): void {
     const projected = this.flavor.scope.project(this.context, this.options.client, loadedIds);
     const clientReadOnly =
       Boolean(this.options.client.isProjectReadOnly?.()) ||
-      Boolean(this.options.client.isCommitReadOnly?.());
-    this.engine.readOnly = Boolean(projected.readOnly) || clientReadOnly;
+      Boolean(this.options.client.isCommitReadOnly?.()) ||
+      Boolean(this.options.client.isDiffMergeActive?.());
+    this.engine.readOnly = Boolean(projected.readOnly) || clientReadOnly || this.protectedMode;
+
+    this.enrichDiffAnnotations(projected.nodes, projected.edges);
 
     if (projected.tabs) {
       this.engine.setTabs(projected.tabs, projected.activeTabId);
     }
 
-    this.engine.setScene(projected.nodes, projected.edges);
-    if (this.flavor.autoLayout && this.layoutEngine) {
-      void this.applyLayout({ persist: this.flavor.persistLayout ?? false });
+    if (this.flavor.autoLayout && this.layoutEngine && projected.nodes.length > 0) {
+      // Run auto-layout before committing the scene so nodes never flash at (0,0).
+      void this.runLayoutOnScene(projected.nodes, projected.edges, {
+        persist: this.flavor.persistLayout ?? false,
+        commitBeforeReturn: true,
+      });
     } else {
+      this.engine.setScene(projected.nodes, projected.edges);
       void this.rerouteCurrentScene();
     }
   }
@@ -298,8 +436,15 @@ export class WebGMEVisualizer {
   async applyLayout(
     opts?: LayoutOptions & { engine?: ILayoutEngine; persist?: boolean },
   ): Promise<boolean> {
+    return this.runLayoutOnScene(this.engine.getNodes(), this.engine.getEdges(), opts);
+  }
+
+  private async runLayoutOnScene(
+    nodes: SceneNode[],
+    edges: SceneEdge[],
+    opts?: LayoutOptions & { engine?: ILayoutEngine; persist?: boolean; commitBeforeReturn?: boolean },
+  ): Promise<boolean> {
     const engine = opts?.engine ?? this.layoutEngine;
-    const nodes = this.engine.getNodes();
     if (!engine || nodes.length === 0) return false;
 
     this.layoutAbort?.abort();
@@ -311,7 +456,7 @@ export class WebGMEVisualizer {
       this.layoutOptions || opts
         ? { ...this.layoutOptions, ...opts }
         : undefined;
-    const snapshot = packLayoutSnapshot(epoch, nodes, this.engine.getEdges(), mergedOptions);
+    const snapshot = packLayoutSnapshot(epoch, nodes, edges, mergedOptions);
 
     try {
       const result = await engine.layout(snapshot, abort.signal);
@@ -327,8 +472,8 @@ export class WebGMEVisualizer {
         }
       }
 
-      // Notify canvas listeners of updated positions
-      this.engine.setScene(nodes, this.engine.getEdges());
+      // Notify canvas listeners of updated positions (or commit initial scene after layout)
+      this.engine.setScene(nodes, edges);
 
       const shouldPersist = opts?.persist ?? this.flavor.persistLayout ?? false;
       if (shouldPersist && !this.engine.readOnly && moves.length > 0) {
@@ -349,6 +494,10 @@ export class WebGMEVisualizer {
       }
       return true;
     } catch {
+      if (opts?.commitBeforeReturn && !abort.signal.aborted && epoch === this.layoutEpoch) {
+        this.engine.setScene(nodes, edges);
+        await this.rerouteCurrentScene();
+      }
       return false;
     }
   }
@@ -547,8 +696,8 @@ export class WebGMEVisualizer {
     this.layoutAbort?.abort();
     this.unsubIntent();
     this.territory.destroy();
-    this.router.dispose();
-    this.dragPreviewRouter.dispose();
-    this.layoutEngine?.dispose();
+    this.router.dispose?.();
+    this.dragPreviewRouter.dispose?.();
+    this.layoutEngine?.dispose?.();
   }
 }

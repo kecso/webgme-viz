@@ -4,18 +4,16 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
-packageExtensionsChecksum: sha256-muWUkT1VMxGASD2GR3UvE6cMz/vxCgXzNFmc0MnYh68=
-
 importers:
 
   .:
     devDependencies:
       '@vitest/coverage-v8':
         specifier: ^3.2.7
-        version: 3.2.7(vitest@3.2.7(@types/node@22.20.7))
+        version: 3.2.7(supports-color@7.2.0)(vitest@3.2.7(@types/node@22.20.7)(supports-color@7.2.0))
       tsup:
         specifier: ^8.4.0
-        version: 8.5.1(postcss@8.5.34)(typescript@5.9.3)
+        version: 8.5.1(postcss@8.5.34)(supports-color@7.2.0)(typescript@5.9.3)
       typescript:
         specifier: ^5.8.2
         version: 5.9.3
@@ -24,7 +22,7 @@ importers:
         version: 6.4.6(@types/node@22.20.7)
       vitest:
         specifier: ^3.0.9
-        version: 3.2.7(@types/node@22.20.7)
+        version: 3.2.7(@types/node@22.20.7)(supports-color@7.2.0)
 
   apps/live-env:
     devDependencies:
@@ -34,6 +32,9 @@ importers:
       '@webgme-viz/app':
         specifier: workspace:*
         version: link:../../packages/app
+      '@webgme-viz/console':
+        specifier: workspace:*
+        version: link:../../packages/console
       '@webgme-viz/diagram-canvas':
         specifier: workspace:*
         version: link:../../packages/diagram-canvas
@@ -46,9 +47,15 @@ importers:
       '@webgme-viz/flavor-model':
         specifier: workspace:*
         version: link:../../packages/flavor-model
+      '@webgme-viz/layout-elk':
+        specifier: workspace:*
+        version: link:../../packages/layout-elk
       '@webgme-viz/library-manager':
         specifier: workspace:*
         version: link:../../packages/library-manager
+      '@webgme-viz/merge-workbench':
+        specifier: workspace:*
+        version: link:../../packages/merge-workbench
       '@webgme-viz/object-browser':
         specifier: workspace:*
         version: link:../../packages/object-browser
@@ -84,13 +91,13 @@ importers:
         version: 0.25.12
       puppeteer-core:
         specifier: ^23.11.1
-        version: 23.11.1(bare-buffer@3.7.4)
+        version: 23.11.1(bare-buffer@3.7.4)(supports-color@7.2.0)
       webgme-engine:
-        specifier: github:webgme/webgme-engine#77c935e43c096a2fe6410186d8e095c7df6d8b16
-        version: https://codeload.github.com/webgme/webgme-engine/tar.gz/77c935e43c096a2fe6410186d8e095c7df6d8b16(bare-buffer@3.7.4)(socket.io-adapter@2.5.9)(socks@2.8.11)
+        specifier: link:../../../_DISSERTATION_/kecso-engine
+        version: link:../../../_DISSERTATION_/kecso-engine
       webgme-json-importer:
         specifier: 1.4.1
-        version: 1.4.1
+        version: 1.4.1(webgme@2.50.1(bare-buffer@3.7.4)(socket.io-adapter@2.5.9(supports-color@7.2.0))(socks@2.8.11)(supports-color@7.2.0))
 
   apps/playground:
     dependencies:
@@ -176,6 +183,12 @@ importers:
         specifier: workspace:*
         version: link:../visualizer
 
+  packages/console:
+    dependencies:
+      '@webgme-viz/visualizer':
+        specifier: workspace:*
+        version: link:../visualizer
+
   packages/diagram-canvas:
     dependencies:
       '@webgme-viz/diagram-core':
@@ -217,6 +230,18 @@ importers:
         specifier: workspace:*
         version: link:../visualizer
 
+  packages/layout-elk:
+    dependencies:
+      '@webgme-viz/diagram-core':
+        specifier: workspace:*
+        version: link:../diagram-core
+      '@webgme-viz/routing-core':
+        specifier: workspace:*
+        version: link:../routing-core
+      elkjs:
+        specifier: ^0.9.3
+        version: 0.9.3
+
   packages/library-manager:
     dependencies:
       '@webgme-viz/diagram-canvas':
@@ -225,6 +250,15 @@ importers:
       '@webgme-viz/flavor-meta':
         specifier: workspace:*
         version: link:../flavor-meta
+      '@webgme-viz/visualizer':
+        specifier: workspace:*
+        version: link:../visualizer
+
+  packages/merge-workbench:
+    dependencies:
+      '@webgme-viz/diagram-core':
+        specifier: workspace:*
+        version: link:../diagram-core
       '@webgme-viz/visualizer':
         specifier: workspace:*
         version: link:../visualizer
@@ -1192,6 +1226,11 @@ packages:
     resolution: {integrity: sha512-Ifk1KcLrxaGt1occQagQNFNNOqRt1LFuehEnHHzB8Z6cRgIxRU1TBaiIsUiCdA+gy5PL7Y1IX31DNKkRmxtXjQ==}
     engines: {node: '>=18'}
 
+  bower@1.8.14:
+    resolution: {integrity: sha512-8Rq058FD91q9Nwthyhw0la9fzpBz0iwZTrt51LWl+w+PnJgZk9J+5wp3nibsJcIUPglMYXr4NRBaR+TUj0OkBQ==}
+    engines: {node: '>=0.10.0'}
+    hasBin: true
+
   brace-expansion@1.1.22:
     resolution: {integrity: sha512-CKLDTuSsN0+r1ThM0WkzzBI7dnPI6xEGfa/JnVYIK9JNBA1N1NyPwXVHor//NKD/y3sDxp764sZdLhFK7pH8XQ==}
 
@@ -1390,7 +1429,6 @@ packages:
 
   concat-stream@1.6.2:
     resolution: {integrity: sha512-27HBghJxjiZtIk3Ycvn/4kbJk/1uZuJFfuPEns6LaEvpvG1f0hTea8lilrouyo9mVc2GWdcEZ8OLoGmSADlrCw==}
-    engines: {'0': node >= 0.8}
 
   confbox@0.1.8:
     resolution: {integrity: sha512-RMtmw0iFkeR4YV+fUOSucriAQNb9g8zFR52MWCtl+cCZOFRNL6zeB395vPzFhEjjn4fMxXudmELnl/KF/WrK6w==}
@@ -1598,10 +1636,18 @@ packages:
   ee-first@1.1.1:
     resolution: {integrity: sha512-WMwm9LhRUo+WUaRN+vRuETqG89IgZphVSNkdFgeb6sS/E4OrDIN7t48CAewSHXc6C8lefD8KKfr5vY61brQlow==}
 
+  ejs@5.0.2:
+    resolution: {integrity: sha512-IpbUaI/CAW86l3f+T8zN0iggSc0LmMZLcIW5eRVStLVNCoTXkE0YlncbbH50fp8Cl6zHIky0sW2uUbhBqGw0Jw==}
+    engines: {node: '>=0.12.18'}
+    hasBin: true
+
   ejs@6.0.1:
     resolution: {integrity: sha512-UaaM14yby8U3k02ihS1Bmj5Kz2d7CCQM1scxpgs4Mhkq8F1wR2gl3+Ts4h5Ne4Mnt7M9m4Dw7jsuMr3+xO4vZA==}
     engines: {node: '>=0.12.18'}
     hasBin: true
+
+  elkjs@0.9.3:
+    resolution: {integrity: sha512-f/ZeWvW/BCXbhGEf1Ujp29EASo/lk1FDnETgNKwJrsVvGZhUWCZyg3xLJjAsxfOmt8KjswHmI5EwCQcPMpOYhQ==}
 
   elliptic@6.6.1:
     resolution: {integrity: sha512-RaddvvMatK2LJHqFJ+YA4WysVN5Ita9E35botqIYspQ4TkRAlCicdzKOjlyv/1Za5RyTNn7di//eEV0uTAfe3g==}
@@ -2049,7 +2095,6 @@ packages:
 
   jsonparse@1.3.1:
     resolution: {integrity: sha512-POQXvpdL69+CluYsillJ7SUhKvytYjW9vG/GKpnf+xP8UWgYEM/RaMzHHofbALDiKbbP1W8UEYmgGl39WkPZsg==}
-    engines: {'0': node >= 0.2.0}
 
   jsonwebtoken@9.0.3:
     resolution: {integrity: sha512-MT/xP0CrubFRNLNKvxJ2BYfy53Zkm++5bX9dtuPbqAeQpTVe0MQTFhao8+Cp//EmJp244xt6Drw/GVEGCUj40g==}
@@ -3148,24 +3193,27 @@ packages:
   webapi-parser@0.5.0:
     resolution: {integrity: sha512-fPt6XuMqLSvBz8exwX4QE1UT+pROLHa00EMDCdO0ybICduwQ1V4f7AWX4pNOpCp+x+0FjczEsOxtQU0d8L3QKw==}
 
-  webgme-engine@https://codeload.github.com/webgme/webgme-engine/tar.gz/77c935e43c096a2fe6410186d8e095c7df6d8b16:
-    resolution: {gitHosted: true, integrity: sha512-phFrV5OL+BKxGn9vp+eufYZa4l0+MWoEPhj395rGARgTvWP0cb0n2SiS6oSga3XipZHVP6b5PM8kbGmZJq1YLg==, tarball: https://codeload.github.com/webgme/webgme-engine/tar.gz/77c935e43c096a2fe6410186d8e095c7df6d8b16}
-    version: 2.32.1
+  webgme-engine@2.32.1:
+    resolution: {integrity: sha512-lLrLUs5fMeZt+X5V0cQRuE89CA3/8znZ8keevmsFFHblZ0LHJ43WE1VXXaPf9V0WjZJOzuDI1WtuwUL7t8bd3A==}
     engines: {node: '>=20.19.0'}
 
   webgme-json-importer@1.4.1:
     resolution: {integrity: sha512-xIhDfih095LjX/Qd38pqdWcyS/nnkTO45D9zZlhBMfbH4C4xiwuk/2gySR9F9E6kjxmuJYohpnJAobH0hHG65Q==}
     peerDependencies:
       webgme: ^2.23.0
-    peerDependenciesMeta:
-      webgme:
-        optional: true
 
   webgme-ot@0.0.16:
     resolution: {integrity: sha512-Aict9Ka1tDDXZ9mZ9BX/4F3AV/KVf1qSoxK0UHtfxM1sPuGr3a4nXAhnccl/3jbHEjSHNphn71lmfff6y3+HmA==}
 
   webgme-rust@0.1.0:
     resolution: {integrity: sha512-ZFYwPYKWNaGgwG3MO/lcvhkVVEUxOKNeUy034DIB9EgGsdmxJ2JvBdQJSHkQ5aYYjjAW2yccWT0h43ls6TcliA==}
+
+  webgme-user-management-page@0.6.1:
+    resolution: {integrity: sha512-Xn79sPuf9/zpqJmw4DtbeRKJB9ZOq167XLSqDt/MbUrtfwK4fiVi+HlaMoT2Pc0UZ22UkqFUacztR5lw+mTHZQ==}
+
+  webgme@2.50.1:
+    resolution: {integrity: sha512-gQ5EIA638efgXPKQU6fraj2pdVku5RWJUUT4CY+NWwZ+yiVh70Bw8iiS73yeHJ2cTnlTKfdBSsetnHw1x1B4jw==}
+    engines: {node: '>=20.19.0'}
 
   webidl-conversions@8.0.1:
     resolution: {integrity: sha512-BMhLD/Sw+GbJC21C/UgyaZX41nPt8bUTg+jWyDeg7e7YN4xOM05YPSIXceACnXVtqyEw/LMClUQMtMZ+PGGpqQ==}
@@ -3500,12 +3548,12 @@ snapshots:
   '@pkgjs/parseargs@0.11.0':
     optional: true
 
-  '@puppeteer/browsers@2.6.1(bare-buffer@3.7.4)':
+  '@puppeteer/browsers@2.6.1(bare-buffer@3.7.4)(supports-color@7.2.0)':
     dependencies:
-      debug: 4.4.3
-      extract-zip: 2.0.1
+      debug: 4.4.3(supports-color@7.2.0)
+      extract-zip: 2.0.1(supports-color@7.2.0)
       progress: 2.0.3
-      proxy-agent: 6.5.0
+      proxy-agent: 6.5.0(supports-color@7.2.0)
       semver: 7.8.6
       tar-fs: 3.1.4(bare-buffer@3.7.4)
       unbzip2-stream: 1.4.3
@@ -3618,11 +3666,11 @@ snapshots:
 
   '@socket.io/component-emitter@3.1.2': {}
 
-  '@socket.io/redis-adapter@8.3.0(socket.io-adapter@2.5.9)':
+  '@socket.io/redis-adapter@8.3.0(socket.io-adapter@2.5.9(supports-color@7.2.0))(supports-color@7.2.0)':
     dependencies:
-      debug: 4.3.7
+      debug: 4.3.7(supports-color@7.2.0)
       notepack.io: 3.0.1
-      socket.io-adapter: 2.5.9
+      socket.io-adapter: 2.5.9(supports-color@7.2.0)
       uid2: 1.0.0
     transitivePeerDependencies:
       - supports-color
@@ -3670,22 +3718,22 @@ snapshots:
       '@types/node': 22.20.7
     optional: true
 
-  '@vitest/coverage-v8@3.2.7(vitest@3.2.7(@types/node@22.20.7))':
+  '@vitest/coverage-v8@3.2.7(supports-color@7.2.0)(vitest@3.2.7(@types/node@22.20.7)(supports-color@7.2.0))':
     dependencies:
       '@ampproject/remapping': 2.3.0
       '@bcoe/v8-coverage': 1.0.2
       ast-v8-to-istanbul: 0.3.12
-      debug: 4.4.3
+      debug: 4.4.3(supports-color@7.2.0)
       istanbul-lib-coverage: 3.2.2
       istanbul-lib-report: 3.0.1
-      istanbul-lib-source-maps: 5.0.6
+      istanbul-lib-source-maps: 5.0.6(supports-color@7.2.0)
       istanbul-reports: 3.2.0
       magic-string: 0.30.21
       magicast: 0.3.5
       std-env: 3.10.0
       test-exclude: 7.0.2
       tinyrainbow: 2.0.0
-      vitest: 3.2.7(@types/node@22.20.7)
+      vitest: 3.2.7(@types/node@22.20.7)(supports-color@7.2.0)
     transitivePeerDependencies:
       - supports-color
 
@@ -3920,11 +3968,11 @@ snapshots:
 
   bn.js@5.2.5: {}
 
-  body-parser@1.20.9:
+  body-parser@1.20.9(supports-color@7.2.0):
     dependencies:
       bytes: 3.1.2
       content-type: 1.0.5
-      debug: 2.6.9
+      debug: 2.6.9(supports-color@7.2.0)
       depd: 2.0.0
       destroy: 1.2.0
       http-errors: 2.0.1
@@ -3937,11 +3985,11 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  body-parser@2.4.0:
+  body-parser@2.4.0(supports-color@7.2.0):
     dependencies:
       bytes: 3.1.2
       content-type: 2.1.0
-      debug: 4.4.3
+      debug: 4.4.3(supports-color@7.2.0)
       http-errors: 2.0.1
       iconv-lite: 0.7.3
       on-finished: 2.4.2
@@ -3950,6 +3998,8 @@ snapshots:
       type-is: 2.1.0
     transitivePeerDependencies:
       - supports-color
+
+  bower@1.8.14: {}
 
   brace-expansion@1.1.22:
     dependencies:
@@ -4089,7 +4139,7 @@ snapshots:
   buffer@4.9.2:
     dependencies:
       base64-js: 1.5.1
-      ieee754: 1.2.1
+      ieee754: 1.1.13
       isarray: 1.0.0
 
   buffer@5.2.1:
@@ -4220,11 +4270,11 @@ snapshots:
     dependencies:
       mime-db: 1.54.0
 
-  compression@1.8.2:
+  compression@1.8.2(supports-color@7.2.0):
     dependencies:
       bytes: 3.1.2
       compressible: 2.0.18
-      debug: 2.6.9
+      debug: 2.6.9(supports-color@7.2.0)
       destroy: 1.2.0
       negotiator: 0.6.4
       on-headers: 1.1.0
@@ -4343,21 +4393,29 @@ snapshots:
 
   data-uri-to-buffer@6.0.2: {}
 
-  debug@2.6.9:
+  debug@2.6.9(supports-color@7.2.0):
     dependencies:
       ms: 2.0.0
+    optionalDependencies:
+      supports-color: 7.2.0
 
-  debug@3.1.0:
+  debug@3.1.0(supports-color@7.2.0):
     dependencies:
       ms: 2.0.0
+    optionalDependencies:
+      supports-color: 7.2.0
 
-  debug@4.3.7:
+  debug@4.3.7(supports-color@7.2.0):
     dependencies:
       ms: 2.1.3
+    optionalDependencies:
+      supports-color: 7.2.0
 
-  debug@4.4.3:
+  debug@4.4.3(supports-color@7.2.0):
     dependencies:
       ms: 2.1.3
+    optionalDependencies:
+      supports-color: 7.2.0
 
   deep-eql@5.0.2: {}
 
@@ -4440,7 +4498,11 @@ snapshots:
 
   ee-first@1.1.1: {}
 
+  ejs@5.0.2: {}
+
   ejs@6.0.1: {}
+
+  elkjs@0.9.3: {}
 
   elliptic@6.6.1:
     dependencies:
@@ -4462,10 +4524,10 @@ snapshots:
     dependencies:
       once: 1.4.0
 
-  engine.io-client@6.6.8:
+  engine.io-client@6.6.8(supports-color@7.2.0):
     dependencies:
       '@socket.io/component-emitter': 3.1.2
-      debug: 4.4.3
+      debug: 4.4.3(supports-color@7.2.0)
       engine.io-parser: 5.2.3
       ws: 8.21.3
       xmlhttprequest-ssl: 2.1.2
@@ -4476,7 +4538,7 @@ snapshots:
 
   engine.io-parser@5.2.3: {}
 
-  engine.io@6.6.13:
+  engine.io@6.6.13(supports-color@7.2.0):
     dependencies:
       '@types/cors': 2.8.19
       '@types/node': 22.20.7
@@ -4484,7 +4546,7 @@ snapshots:
       accepts: 1.3.8
       cookie: 0.7.2
       cors: 2.8.6
-      debug: 4.4.3
+      debug: 4.4.3(supports-color@7.2.0)
       engine.io-parser: 5.2.3
       ws: 8.23.1
     transitivePeerDependencies:
@@ -4614,21 +4676,21 @@ snapshots:
 
   expect-type@1.4.0: {}
 
-  express@4.22.3:
+  express@4.22.3(supports-color@7.2.0):
     dependencies:
       accepts: 1.3.8
       array-flatten: 1.1.1
-      body-parser: 1.20.9
+      body-parser: 1.20.9(supports-color@7.2.0)
       content-disposition: 0.5.4
       content-type: 1.0.5
       cookie: 0.7.2
       cookie-signature: 1.0.7
-      debug: 2.6.9
+      debug: 2.6.9(supports-color@7.2.0)
       depd: 2.0.0
       encodeurl: 2.0.3
       escape-html: 1.0.3
       etag: 1.8.1
-      finalhandler: 1.3.2
+      finalhandler: 1.3.2(supports-color@7.2.0)
       fresh: 0.5.2
       http-errors: 2.0.1
       merge-descriptors: 1.0.3
@@ -4640,8 +4702,8 @@ snapshots:
       qs: 6.16.2
       range-parser: 1.2.1
       safe-buffer: 5.2.1
-      send: 0.19.2
-      serve-static: 1.16.3
+      send: 0.19.2(supports-color@7.2.0)
+      serve-static: 1.16.3(supports-color@7.2.0)
       setprototypeof: 1.2.0
       statuses: 2.0.2
       type-is: 1.6.18
@@ -4650,9 +4712,9 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  extract-zip@2.0.1:
+  extract-zip@2.0.1(supports-color@7.2.0):
     dependencies:
-      debug: 4.4.3
+      debug: 4.4.3(supports-color@7.2.0)
       get-stream: 5.2.0
       yauzl: 2.10.0
     optionalDependencies:
@@ -4678,9 +4740,9 @@ snapshots:
     optionalDependencies:
       picomatch: 4.0.7
 
-  finalhandler@1.3.2:
+  finalhandler@1.3.2(supports-color@7.2.0):
     dependencies:
-      debug: 2.6.9
+      debug: 2.6.9(supports-color@7.2.0)
       encodeurl: 2.0.3
       escape-html: 1.0.3
       on-finished: 2.4.2
@@ -4758,11 +4820,11 @@ snapshots:
     dependencies:
       pump: 3.0.4
 
-  get-uri@6.0.5:
+  get-uri@6.0.5(supports-color@7.2.0):
     dependencies:
       basic-ftp: 5.3.1
       data-uri-to-buffer: 6.0.2
-      debug: 4.4.3
+      debug: 4.4.3(supports-color@7.2.0)
     transitivePeerDependencies:
       - supports-color
 
@@ -4839,19 +4901,19 @@ snapshots:
       statuses: 2.0.2
       toidentifier: 1.0.1
 
-  http-proxy-agent@7.0.2:
+  http-proxy-agent@7.0.2(supports-color@7.2.0):
     dependencies:
       agent-base: 7.1.4
-      debug: 4.4.3
+      debug: 4.4.3(supports-color@7.2.0)
     transitivePeerDependencies:
       - supports-color
 
   https-browserify@1.0.0: {}
 
-  https-proxy-agent@7.0.6:
+  https-proxy-agent@7.0.6(supports-color@7.2.0):
     dependencies:
       agent-base: 7.1.4
-      debug: 4.4.3
+      debug: 4.4.3(supports-color@7.2.0)
     transitivePeerDependencies:
       - supports-color
 
@@ -4965,10 +5027,10 @@ snapshots:
       make-dir: 4.0.0
       supports-color: 7.2.0
 
-  istanbul-lib-source-maps@5.0.6:
+  istanbul-lib-source-maps@5.0.6(supports-color@7.2.0):
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
-      debug: 4.4.3
+      debug: 4.4.3(supports-color@7.2.0)
       istanbul-lib-coverage: 3.2.2
     transitivePeerDependencies:
       - supports-color
@@ -5132,7 +5194,7 @@ snapshots:
 
   md5.js@1.3.5:
     dependencies:
-      hash-base: 3.1.2
+      hash-base: 3.0.5
       inherits: 2.0.4
       safe-buffer: 5.2.1
 
@@ -5146,9 +5208,9 @@ snapshots:
 
   merge-descriptors@1.0.3: {}
 
-  method-override@3.0.0:
+  method-override@3.0.0(supports-color@7.2.0):
     dependencies:
-      debug: 3.1.0
+      debug: 3.1.0(supports-color@7.2.0)
       methods: 1.1.2
       parseurl: 1.3.3
       vary: 1.1.2
@@ -5303,16 +5365,16 @@ snapshots:
 
   os-browserify@0.3.0: {}
 
-  pac-proxy-agent@7.2.0:
+  pac-proxy-agent@7.2.0(supports-color@7.2.0):
     dependencies:
       '@tootallnate/quickjs-emscripten': 0.23.0
       agent-base: 7.1.4
-      debug: 4.4.3
-      get-uri: 6.0.5
-      http-proxy-agent: 7.0.2
-      https-proxy-agent: 7.0.6
+      debug: 4.4.3(supports-color@7.2.0)
+      get-uri: 6.0.5(supports-color@7.2.0)
+      http-proxy-agent: 7.0.2(supports-color@7.2.0)
+      https-proxy-agent: 7.0.6(supports-color@7.2.0)
       pac-resolver: 7.0.1
-      socks-proxy-agent: 8.0.5
+      socks-proxy-agent: 8.0.5(supports-color@7.2.0)
     transitivePeerDependencies:
       - supports-color
 
@@ -5416,16 +5478,16 @@ snapshots:
       forwarded: 0.2.0
       ipaddr.js: 1.9.1
 
-  proxy-agent@6.5.0:
+  proxy-agent@6.5.0(supports-color@7.2.0):
     dependencies:
       agent-base: 7.1.4
-      debug: 4.4.3
-      http-proxy-agent: 7.0.2
-      https-proxy-agent: 7.0.6
+      debug: 4.4.3(supports-color@7.2.0)
+      http-proxy-agent: 7.0.2(supports-color@7.2.0)
+      https-proxy-agent: 7.0.6(supports-color@7.2.0)
       lru-cache: 7.18.3
-      pac-proxy-agent: 7.2.0
+      pac-proxy-agent: 7.2.0(supports-color@7.2.0)
       proxy-from-env: 1.1.0
-      socks-proxy-agent: 8.0.5
+      socks-proxy-agent: 8.0.5(supports-color@7.2.0)
     transitivePeerDependencies:
       - supports-color
 
@@ -5520,11 +5582,11 @@ snapshots:
 
   punycode@2.3.1: {}
 
-  puppeteer-core@23.11.1(bare-buffer@3.7.4):
+  puppeteer-core@23.11.1(bare-buffer@3.7.4)(supports-color@7.2.0):
     dependencies:
-      '@puppeteer/browsers': 2.6.1(bare-buffer@3.7.4)
+      '@puppeteer/browsers': 2.6.1(bare-buffer@3.7.4)(supports-color@7.2.0)
       chromium-bidi: 0.11.0(devtools-protocol@0.0.1367902)
-      debug: 4.4.3
+      debug: 4.4.3(supports-color@7.2.0)
       devtools-protocol: 0.0.1367902
       typed-query-selector: 2.12.4
       ws: 8.23.1
@@ -5696,9 +5758,9 @@ snapshots:
 
   semver@7.8.6: {}
 
-  send@0.19.2:
+  send@0.19.2(supports-color@7.2.0):
     dependencies:
-      debug: 2.6.9
+      debug: 2.6.9(supports-color@7.2.0)
       depd: 2.0.0
       destroy: 1.2.0
       encodeurl: 2.0.3
@@ -5714,12 +5776,12 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  serve-static@1.16.3:
+  serve-static@1.16.3(supports-color@7.2.0):
     dependencies:
       encodeurl: 2.0.3
       escape-html: 1.0.3
       parseurl: 1.3.3
-      send: 0.19.2
+      send: 0.19.2(supports-color@7.2.0)
     transitivePeerDependencies:
       - supports-color
 
@@ -5788,50 +5850,50 @@ snapshots:
 
   smart-buffer@4.2.0: {}
 
-  socket.io-adapter@2.5.9:
+  socket.io-adapter@2.5.9(supports-color@7.2.0):
     dependencies:
-      debug: 4.4.3
+      debug: 4.4.3(supports-color@7.2.0)
       ws: 8.23.1
     transitivePeerDependencies:
       - bufferutil
       - supports-color
       - utf-8-validate
 
-  socket.io-client@4.8.4:
+  socket.io-client@4.8.4(supports-color@7.2.0):
     dependencies:
       '@socket.io/component-emitter': 3.1.2
-      debug: 4.4.3
-      engine.io-client: 6.6.8
-      socket.io-parser: 4.2.7
+      debug: 4.4.3(supports-color@7.2.0)
+      engine.io-client: 6.6.8(supports-color@7.2.0)
+      socket.io-parser: 4.2.7(supports-color@7.2.0)
     transitivePeerDependencies:
       - bufferutil
       - supports-color
       - utf-8-validate
 
-  socket.io-parser@4.2.7:
+  socket.io-parser@4.2.7(supports-color@7.2.0):
     dependencies:
       '@socket.io/component-emitter': 3.1.2
-      debug: 4.4.3
+      debug: 4.4.3(supports-color@7.2.0)
     transitivePeerDependencies:
       - supports-color
 
-  socket.io@4.8.4:
+  socket.io@4.8.4(supports-color@7.2.0):
     dependencies:
       accepts: 1.3.8
       cors: 2.8.6
-      debug: 4.4.3
-      engine.io: 6.6.13
-      socket.io-adapter: 2.5.9
-      socket.io-parser: 4.2.7
+      debug: 4.4.3(supports-color@7.2.0)
+      engine.io: 6.6.13(supports-color@7.2.0)
+      socket.io-adapter: 2.5.9(supports-color@7.2.0)
+      socket.io-parser: 4.2.7(supports-color@7.2.0)
     transitivePeerDependencies:
       - bufferutil
       - supports-color
       - utf-8-validate
 
-  socks-proxy-agent@8.0.5:
+  socks-proxy-agent@8.0.5(supports-color@7.2.0):
     dependencies:
       agent-base: 7.1.4
-      debug: 4.4.3
+      debug: 4.4.3(supports-color@7.2.0)
       socks: 2.8.11
     transitivePeerDependencies:
       - supports-color
@@ -5941,11 +6003,11 @@ snapshots:
       tinyglobby: 0.2.17
       ts-interface-checker: 0.1.13
 
-  superagent@10.4.2:
+  superagent@10.4.2(supports-color@7.2.0):
     dependencies:
       component-emitter: 1.3.1
       cookiejar: 2.1.4
-      debug: 4.4.3
+      debug: 4.4.3(supports-color@7.2.0)
       fast-safe-stringify: 2.1.1
       form-data: 4.0.6
       formidable: 3.5.4
@@ -6061,13 +6123,13 @@ snapshots:
 
   tslib@2.9.1: {}
 
-  tsup@8.5.1(postcss@8.5.34)(typescript@5.9.3):
+  tsup@8.5.1(postcss@8.5.34)(supports-color@7.2.0)(typescript@5.9.3):
     dependencies:
       bundle-require: 5.1.0(esbuild@0.27.7)
       cac: 6.7.14
       chokidar: 4.0.3
       consola: 3.4.2
-      debug: 4.4.3
+      debug: 4.4.3(supports-color@7.2.0)
       esbuild: 0.27.7
       fix-dts-default-cjs-exports: 1.0.1
       joycon: 3.1.1
@@ -6175,10 +6237,10 @@ snapshots:
 
   vary@1.1.2: {}
 
-  vite-node@3.2.4(@types/node@22.20.7):
+  vite-node@3.2.4(@types/node@22.20.7)(supports-color@7.2.0):
     dependencies:
       cac: 6.7.14
-      debug: 4.4.3
+      debug: 4.4.3(supports-color@7.2.0)
       es-module-lexer: 1.7.0
       pathe: 2.0.3
       vite: 6.4.6(@types/node@22.20.7)
@@ -6208,7 +6270,7 @@ snapshots:
       '@types/node': 22.20.7
       fsevents: 2.3.3
 
-  vitest@3.2.7(@types/node@22.20.7):
+  vitest@3.2.7(@types/node@22.20.7)(supports-color@7.2.0):
     dependencies:
       '@types/chai': 5.2.3
       '@vitest/expect': 3.2.7
@@ -6219,7 +6281,7 @@ snapshots:
       '@vitest/spy': 3.2.7
       '@vitest/utils': 3.2.7
       chai: 5.3.3
-      debug: 4.4.3
+      debug: 4.4.3(supports-color@7.2.0)
       expect-type: 1.4.0
       magic-string: 0.30.21
       pathe: 2.0.3
@@ -6231,7 +6293,7 @@ snapshots:
       tinypool: 1.1.1
       tinyrainbow: 2.0.0
       vite: 6.4.6(@types/node@22.20.7)
-      vite-node: 3.2.4(@types/node@22.20.7)
+      vite-node: 3.2.4(@types/node@22.20.7)(supports-color@7.2.0)
       why-is-node-running: 2.3.0
     optionalDependencies:
       '@types/node': 22.20.7
@@ -6257,33 +6319,33 @@ snapshots:
     dependencies:
       ajv: 6.5.2
 
-  webgme-engine@https://codeload.github.com/webgme/webgme-engine/tar.gz/77c935e43c096a2fe6410186d8e095c7df6d8b16(bare-buffer@3.7.4)(socket.io-adapter@2.5.9)(socks@2.8.11):
+  webgme-engine@2.32.1(bare-buffer@3.7.4)(socket.io-adapter@2.5.9(supports-color@7.2.0))(socks@2.8.11)(supports-color@7.2.0):
     dependencies:
       '@azure/msal-node': 5.6.0
       '@redocly/cli': 2.86.0
-      '@socket.io/redis-adapter': 8.3.0(socket.io-adapter@2.5.9)
+      '@socket.io/redis-adapter': 8.3.0(socket.io-adapter@2.5.9(supports-color@7.2.0))(supports-color@7.2.0)
       adm-zip: 0.6.1
       agentkeepalive: 4.6.0
       archiver: 7.0.1(bare-buffer@3.7.4)
       aws-sdk: 2.1693.0
       bcryptjs: 3.0.3
-      body-parser: 2.4.0
+      body-parser: 2.4.0(supports-color@7.2.0)
       browserify: 17.0.1
       buffer-equal-constant-time: 1.0.1
       chance: 1.1.13
       commander: 14.0.3
-      compression: 1.8.2
+      compression: 1.8.2(supports-color@7.2.0)
       content-disposition: 2.0.1
       cookie-parser: 1.4.7
       cors: 2.8.6
-      debug: 4.4.3
+      debug: 4.4.3(supports-color@7.2.0)
       ejs: 6.0.1
-      express: 4.22.3
+      express: 4.22.3(supports-color@7.2.0)
       import-fresh: 3.3.1
       jose: 6.2.19
       jsdoc: 4.0.5
       jsonwebtoken: 9.0.3
-      method-override: 3.0.0
+      method-override: 3.0.0(supports-color@7.2.0)
       mime: 4.1.2
       mongo-uri: 0.1.2
       mongodb: 7.9.1(socks@2.8.11)
@@ -6294,9 +6356,9 @@ snapshots:
       redis: 5.12.4
       requirejs: 2.3.8
       requirejs-text: 2.0.16
-      socket.io: 4.8.4
-      socket.io-client: 4.8.4
-      superagent: 10.4.2
+      socket.io: 4.8.4(supports-color@7.2.0)
+      socket.io-client: 4.8.4(supports-color@7.2.0)
+      superagent: 10.4.2(supports-color@7.2.0)
       underscore: 1.13.8
       webapi-parser: 0.5.0
       webgme-ot: 0.0.16
@@ -6320,11 +6382,46 @@ snapshots:
       - supports-color
       - utf-8-validate
 
-  webgme-json-importer@1.4.1: {}
+  webgme-json-importer@1.4.1(webgme@2.50.1(bare-buffer@3.7.4)(socket.io-adapter@2.5.9(supports-color@7.2.0))(socks@2.8.11)(supports-color@7.2.0)):
+    dependencies:
+      webgme: 2.50.1(bare-buffer@3.7.4)(socket.io-adapter@2.5.9(supports-color@7.2.0))(socks@2.8.11)(supports-color@7.2.0)
 
   webgme-ot@0.0.16: {}
 
   webgme-rust@0.1.0: {}
+
+  webgme-user-management-page@0.6.1(supports-color@7.2.0):
+    dependencies:
+      body-parser: 2.4.0(supports-color@7.2.0)
+      ejs: 5.0.2
+      express: 4.22.3(supports-color@7.2.0)
+    transitivePeerDependencies:
+      - supports-color
+
+  webgme@2.50.1(bare-buffer@3.7.4)(socket.io-adapter@2.5.9(supports-color@7.2.0))(socks@2.8.11)(supports-color@7.2.0):
+    dependencies:
+      bower: 1.8.14
+      q: 1.5.1
+      requirejs: 2.3.8
+      webgme-engine: 2.32.1(bare-buffer@3.7.4)(socket.io-adapter@2.5.9(supports-color@7.2.0))(socks@2.8.11)(supports-color@7.2.0)
+      webgme-user-management-page: 0.6.1(supports-color@7.2.0)
+    transitivePeerDependencies:
+      - '@aws-sdk/credential-providers'
+      - '@mongodb-js/zstd'
+      - '@node-rs/xxhash'
+      - '@opentelemetry/api'
+      - bare-abort-controller
+      - bare-buffer
+      - bufferutil
+      - gcp-metadata
+      - kerberos
+      - mongodb-client-encryption
+      - react-native-b4a
+      - snappy
+      - socket.io-adapter
+      - socks
+      - supports-color
+      - utf-8-validate
 
   webidl-conversions@8.0.1: {}
 

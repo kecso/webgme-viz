@@ -94,13 +94,33 @@ export type ProjectManagerEvent =
       readonly newName?: string;
     }
   | { readonly type: 'merge'; readonly projectId: string; readonly result: MergeResult }
+  | {
+      readonly type: 'merge-conflict-delegated';
+      readonly projectId: string;
+      readonly mine: string;
+      readonly theirs: string;
+      readonly result: MergeResult;
+    }
   | { readonly type: 'export'; readonly projectId: string; readonly result: ExportResult };
+
+export interface MergeConflictDelegateContext {
+  readonly projectId: string;
+  readonly mine: string;
+  readonly theirs: string;
+  readonly result: MergeResult;
+}
+
+export type MergeConflictDelegate = (
+  ctx: MergeConflictDelegateContext,
+) => boolean | void | Promise<boolean | void>;
 
 export interface ProjectManagerControllerOptions {
   readonly service?: ProjectServiceLike | null;
   readonly config?: ProjectManagerConfig;
   /** Clock used for "all commits" history queries (default `Date.now`) */
   readonly now?: () => number;
+  /** Optional delegate invoked on merge conflicts; return `true` to suppress the built-in flat conflict modal. */
+  readonly onMergeConflict?: MergeConflictDelegate;
 }
 
 const EMPTY_HISTORY: ProjectHistoryState = { start: null, commits: [], hasMore: false, loading: false };
@@ -127,6 +147,7 @@ export class ProjectManagerController {
   private service: ProjectServiceLike | null = null;
   private config: ProjectManagerConfig;
   private readonly now: () => number;
+  private onMergeConflict: MergeConflictDelegate | null = null;
   private state: ProjectManagerState;
   private readonly listeners = new Set<(state: ProjectManagerState) => void>();
   private readonly eventListeners = new Set<(event: ProjectManagerEvent) => void>();
@@ -139,8 +160,13 @@ export class ProjectManagerController {
   constructor(options: ProjectManagerControllerOptions = {}) {
     this.config = options.config ?? {};
     this.now = options.now ?? (() => Date.now());
+    this.onMergeConflict = options.onMergeConflict ?? null;
     this.state = this.initialState(null);
     if (options.service) this.setService(options.service);
+  }
+
+  setOnMergeConflict(delegate: MergeConflictDelegate | null): void {
+    this.onMergeConflict = delegate;
   }
 
   getState(): ProjectManagerState {
@@ -743,6 +769,14 @@ export class ProjectManagerController {
     const cloned: MergeResult = conflict
       ? { ...result, conflict: { ...result.conflict!, items: result.conflict!.items.map((i) => ({ ...i })) } }
       : result;
+    if (conflict && this.onMergeConflict) {
+      const handled = await this.onMergeConflict({ projectId, mine, theirs, result: cloned });
+      if (handled === true) {
+        this.patch({ merge: null });
+        this.emitEvent({ type: 'merge-conflict-delegated', projectId, mine, theirs, result: cloned });
+        return null;
+      }
+    }
     this.patch({ merge: { mine, theirs, status: conflict ? 'conflict' : 'merged', result: cloned } });
     if (!conflict) {
       this.emitEvent({ type: 'merge', projectId, result });

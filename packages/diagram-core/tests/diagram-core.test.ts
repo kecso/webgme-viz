@@ -469,4 +469,23 @@ describe('@webgme-viz/diagram-core: DiagramEngine (Viewport, Selection, Align/Di
       params: { foo: 1 },
     });
   });
+
+  it('supports fitToBounds, focusRect, and transient highlight channels', () => {
+    const engine = new DiagramEngine();
+    const vpFit = engine.fitToBounds({ x: 100, y: 50, w: 400, h: 200 }, { w: 800, h: 600 }, 40);
+    expect(vpFit.scale).toBeGreaterThan(0);
+    const vpFocus = engine.focusRect({ x: 200, y: 200, w: 100, h: 80 }, { w: 800, h: 600 }, 64);
+    expect(vpFocus.scale).toBeGreaterThan(0);
+
+    // Transient highlights merge into getHighlights() and getEntityHighlightChannels()
+    engine.setHighlights('focus', ['/n1']);
+    engine.setTransientHighlights({ '/n1': 'conflicted', '/n2': 'soft-warning' });
+    expect(engine.getEntityHighlightChannels('/n1')).toEqual(expect.arrayContaining(['focus', 'conflicted']));
+    expect(engine.getEntityHighlightChannels('/n2')).toEqual(['soft-warning']);
+    expect(engine.getHighlights('soft-warning').has('/n2')).toBe(true);
+
+    engine.clearTransientHighlights();
+    expect(engine.getEntityHighlightChannels('/n1')).toEqual(['focus']);
+    expect(engine.getEntityHighlightChannels('/n2')).toEqual([]);
+  });
 });

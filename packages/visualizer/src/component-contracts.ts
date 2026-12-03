@@ -34,6 +34,10 @@ export interface PropertyPointerPickerConfig {
    * When `true`, displays all nodes with invalid targets disabled.
    */
   readonly showInvalidNodes?: boolean;
+  /** Hide nodes whose relid starts with any of these prefixes (e.g. `['-s']`) unless `showHiddenInternals` is true. */
+  readonly hiddenRelidPrefixes?: readonly string[];
+  /** Raw-debug override revealing nodes otherwise matched by `hiddenRelidPrefixes` (default `false`). */
+  readonly showHiddenInternals?: boolean;
 }
 
 export interface PropertyEditorConfig {
@@ -49,6 +53,12 @@ export interface PropertyEditorConfig {
   readonly hiddenKeys?: readonly string[];
   /** Force specific property names or qualified `group.name` keys read-only */
   readonly readOnlyKeys?: readonly string[];
+  /** Hide pointers whose name starts with any of these prefixes (e.g. `['t-']`) unless `showHiddenInternals` is true. */
+  readonly hiddenPointerPrefixes?: readonly string[];
+  /** Hide sets whose name starts with any of these prefixes (e.g. `['t-']`) unless `showHiddenInternals` is true. */
+  readonly hiddenSetPrefixes?: readonly string[];
+  /** Raw-debug override revealing pointers/sets otherwise matched by prefix filters (default `false`). */
+  readonly showHiddenInternals?: boolean;
   /**
    * Allow setting/clearing the `'base'` pointer from the Property Editor (default `false`).
    * By default, `'base'` is visualized only and cannot be changed via pointer target selection.

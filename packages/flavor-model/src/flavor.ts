@@ -138,7 +138,44 @@ export function createModelEditorFlavor(
   options: CreateModelEditorFlavorOptions = {},
 ): ModelEditorFlavor {
   const scope = new ContainmentScope(options);
-  const actions = mergeActions(buildModelActions(), options.actions);
+  const hasInternalFilters =
+    (options.hiddenRelidPrefixes?.length ?? 0) > 0 ||
+    (options.hiddenPointerPrefixes?.length ?? 0) > 0 ||
+    (options.hiddenSetPrefixes?.length ?? 0) > 0;
+  const builtIns = buildModelActions();
+  if (hasInternalFilters) {
+    builtIns.push({
+      id: 'model:toggle-internals',
+      label: 'Raw Internals',
+      group: 'debug',
+      surfaces: ['toolbar'],
+      isActive: () => scope.getShowHiddenInternals(),
+      run({ setContext }) {
+        scope.setShowHiddenInternals(!scope.getShowHiddenInternals());
+        setContext({});
+      },
+    });
+  }
+  const actions = mergeActions(builtIns, options.actions);
+
+  const basePropertyEditor = options.propertyEditor ?? { hiddenGroups: ['meta'] };
+  const propertyEditor =
+    options.hiddenPointerPrefixes !== undefined ||
+    options.hiddenSetPrefixes !== undefined ||
+    options.showHiddenInternals !== undefined
+      ? {
+          ...basePropertyEditor,
+          ...(options.hiddenPointerPrefixes !== undefined
+            ? { hiddenPointerPrefixes: options.hiddenPointerPrefixes }
+            : {}),
+          ...(options.hiddenSetPrefixes !== undefined
+            ? { hiddenSetPrefixes: options.hiddenSetPrefixes }
+            : {}),
+          ...(options.showHiddenInternals !== undefined
+            ? { showHiddenInternals: options.showHiddenInternals }
+            : {}),
+        }
+      : basePropertyEditor;
 
   return {
     id: 'model-editor',
@@ -146,7 +183,7 @@ export function createModelEditorFlavor(
     shapeContributor: scope.shapeResolver,
     actions,
     onModalRequest: options.onModalRequest,
-    propertyEditor: options.propertyEditor ?? { hiddenGroups: ['meta'] },
+    propertyEditor,
     // Previews use the scope's shape resolver so a part looks like its instances on the canvas
     partBrowser: { shapeResolver: scope.shapeResolver, ...options.partBrowser },
     capabilities: {

@@ -9,8 +9,10 @@ import {
   type DropActionDescriptor,
   type DropTarget,
   type EndpointRef,
+  type HighlightChannel,
   type NodeDragMode,
   type Point,
+  type SceneBadge,
   type SceneEdge,
   type SceneNode,
   type ScenePort,
@@ -89,11 +91,44 @@ function escapeXml(str: string): string {
     .replace(/"/g, '&quot;');
 }
 
+export interface CanvasOverlayContext {
+  readonly overlayLayer: SVGGElement;
+  readonly engine: DiagramEngine;
+  readonly visualizer: WebGMEVisualizer | null;
+  readonly svgEl: typeof svgEl;
+}
+
+const SEMANTIC_HIGHLIGHT_CHANNELS: readonly HighlightChannel[] = [
+  'focus',
+  'added',
+  'modified',
+  'deleted',
+  'moved',
+  'conflicted',
+  'soft-warning',
+  'cascade-drop',
+  'cascade-resolve',
+];
+
+const BADGE_TONE_STYLES: Record<
+  NonNullable<SceneBadge['tone']>,
+  { fill: string; stroke: string; text: string }
+> = {
+  neutral: { fill: '#f1f5f9', stroke: '#cbd5e1', text: '#334155' },
+  info: { fill: '#e0f2fe', stroke: '#7dd3fc', text: '#0369a1' },
+  accent: { fill: '#cffafe', stroke: '#67e8f9', text: '#0e7490' },
+  success: { fill: '#dcfce7', stroke: '#86efac', text: '#15803d' },
+  warning: { fill: '#fef3c7', stroke: '#fcd34d', text: '#b45309' },
+  danger: { fill: '#fee2e2', stroke: '#fca5a5', text: '#b91c1c' },
+  muted: { fill: '#f8fafc', stroke: '#e2e8f0', text: '#64748b' },
+};
+
 interface NodeDomEntry {
   group: SVGGElement;
   bodyContainer: SVGGElement;
   selectionRing: SVGRectElement;
   portsContainer: SVGGElement;
+  badgesContainer: SVGGElement;
 }
 
 const BaseHTMLElement = (
@@ -117,6 +152,8 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
   private engine: DiagramEngine | null = null;
   private visualizer: WebGMEVisualizer | null = null;
   private _nodeDragMode: NodeDragMode | null = null;
+  private _showHiddenInternals: boolean | null = null;
+  private _overlayContributor: ((ctx: CanvasOverlayContext) => void) | null = null;
   private readonly modalHandlers = new Map<string, RegisteredModalHandler>();
   private lastContextWorldPt: Point | undefined;
   private shapeResolver: ShapeResolver = createDefaultShapeResolver();
@@ -148,6 +185,53 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
     this.render();
   }
 
+  get overlayContributor(): ((ctx: CanvasOverlayContext) => void) | null {
+    return this._overlayContributor;
+  }
+
+  set overlayContributor(fn: ((ctx: CanvasOverlayContext) => void) | null) {
+    this._overlayContributor = fn;
+    this.renderOverlay();
+  }
+
+  focusNode(nodeId: string, padding = 64): boolean {
+    const vw = this.svg?.clientWidth || this.clientWidth || 800;
+    const vh = this.svg?.clientHeight || this.clientHeight || 600;
+    if (this.visualizer) {
+      return this.visualizer.focusNode(nodeId, { w: vw, h: vh }, padding);
+    }
+    const node = this.engine?.getNode(nodeId);
+    if (!this.engine || !node) return false;
+    this.engine.focusRect({ x: node.x, y: node.y, w: node.w, h: node.h }, { w: vw, h: vh }, padding);
+    return true;
+  }
+
+  fitToContent(padding = 40): boolean {
+    const vw = this.svg?.clientWidth || this.clientWidth || 800;
+    const vh = this.svg?.clientHeight || this.clientHeight || 600;
+    if (this.visualizer) {
+      return this.visualizer.fitToContent({ w: vw, h: vh }, padding);
+    }
+    const nodes = this.engine?.getNodes() ?? [];
+    if (!this.engine || nodes.length === 0) return false;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const n of nodes) {
+      if (n.x < minX) minX = n.x;
+      if (n.y < minY) minY = n.y;
+      if (n.x + n.w > maxX) maxX = n.x + n.w;
+      if (n.y + n.h > maxY) maxY = n.y + n.h;
+    }
+    this.engine.fitToBounds(
+      { x: minX, y: minY, w: maxX - minX, h: maxY - minY },
+      { w: vw, h: vh },
+      padding,
+    );
+    return true;
+  }
+
   /**
    * Registers an external UI component handler for a specific `FlavorModalRequest.kind`
    * (e.g. `'property-editor'` wired by `@webgme-viz/property-editor` or `'part-browser'`
@@ -165,6 +249,28 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
   /** Returns the currently attached `WebGMEVisualizer`, if any. */
   getVisualizer(): WebGMEVisualizer | null {
     return this.visualizer;
+  }
+
+  /** Raw-debug toggle forwarded to scopes that support `setShowHiddenInternals`. */
+  get showHiddenInternals(): boolean {
+    const scope = this.visualizer?.getFlavor().scope as
+      | { getShowHiddenInternals?: () => boolean }
+      | undefined;
+    if (scope?.getShowHiddenInternals) {
+      return scope.getShowHiddenInternals();
+    }
+    return this._showHiddenInternals ?? false;
+  }
+
+  set showHiddenInternals(value: boolean) {
+    this._showHiddenInternals = Boolean(value);
+    const scope = this.visualizer?.getFlavor().scope as
+      | { setShowHiddenInternals?: (show: boolean) => void }
+      | undefined;
+    if (scope?.setShowHiddenInternals) {
+      scope.setShowHiddenInternals(this._showHiddenInternals);
+      this.visualizer?.reproject();
+    }
   }
 
   private getEffectiveDragMode(): NodeDragMode {
@@ -205,9 +311,31 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
         }
         .node-group.selected .selection-ring { stroke: var(--gme-selection-color, #3b82f6); stroke-width: 2; fill: none; }
         .node-group.search-match .selection-ring { stroke: var(--gme-search-match, #f59e0b); stroke-width: 2.5; fill: none; }
+        .node-group.status-added .selection-ring, .node-group.hl-added .selection-ring { stroke: var(--gme-diff-added, #16a34a); stroke-width: 2; fill: rgba(22,163,74,0.04); }
+        .node-group.status-modified .selection-ring, .node-group.hl-modified .selection-ring { stroke: var(--gme-diff-modified, #0284c7); stroke-width: 2; fill: rgba(2,132,199,0.04); }
+        .node-group.status-moved .selection-ring, .node-group.hl-moved .selection-ring { stroke: var(--gme-diff-moved, #0891b2); stroke-width: 2; stroke-dasharray: 6,2; fill: rgba(8,145,178,0.05); }
+        .node-group.status-deleted .selection-ring, .node-group.hl-deleted .selection-ring { stroke: var(--gme-diff-deleted, #dc2626); stroke-width: 2; stroke-dasharray: 5,3; fill: rgba(220,38,38,0.05); }
+        .node-group.status-soft-warning .selection-ring, .node-group.hl-soft-warning .selection-ring { stroke: var(--gme-diff-soft-warning, #d97706); stroke-width: 2.25; fill: rgba(217,119,6,0.07); }
+        .node-group.status-conflicted .selection-ring, .node-group.hl-conflicted .selection-ring { stroke: var(--gme-diff-conflicted, #dc2626); stroke-width: 2.75; fill: rgba(220,38,38,0.08); }
+        .node-group.hl-focus .selection-ring { stroke: var(--gme-focus-color, #2563eb); stroke-width: 3; fill: rgba(37,99,235,0.07); }
+        .node-group.hl-cascade-drop .selection-ring { stroke: var(--gme-cascade-drop, #ea580c); stroke-width: 2.75; stroke-dasharray: 4,2; fill: rgba(234,88,12,0.10); }
+        .node-group.hl-cascade-resolve .selection-ring { stroke: var(--gme-cascade-resolve, #16a34a); stroke-width: 2.75; fill: rgba(22,163,74,0.10); }
+        .node-group.is-ghost { opacity: 0.55; }
         .node-group.drop-accept .selection-ring { stroke: var(--gme-valid-target, #16a34a); stroke-width: 2.5; fill: rgba(22,163,74,0.08); }
         .node-group.drop-reject .selection-ring { stroke: var(--gme-invalid-target, #dc2626); stroke-width: 2; stroke-dasharray: 4,2; fill: rgba(220,38,38,0.06); }
         .node-group.valid-conn-target .selection-ring { stroke: var(--gme-valid-target, #16a34a); stroke-width: 2.25; stroke-dasharray: 4,2; fill: rgba(22,163,74,0.06); }
+        .node-diff-badge rect { stroke-width: 1; }
+        .node-diff-badge text { font-size: 9px; font-weight: 700; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; pointer-events: none; }
+        .edge-group.status-added .edge-path, .edge-group.hl-added .edge-path { stroke: var(--gme-diff-added, #16a34a); stroke-width: 2; }
+        .edge-group.status-modified .edge-path, .edge-group.hl-modified .edge-path { stroke: var(--gme-diff-modified, #0284c7); stroke-width: 2; }
+        .edge-group.status-moved .edge-path, .edge-group.hl-moved .edge-path { stroke: var(--gme-diff-moved, #0891b2); stroke-dasharray: 6,2; stroke-width: 2; }
+        .edge-group.status-deleted .edge-path, .edge-group.hl-deleted .edge-path { stroke: var(--gme-diff-deleted, #dc2626); stroke-dasharray: 5,3; }
+        .edge-group.status-soft-warning .edge-path, .edge-group.hl-soft-warning .edge-path { stroke: var(--gme-diff-soft-warning, #d97706); stroke-width: 2.25; }
+        .edge-group.status-conflicted .edge-path, .edge-group.hl-conflicted .edge-path { stroke: var(--gme-diff-conflicted, #dc2626); stroke-width: 2.5; }
+        .edge-group.hl-focus .edge-path { stroke: var(--gme-focus-color, #2563eb); stroke-width: 2.75; }
+        .edge-group.hl-cascade-drop .edge-path { stroke: var(--gme-cascade-drop, #ea580c); stroke-dasharray: 4,2; stroke-width: 2.75; }
+        .edge-group.hl-cascade-resolve .edge-path { stroke: var(--gme-cascade-resolve, #16a34a); stroke-width: 2.75; }
+        .edge-group.is-ghost { opacity: 0.5; }
         .port-pin { cursor: crosshair; transition: r 0.1s ease; }
         .port-pin.valid-target { stroke: var(--gme-valid-target, #16a34a) !important; fill: #bbf7d0 !important; stroke-width: 2.5 !important; }
         .port-pin.dimmed { opacity: 0.25; }
@@ -590,6 +718,14 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
 
   attachVisualizer(visualizer: WebGMEVisualizer): void {
     this.visualizer = visualizer;
+    if (this._showHiddenInternals !== null) {
+      const scope = visualizer.getFlavor().scope as
+        | { setShowHiddenInternals?: (show: boolean) => void }
+        | undefined;
+      if (scope?.setShowHiddenInternals) {
+        scope.setShowHiddenInternals(this._showHiddenInternals);
+      }
+    }
     visualizer.setDefaultModalHandler((req) => this.openModal(req));
     this.attachEngine(visualizer.engine);
     this.registerWithWorkspace();
@@ -713,8 +849,9 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
         'pointer-events': 'none',
       });
       const portsContainer = svgEl('g', { class: 'node-ports' });
-      group.append(bodyContainer, selectionRing, portsContainer);
-      entry = { group, bodyContainer, selectionRing, portsContainer };
+      const badgesContainer = svgEl('g', { class: 'node-badges' });
+      group.append(bodyContainer, selectionRing, portsContainer, badgesContainer);
+      entry = { group, bodyContainer, selectionRing, portsContainer, badgesContainer };
       this.nodeDomCache.set(nodeId, entry);
     }
     return entry;
@@ -746,10 +883,23 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
       const pts = edge.routedPoints;
       if (!pts || pts.length < 2) continue;
 
+      const edgeChannels = this.engine.getEntityHighlightChannels(edge.id);
+      const edgeClasses = ['edge-group'];
+      if (selectedEdges.has(edge.id)) edgeClasses.push('selected');
+      if (edge.status && edge.status !== 'unchanged') edgeClasses.push(`status-${edge.status}`);
+      if (edge.ghost) edgeClasses.push('is-ghost');
+      if (edge.cssClass) edgeClasses.push(edge.cssClass);
+      for (const ch of edgeChannels) {
+        if (SEMANTIC_HIGHLIGHT_CHANNELS.includes(ch)) edgeClasses.push(`hl-${ch}`);
+      }
+
       const g = svgEl('g', {
-        class: `edge-group${selectedEdges.has(edge.id) ? ' selected' : ''}`,
+        class: edgeClasses.join(' '),
         'data-edge-id': edge.id,
       });
+      if (edge.opacity !== undefined) {
+        g.setAttribute('opacity', String(edge.opacity));
+      }
 
       const d = pointsToSvgPath(pts, {
         bezier: edge.style?.lineType === 'bezier',
@@ -830,9 +980,16 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
       const entry = this.getOrCreateNodeEntry(node.id);
       const nodeEpKey = endpointKey({ nodeId: node.id });
       const isValidPortlessTarget = Boolean(draft && node.ports.length === 0 && validTargets.has(nodeEpKey));
+      const nodeChannels = this.engine.getEntityHighlightChannels(node.id);
       const classes = ['node-group'];
       if (selectedNodes.has(node.id)) classes.push('selected');
       if (searchMatches.has(node.id)) classes.push('search-match');
+      if (node.status && node.status !== 'unchanged') classes.push(`status-${node.status}`);
+      if (node.ghost) classes.push('is-ghost');
+      if (node.cssClass) classes.push(node.cssClass);
+      for (const ch of nodeChannels) {
+        if (SEMANTIC_HIGHLIGHT_CHANNELS.includes(ch)) classes.push(`hl-${ch}`);
+      }
       if (isValidPortlessTarget) classes.push('valid-conn-target');
       if (dropFb && dropFb.target.kind === 'node' && dropFb.target.nodeId === node.id) {
         classes.push(dropFb.accepted ? 'drop-accept' : 'drop-reject');
@@ -843,6 +1000,11 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
       }
 
       entry.group.setAttribute('class', classes.join(' '));
+      if (node.opacity !== undefined) {
+        entry.group.setAttribute('opacity', String(node.opacity));
+      } else {
+        entry.group.removeAttribute('opacity');
+      }
       entry.group.setAttribute(
         'transform',
         `translate(${node.x} ${node.y})${node.rotation ? ` rotate(${node.rotation} ${node.w / 2} ${node.h / 2})` : ''}`,
@@ -930,6 +1092,48 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
       if (Array.isArray(overflowBadges)) {
         for (const badge of overflowBadges) {
           entry.portsContainer.appendChild(this.renderOverflowBadge(badge));
+        }
+      }
+
+      // Render semantic / diff-merge SVG badges at top-right of box
+      entry.badgesContainer.replaceChildren();
+      if (node.badges && node.badges.length > 0) {
+        let rightCursor = boxW - 2;
+        for (let bIdx = node.badges.length - 1; bIdx >= 0; bIdx--) {
+          const badge = node.badges[bIdx]!;
+          const tone = BADGE_TONE_STYLES[badge.tone ?? 'neutral'];
+          const w = Math.max(16, badge.text.length * 6.5 + 8);
+          rightCursor -= w;
+          const bg = svgEl('g', {
+            class: 'node-diff-badge',
+            transform: `translate(${rightCursor} -9)`,
+          });
+          if (badge.title) {
+            const titleEl = svgEl('title');
+            titleEl.textContent = badge.title;
+            bg.appendChild(titleEl);
+          }
+          bg.appendChild(
+            svgEl('rect', {
+              x: 0,
+              y: 0,
+              width: w,
+              height: 15,
+              rx: 7.5,
+              fill: tone.fill,
+              stroke: tone.stroke,
+            }),
+          );
+          const txt = svgEl('text', {
+            x: w / 2,
+            y: 10.5,
+            'text-anchor': 'middle',
+            fill: tone.text,
+          });
+          txt.textContent = badge.text;
+          bg.appendChild(txt);
+          entry.badgesContainer.appendChild(bg);
+          rightCursor -= 3;
         }
       }
 
@@ -1129,6 +1333,13 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
         );
       }
     }
+
+    this._overlayContributor?.({
+      overlayLayer: this.overlayLayer,
+      engine: this.engine,
+      visualizer: this.visualizer,
+      svgEl,
+    });
   }
 
   private renderDropFeedback(): void {

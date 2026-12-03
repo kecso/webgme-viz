@@ -1,4 +1,4 @@
-import type { GmeClientLike } from '@webgme-viz/visualizer';
+import type { DiffMergeStatus, GmeClientLike, GmeNodeLike } from '@webgme-viz/visualizer';
 import {
   resolveMetaTypeName,
   resolveNodeDisplayName,
@@ -18,12 +18,21 @@ export interface ObjectBrowserFlavorConfig {
   readonly hiddenIds?: readonly string[];
   /** Blacklist specific meta type names. */
   readonly hiddenMetaTypes?: readonly string[];
+  /** Hide nodes whose relid starts with any of these prefixes (e.g. `['-s']`) unless `showHiddenInternals` is true. */
+  readonly hiddenRelidPrefixes?: readonly string[];
+  /** Raw-debug toggle revealing nodes hidden by `hiddenRelidPrefixes` (default `false`). */
+  readonly showHiddenInternals?: boolean;
   /** Maximum traversal depth (default `12`). */
   readonly maxDepth?: number;
   /** Show child count badges next to containers (default `true`). */
   readonly showCounts?: boolean;
   /** Show meta type badges next to nodes (default `true`). */
   readonly showTypeBadges?: boolean;
+  /** Optional custom node decorator hook invoked after built-in Layer 1 diff decoration. */
+  readonly decorateNode?: (
+    gmeNode: GmeNodeLike,
+    treeNode: TreeNode<ObjectBrowserNodeMeta>,
+  ) => Partial<TreeNode<ObjectBrowserNodeMeta>> | void;
 }
 
 export interface ObjectBrowserNodeMeta {
@@ -32,6 +41,13 @@ export interface ObjectBrowserNodeMeta {
   readonly isAbstract: boolean;
   readonly isLibraryRoot: boolean;
   readonly isLibraryElement: boolean;
+}
+
+function matchesRelidPrefix(nodeId: string, prefixes: readonly string[]): boolean {
+  if (prefixes.length === 0 || !nodeId) return false;
+  const idx = nodeId.lastIndexOf('/');
+  const relid = idx >= 0 ? nodeId.slice(idx + 1) : nodeId;
+  return prefixes.some((p) => p.length > 0 && relid.startsWith(p));
 }
 
 /**
@@ -47,10 +63,13 @@ export function buildObjectBrowserTree(
   const showTypeBadges = config.showTypeBadges ?? true;
   const hiddenIds = new Set(config.hiddenIds ?? []);
   const hiddenMeta = new Set(config.hiddenMetaTypes ?? []);
+  const showHiddenInternals = config.showHiddenInternals ?? false;
+  const hiddenRelidPrefixes = showHiddenInternals ? [] : (config.hiddenRelidPrefixes ?? []);
   const visited = new Set<string>();
 
   const buildNode = (id: string, depth: number): TreeNode<ObjectBrowserNodeMeta> | null => {
     if (visited.has(id) || hiddenIds.has(id)) return null;
+    if (id !== rootId && matchesRelidPrefix(id, hiddenRelidPrefixes)) return null;
     const gmeNode = client.getNode(id);
     if (!gmeNode) return null;
 
@@ -61,7 +80,11 @@ export function buildObjectBrowserTree(
     if (metaTypeName && hiddenMeta.has(metaTypeName)) return null;
 
     visited.add(id);
-    const childIds = gmeNode.getChildrenIds();
+    const rawChildIds = gmeNode.getChildrenIds();
+    const childIds =
+      hiddenRelidPrefixes.length > 0
+        ? rawChildIds.filter((cid) => !matchesRelidPrefix(cid, hiddenRelidPrefixes))
+        : rawChildIds;
     const children: TreeNode<ObjectBrowserNodeMeta>[] = [];
     if (depth < maxDepth) {
       for (const cid of childIds) {
@@ -83,7 +106,32 @@ export function buildObjectBrowserTree(
       badges.push({ text: 'Lib', tone: 'info', title: 'Library root' });
     }
 
-    return {
+    let diffStatus: DiffMergeStatus | undefined;
+    let descendantConflicts: number | undefined;
+    let ghost = false;
+    if (client.isDiffMergeActive?.()) {
+      diffStatus = gmeNode.getDiffStatus?.();
+      if (diffStatus === 'added') badges.push({ text: '+', tone: 'success', title: 'Added' });
+      else if (diffStatus === 'modified') badges.push({ text: '~', tone: 'info', title: 'Modified' });
+      else if (diffStatus === 'deleted') {
+        ghost = true;
+        badges.push({ text: '-', tone: 'danger', title: 'Deleted (ghost)' });
+      } else if (diffStatus === 'moved') badges.push({ text: 'M', tone: 'accent', title: 'Moved' });
+      else if (diffStatus === 'conflicted') badges.push({ text: '!', tone: 'danger', title: 'Conflicted' });
+      else if (diffStatus === 'soft-warning') badges.push({ text: '!', tone: 'warning', title: 'Soft warning' });
+
+      const summary = gmeNode.getSubtreeDiffSummary?.();
+      if (summary && summary.descendantConflicts > 0) {
+        descendantConflicts = summary.descendantConflicts;
+        badges.push({
+          text: `▼${summary.descendantConflicts}`,
+          tone: 'danger',
+          title: `${summary.descendantConflicts} descendant conflict(s)`,
+        });
+      }
+    }
+
+    const baseNode: TreeNode<ObjectBrowserNodeMeta> = {
       id,
       label: resolveNodeDisplayName(gmeNode, id),
       icon: isConnection ? '↗' : '•',
@@ -92,6 +140,9 @@ export function buildObjectBrowserTree(
       selectable: true,
       draggable: true,
       badges,
+      ...(diffStatus ? { diffStatus } : {}),
+      ...(descendantConflicts !== undefined ? { descendantConflicts } : {}),
+      ...(ghost ? { ghost } : {}),
       searchText: metaTypeName,
       meta: {
         metaTypeName,
@@ -102,6 +153,9 @@ export function buildObjectBrowserTree(
       },
       children,
     };
+
+    const custom = config.decorateNode?.(gmeNode, baseNode);
+    return custom ? { ...baseNode, ...custom } : baseNode;
   };
 
   const root = buildNode(rootId, 0);

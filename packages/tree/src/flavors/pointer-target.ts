@@ -26,6 +26,10 @@ export interface PointerTargetConfig {
   readonly hideConnections?: boolean;
   /** Blacklist specific node IDs from the tree. */
   readonly hiddenIds?: readonly string[];
+  /** Hide nodes whose relid starts with any of these prefixes (e.g. `['-s']`) unless `showHiddenInternals` is true. */
+  readonly hiddenRelidPrefixes?: readonly string[];
+  /** Raw-debug toggle revealing nodes hidden by `hiddenRelidPrefixes` (default `false`). */
+  readonly showHiddenInternals?: boolean;
   /** Maximum containment traversal depth (default `16`). */
   readonly maxDepth?: number;
   /**
@@ -181,6 +185,13 @@ export function hasExplicitPointerRule(
  * Ancestor containers leading to valid targets remain visible (marked `selectable: false` if not
  * themselves valid targets) so users can navigate the containment hierarchy cleanly.
  */
+function matchesRelidPrefix(nodeId: string, prefixes: readonly string[]): boolean {
+  if (prefixes.length === 0 || !nodeId) return false;
+  const idx = nodeId.lastIndexOf('/');
+  const relid = idx >= 0 ? nodeId.slice(idx + 1) : nodeId;
+  return prefixes.some((p) => p.length > 0 && relid.startsWith(p));
+}
+
 export function buildPointerTargetTree(
   client: GmeClientLike,
   config: PointerTargetConfig = {},
@@ -190,6 +201,8 @@ export function buildPointerTargetTree(
   const hideConnections = config.hideConnections ?? false;
   const showInvalidNodes = config.showInvalidNodes ?? false;
   const hiddenIds = new Set(config.hiddenIds ?? []);
+  const showHiddenInternals = config.showHiddenInternals ?? false;
+  const hiddenRelidPrefixes = showHiddenInternals ? [] : (config.hiddenRelidPrefixes ?? []);
   const sourceNodeIds = config.sourceNodeIds ?? [];
   const pointerName = config.pointerName ?? '';
   const currentTargetId = config.currentTargetId ?? null;
@@ -203,6 +216,7 @@ export function buildPointerTargetTree(
     depth: number,
   ): { node: TreeNode<PointerTargetNodeMeta>; hasValidInSubtree: boolean } | null => {
     if (visited.has(id) || hiddenIds.has(id)) return null;
+    if (id !== rootId && matchesRelidPrefix(id, hiddenRelidPrefixes)) return null;
     const gmeNode = client.getNode(id);
     if (!gmeNode) return null;
 

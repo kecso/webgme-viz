@@ -13,6 +13,7 @@ import {
   TERRITORY_EVENT_LOAD,
   TERRITORY_EVENT_UNLOAD,
   TERRITORY_EVENT_UPDATE,
+  GmeWorkspaceStore,
   TerritoryController,
   WebGMEVisualizer,
   compileDeclarativeAction,
@@ -901,5 +902,138 @@ describe('@webgme-viz/visualizer: TerritoryController & Pluggable INodeScope', (
     expect(client.updateLog).toHaveLength(1);
 
     ctrl.destroy();
+  });
+
+  it('supports Layer 1 protectedMode, transient highlights, reproject, focusNode/fitToContent, and Aim 2 diff enrichment', async () => {
+    let diffActive = true;
+    const client = new MockGmeClient() as MockGmeClient & { isDiffMergeActive?: () => boolean };
+    client.isDiffMergeActive = () => diffActive;
+
+    const makeDiffNode = (
+      id: string,
+      opts: Parameters<typeof createMockNode>[1] & {
+        diffStatus?: 'unchanged' | 'added' | 'modified' | 'deleted' | 'moved' | 'conflicted' | 'soft-warning';
+        descendantConflicts?: number;
+        movePathBefore?: string;
+      },
+    ): GmeNodeLike => ({
+      ...createMockNode(id, opts),
+      getDiffStatus: () => opts.diffStatus ?? 'unchanged',
+      getSubtreeDiffSummary: () =>
+        opts.descendantConflicts !== undefined
+          ? {
+              descendantChanges: opts.descendantConflicts,
+              descendantConflicts: opts.descendantConflicts,
+              byStatus: {},
+            }
+          : null,
+      getMoveInfo: () =>
+        opts.movePathBefore ? { pathBefore: opts.movePathBefore, parentAfter: '/root' } : null,
+    });
+
+    client.put(makeDiffNode('/root', { name: 'Root', children: ['/a', '/b', '/c', '/d', '/e', '/f', '/g', '/edge1'], diffStatus: 'unchanged', descendantConflicts: 2 }));
+    client.put(makeDiffNode('/a', { parentId: '/root', name: 'Added', diffStatus: 'added' }));
+    client.put(makeDiffNode('/b', { parentId: '/root', name: 'Mod', diffStatus: 'modified', descendantConflicts: 1 }));
+    client.put(makeDiffNode('/c', { parentId: '/root', name: 'Del', diffStatus: 'deleted' }));
+    client.put(makeDiffNode('/d', { parentId: '/root', name: 'Mov', diffStatus: 'moved' }));
+    client.put(makeDiffNode('/e', { parentId: '/root', name: 'Conf', diffStatus: 'conflicted', movePathBefore: '/old/Conf' }));
+    client.put(makeDiffNode('/f', { parentId: '/root', name: 'Soft', diffStatus: 'soft-warning' }));
+    client.put(makeDiffNode('/g', { parentId: '/root', name: 'Plain', diffStatus: 'unchanged' }));
+    client.put(makeDiffNode('/edge1', { parentId: '/root', name: 'EdgeDel', diffStatus: 'deleted' }));
+
+    let projectCount = 0;
+    const scope: INodeScope = {
+      id: 'diff-scope',
+      resolvePatterns: (ctx) => (ctx.activeObjectId ? { [ctx.activeObjectId]: { children: 1 } } : {}),
+      project: (_ctx, _client, loadedIds) => {
+        projectCount++;
+        const childIds = ['/a', '/b', '/c', '/d', '/e', '/f', '/g'].filter((id) => loadedIds.has(id));
+        return {
+          nodes: childIds.map((id, i) => ({
+            id,
+            x: i * 100,
+            y: 20,
+            w: 80,
+            h: 40,
+            label: id,
+            ports: [],
+          })),
+          edges: loadedIds.has('/edge1')
+            ? [{ id: '/edge1', src: { nodeId: '/a' }, dst: { nodeId: '/b' }, waypoints: [] }]
+            : [],
+        };
+      },
+      applyIntent: () => {},
+    };
+
+    const throwingLayout: ILayoutEngine = {
+      id: 'failing',
+      layout: () => {
+        throw new Error('layout failure test');
+      },
+    };
+
+    const ws = new GmeWorkspaceStore();
+    ws.setClient(client);
+
+    const viz = new WebGMEVisualizer({
+      client,
+      flavor: {
+        id: 'diff-flavor',
+        scope,
+        capabilities: {
+          allowRotation: false,
+          connectToConnection: false,
+          allowDragCopy: false,
+          editableTabs: false,
+          nodeDragMode: 'disabled',
+        },
+        defaultLayout: throwingLayout,
+        autoLayout: true,
+        persistLayout: false,
+      },
+      initialContext: { activeObjectId: '/root' },
+    });
+    const unregViz = ws.registerEditor('main', viz, { activate: true });
+
+    viz.start();
+    await Promise.resolve();
+
+    // Auto-enrich populated statuses, ghost on deleted, badges, and fallback layout survived throw
+    const nodes = viz.engine.getNodes();
+    const edges = viz.engine.getEdges();
+    expect(nodes.find((n) => n.id === '/c')?.ghost).toBe(true);
+    expect(nodes.find((n) => n.id === '/e')?.badges?.some((b) => b.text === 'M')).toBe(true);
+    expect(nodes.find((n) => n.id === '/b')?.badges?.some((b) => b.text === '▼1')).toBe(true);
+    expect(edges.find((e) => e.id === '/edge1')?.ghost).toBe(true);
+
+    // focusNode & fitToContent
+    expect(viz.focusNode('/a', { w: 800, h: 600 })).toBe(true);
+    expect(viz.focusNode('/missing')).toBe(false);
+    expect(viz.fitToContent({ w: 800, h: 600 })).toBe(true);
+
+    // Workspace Option B coordination: protectedMode, transientHighlights, requestReproject
+    const prevProjects = projectCount;
+    ws.setProtectedMode(true);
+    ws.setProtectedMode(true); // idempotent no-op
+    expect(ws.getState().protectedMode).toBe(true);
+    expect(viz.engine.readOnly).toBe(true);
+
+    ws.setTransientHighlights({ '/e': 'conflicted' });
+    expect(viz.engine.getEntityHighlightChannels('/e')).toContain('conflicted');
+    ws.clearTransientHighlights();
+    expect(viz.engine.getEntityHighlightChannels('/e')).not.toContain('conflicted');
+
+    ws.requestReproject();
+    expect(projectCount).toBeGreaterThan(prevProjects);
+
+    diffActive = false;
+    ws.setProtectedMode(false);
+    ws.requestReproject();
+    expect(viz.engine.readOnly).toBe(false);
+
+    unregViz();
+    viz.destroy();
+    ws.dispose();
   });
 });

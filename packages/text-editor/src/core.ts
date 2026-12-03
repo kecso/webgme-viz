@@ -1,6 +1,8 @@
 import {
   TerritoryController,
+  type DiffMergeStatus,
   type GmeClientLike,
+  type HighlightChannel,
   type INodeScope,
   type ScopeContext,
   type TerritoryPatterns,
@@ -187,6 +189,9 @@ export class TextEditorController implements WorkspaceEditorLike {
   private syncingBackend = false;
 
   private activeObjectId: string | null;
+  private projectedReadOnly = false;
+  private protectedMode = false;
+  private transientHighlights: Readonly<Record<string, HighlightChannel>> = {};
   private projectedDecorations: TextDecorationItem[] = [];
   private externalDiagnostics: TextDecorationItem[] = [];
   private state: TextEditorState = {
@@ -379,10 +384,33 @@ export class TextEditorController implements WorkspaceEditorLike {
 
   setDiagnostics(items: readonly TextDecorationItem[]): void {
     this.externalDiagnostics = [...items];
-    const decorations = mergeDecorations(this.projectedDecorations, this.externalDiagnostics);
+    const decorations = this.computeEffectiveDecorations(this.state.spans);
     this.state = { ...this.state, decorations };
     this.backend?.setDecorations(decorations);
     this.emitState();
+  }
+
+  setProtectedMode(active: boolean): void {
+    this.protectedMode = active;
+    const readOnly =
+      this.projectedReadOnly ||
+      this.protectedMode ||
+      Boolean(this.client.isDiffMergeActive?.());
+    this.state = { ...this.state, readOnly };
+    this.backend?.setReadOnly(readOnly);
+    this.emitState();
+  }
+
+  setTransientHighlights(highlights: Readonly<Record<string, HighlightChannel>>): void {
+    this.transientHighlights = { ...highlights };
+    const decorations = this.computeEffectiveDecorations(this.state.spans);
+    this.state = { ...this.state, decorations };
+    this.backend?.setDecorations(decorations);
+    this.emitState();
+  }
+
+  reproject(): void {
+    this.refreshProjection(this.territory.getLoadedIds());
   }
 
   handleCursorMove(line: number, col: number): void {
@@ -418,10 +446,80 @@ export class TextEditorController implements WorkspaceEditorLike {
     this.emitState();
   }
 
+  private computeEffectiveDecorations(spans: readonly TextNodeSpan[]): TextDecorationItem[] {
+    const autoDiff: TextDecorationItem[] = [];
+    const diffActive = Boolean(this.client.isDiffMergeActive?.());
+
+    const mapDiffSeverity = (s: DiffMergeStatus): TextDecorationSeverity | null => {
+      if (s === 'added') return 'added';
+      if (s === 'modified' || s === 'moved') return 'modified';
+      if (s === 'deleted') return 'deleted';
+      if (s === 'conflicted') return 'conflicted';
+      if (s === 'soft-warning') return 'warning';
+      return null;
+    };
+
+    if (diffActive) {
+      for (const span of spans) {
+        const gmeNode = this.client.getNode(span.nodeId);
+        const st = gmeNode?.getDiffStatus?.();
+        const sev = st ? mapDiffSeverity(st) : null;
+        if (!sev) continue;
+        const conflicts = gmeNode?.getConflicts?.() ?? [];
+        autoDiff.push({
+          id: `diff:${span.nodeId}`,
+          nodeId: span.nodeId,
+          startLine: span.startLine,
+          startCol: span.startCol,
+          endLine: span.endLine,
+          endCol: span.endCol,
+          severity: sev,
+          gutterBadge: sev === 'conflicted' ? '!' : sev === 'added' ? '+' : sev === 'deleted' ? '-' : '~',
+          hoverMessage: conflicts[0]?.summary ?? `${span.label ?? span.nodeId}: ${st}`,
+          inlineClass: `gme-diff-${st}`,
+        });
+      }
+    }
+
+    const transientDecs: TextDecorationItem[] = [];
+    for (const span of spans) {
+      const ch = this.transientHighlights[span.nodeId];
+      if (!ch) continue;
+      const sev: TextDecorationSeverity =
+        ch === 'conflicted' || ch === 'cascade-drop'
+          ? 'conflicted'
+          : ch === 'soft-warning'
+            ? 'warning'
+            : ch === 'added' || ch === 'cascade-resolve'
+              ? 'added'
+              : ch === 'deleted'
+                ? 'deleted'
+                : 'info';
+      transientDecs.push({
+        id: `hl:${span.nodeId}`,
+        nodeId: span.nodeId,
+        startLine: span.startLine,
+        startCol: span.startCol,
+        endLine: span.endLine,
+        endCol: span.endCol,
+        severity: sev,
+        gutterBadge: ch === 'cascade-drop' ? '✕' : ch === 'focus' ? '●' : '◆',
+        hoverMessage: `Highlight: ${ch}`,
+        inlineClass: `gme-hl-${ch}`,
+      });
+    }
+
+    return mergeDecorations(
+      mergeDecorations(autoDiff, this.projectedDecorations),
+      mergeDecorations(transientDecs, this.externalDiagnostics),
+    );
+  }
+
   private refreshProjection(loadedIds: ReadonlySet<string>): void {
     const proj = this.provider.project(this.activeObjectId, this.client, loadedIds);
+    this.projectedReadOnly = Boolean(proj.readOnly);
     this.projectedDecorations = [...(proj.decorations ?? [])];
-    const decorations = mergeDecorations(this.projectedDecorations, this.externalDiagnostics);
+    const decorations = this.computeEffectiveDecorations(proj.spans);
     const keepDirtyText = this.state.dirty && proj.text === this.state.savedText;
     const text = keepDirtyText ? this.state.text : proj.text;
 
@@ -433,7 +531,10 @@ export class TextEditorController implements WorkspaceEditorLike {
       dirty: keepDirtyText,
       language: proj.language,
       filePath: proj.filePath,
-      readOnly: Boolean(proj.readOnly),
+      readOnly:
+        this.projectedReadOnly ||
+        this.protectedMode ||
+        Boolean(this.client.isDiffMergeActive?.()),
       spans: [...proj.spans],
       readOnlyRanges: [...(proj.readOnlyRanges ?? [])],
       decorations,

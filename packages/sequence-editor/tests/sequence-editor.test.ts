@@ -455,4 +455,35 @@ describe('@webgme-viz/sequence-editor: layout, SVG, scope & controller', () => {
     ctrl.destroy();
     ws.dispose();
   });
+
+  it('enforces Layer 1 protectedMode, transientHighlights, and reproject', async () => {
+    const client = createSeqMockClient();
+    client.put({ id: '/seq', name: 'Seq', parentId: '', children: ['/seq/m1'], attrs: {}, pointers: {}, sets: { participants: ['/arch/A'] } });
+    client.put({ id: '/arch/A', name: 'A', parentId: '', children: [], attrs: {}, pointers: {}, sets: {} });
+    client.put({ id: '/seq/m1', name: 'ping()', parentId: '/seq', children: [], attrs: { order: 1 }, pointers: { src: '/arch/A', dst: '/arch/A' }, sets: {}, isConnection: true });
+
+    const scope = new GenericSequenceScope();
+    const ws = new GmeWorkspaceStore();
+    ws.setClient(client);
+    const ctrl = new SequenceEditorController({ client, scope, initialActiveObjectId: '/seq' });
+    const unreg = ws.registerEditor('seq-l1', ctrl, { activate: true });
+
+    ctrl.start();
+    await Promise.resolve();
+
+    ws.setProtectedMode(true);
+    ctrl.startMessageDraft('/arch/A');
+    expect(ctrl.getState().draftFromLifelineId).toBeNull();
+    await ctrl.dispatchIntent({ type: 'editMessageLabel', messageId: '/seq/m1', label: 'blocked()' });
+    expect(client.calls).not.toContain('setAttr:/seq/m1:name=blocked()');
+
+    ws.setTransientHighlights({ '/seq/m1': 'conflicted' });
+    expect(ctrl.getTransientHighlights()).toEqual({ '/seq/m1': 'conflicted' });
+    ws.requestReproject();
+    ws.setProtectedMode(false);
+
+    unreg();
+    ctrl.destroy();
+    ws.dispose();
+  });
 });
