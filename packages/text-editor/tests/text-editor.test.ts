@@ -296,6 +296,7 @@ describe('@webgme-viz/text-editor: spans, providers, Monaco adapter & Workspace 
       },
       revealRangeInCenter: (r) => revealed.push(r),
       setPosition: (p) => cursorPosLog.push(p),
+      focus: vi.fn(),
       onDidChangeModelContent: (cb) => {
         contentCb = cb;
         return { dispose: vi.fn() };
@@ -307,10 +308,14 @@ describe('@webgme-viz/text-editor: spans, providers, Monaco adapter & Workspace 
       dispose: vi.fn(),
     };
 
+    const createdOptions: Record<string, unknown>[] = [];
     const mockMonaco: MonacoLike = {
       MarkerSeverity: { Hint: 1, Info: 2, Warning: 4, Error: 8 },
       editor: {
-        create: () => mockEditor,
+        create: (_el, opts) => {
+          createdOptions.push(opts);
+          return mockEditor;
+        },
         setModelLanguage: (_m, lang) => {
           languageSet = lang;
         },
@@ -320,11 +325,16 @@ describe('@webgme-viz/text-editor: spans, providers, Monaco adapter & Workspace 
       },
     };
 
+    const overflowNode = {} as HTMLElement;
     const adapter = createMonacoTextEditorAdapter(mockMonaco, {} as HTMLElement, {
       theme: 'vs-dark',
       fontSize: 14,
       minimap: true,
+      overflowWidgetsDomNode: overflowNode,
     });
+    expect(createdOptions[0]?.['fixedOverflowWidgets']).toBe(true);
+    expect(createdOptions[0]?.['overflowWidgetsDomNode']).toBe(overflowNode);
+    expect((createdOptions[0]?.['hover'] as Record<string, unknown>)?.['enabled']).toBe(true);
 
     const cslProvider: ITextDocumentProvider = {
       id: 'sysml-slice',
@@ -386,6 +396,12 @@ describe('@webgme-viz/text-editor: spans, providers, Monaco adapter & Workspace 
     expect(revealed).toHaveLength(1);
     expect(decorationLog.some((batch) => batch.some((d) => d.options.className === 'gme-text-reveal-line'))).toBe(true);
     expect(cursorPosLog.at(-1)).toEqual({ lineNumber: 2, column: 1 });
+
+    // Jump directly to a diagnostic coordinate via revealPosition
+    ctrl.revealPosition(3, 5);
+    expect(revealed).toHaveLength(2);
+    expect(cursorPosLog.at(-1)).toEqual({ lineNumber: 3, column: 5 });
+    expect(mockEditor.focus).toHaveBeenCalled();
 
     // Custom dummy backend listener cleanup check
     const unsubDummy: TextEditorBackendAdapter = adapter;

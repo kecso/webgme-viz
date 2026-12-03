@@ -55,6 +55,7 @@ export class GmeTextEditorElement extends BaseHTMLElement {
   private saveBtn!: HTMLButtonElement;
   private revertBtn!: HTMLButtonElement;
   private monacoHostEl!: HTMLElement;
+  private overflowHostEl!: HTMLElement;
   private fallbackWrapEl!: HTMLElement;
   private gutterEl!: HTMLElement;
   private textareaEl!: HTMLTextAreaElement;
@@ -95,6 +96,12 @@ export class GmeTextEditorElement extends BaseHTMLElement {
           background: #e2e8f0;
           color: #334155;
         }
+        .te-badge-clickable {
+          border: 0;
+          font-family: inherit;
+          cursor: pointer;
+        }
+        .te-badge-clickable:hover { filter: brightness(0.95); }
         .te-badge-error, .te-badge-conflicted { background: #fee2e2; color: #991b1b; }
         .te-badge-warning, .te-badge-modified { background: #fef3c7; color: #92400e; }
         .te-badge-added { background: #dcfce7; color: #166534; }
@@ -115,6 +122,16 @@ export class GmeTextEditorElement extends BaseHTMLElement {
         .te-actions button:disabled { opacity: 0.45; cursor: default; }
         .te-body { position: relative; flex: 1; display: flex; min-height: 0; }
         .te-monaco-host { flex: 1; min-height: 0; width: 100%; height: 100%; display: none; overflow: hidden; }
+        .te-monaco-overflow {
+          position: fixed;
+          inset: 0;
+          pointer-events: none;
+          z-index: 80;
+        }
+        .te-monaco-overflow .monaco-hover,
+        .te-monaco-overflow .monaco-editor-hover {
+          pointer-events: auto;
+        }
         .gme-text-reveal-line { background: rgba(59, 130, 246, 0.14); }
         .gme-text-dec-conflicted, .gme-text-dec-error { background: rgba(220, 38, 38, 0.10); }
         .gme-text-dec-warning { background: rgba(217, 119, 6, 0.10); }
@@ -183,6 +200,7 @@ export class GmeTextEditorElement extends BaseHTMLElement {
       </div>
       <div class="te-body">
         <div class="te-monaco-host"></div>
+        <div class="te-monaco-overflow monaco-editor"></div>
         <div class="te-fallback">
           <div class="te-gutter"></div>
           <textarea class="te-input" spellcheck="false"></textarea>
@@ -195,6 +213,7 @@ export class GmeTextEditorElement extends BaseHTMLElement {
     this.revertBtn = this.shadow.querySelector('.te-revert')!;
     this.saveBtn = this.shadow.querySelector('.te-save')!;
     this.monacoHostEl = this.shadow.querySelector('.te-monaco-host')!;
+    this.overflowHostEl = this.shadow.querySelector('.te-monaco-overflow')!;
     this.fallbackWrapEl = this.shadow.querySelector('.te-fallback')!;
     this.gutterEl = this.shadow.querySelector('.te-gutter')!;
     this.textareaEl = this.shadow.querySelector('.te-input')!;
@@ -227,6 +246,17 @@ export class GmeTextEditorElement extends BaseHTMLElement {
       },
       { passive: false },
     );
+    this.badgesEl.addEventListener('click', (ev: Event) => {
+      const target = (ev.target as HTMLElement | null)?.closest('.te-badge-clickable');
+      if (!target) return;
+      this.dispatchEvent(
+        new CustomEvent('gme-text-diagnostics-click', {
+          detail: { diagnostics: this.controller?.getState().decorations ?? [] },
+          bubbles: true,
+          composed: true,
+        }),
+      );
+    });
     this.revertBtn.addEventListener('click', () => this.controller?.revert());
     this.saveBtn.addEventListener('click', () => {
       void this.controller?.commit();
@@ -283,7 +313,11 @@ export class GmeTextEditorElement extends BaseHTMLElement {
     this.ensureMonacoStyles(options);
     if (this.controller) {
       this.monacoHostEl.replaceChildren();
-      const adapter = createMonacoTextEditorAdapter(monaco, this.monacoHostEl, options);
+      this.overflowHostEl.replaceChildren();
+      const adapter = createMonacoTextEditorAdapter(monaco, this.monacoHostEl, {
+        overflowWidgetsDomNode: this.overflowHostEl,
+        ...options,
+      });
       this.customBackend = adapter;
       this.controller.attachBackend(adapter);
     }
@@ -413,7 +447,15 @@ export class GmeTextEditorElement extends BaseHTMLElement {
     const pills: string[] = [];
     for (const [sev, count] of Object.entries(counts)) {
       if (count > 0) {
-        pills.push(`<span class="te-badge te-badge-${sev}">${escapeHtml(sev)}: ${count}</span>`);
+        const clickable =
+          sev === 'error' || sev === 'warning' || sev === 'conflicted' || sev === 'info';
+        if (clickable) {
+          pills.push(
+            `<button type="button" class="te-badge te-badge-clickable te-badge-${sev}" title="Click to inspect diagnostics">${escapeHtml(sev)}: ${count}</button>`,
+          );
+        } else {
+          pills.push(`<span class="te-badge te-badge-${sev}">${escapeHtml(sev)}: ${count}</span>`);
+        }
       }
     }
     if (state.readOnly) {

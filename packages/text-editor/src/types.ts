@@ -80,6 +80,7 @@ export interface TextEditorBackendAdapter {
   setDecorations(decorations: readonly TextDecorationItem[]): void;
   setReadOnlyRanges(ranges: readonly TextLineRange[]): void;
   revealRange(span: { startLine: number; startCol: number; endLine: number; endCol: number }): void;
+  revealPosition?(line: number, col?: number): void;
   onDidChangeContent(listener: (text: string) => void): () => void;
   onDidChangeCursorPosition(listener: (pos: TextPosition) => void): () => void;
   dispose(): void;

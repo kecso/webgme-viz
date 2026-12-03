@@ -440,6 +440,26 @@ export class TextEditorController implements WorkspaceEditorLike {
     this.emitState();
   }
 
+  revealPosition(line: number, col = 1): void {
+    const startLine = Math.max(1, Math.floor(line || 1));
+    const startCol = Math.max(1, Math.floor(col || 1));
+    if (this.backend?.revealPosition) {
+      this.backend.revealPosition(startLine, startCol);
+    } else {
+      this.backend?.revealRange({
+        startLine,
+        startCol,
+        endLine: startLine,
+        endCol: startCol + 1,
+      });
+    }
+    this.state = {
+      ...this.state,
+      cursor: { line: startLine, col: startCol },
+    };
+    this.emitState();
+  }
+
   setHoveredNode(nodeId: string | null): void {
     if (this.state.hoveredNodeId === nodeId) return;
     this.state = { ...this.state, hoveredNodeId: nodeId };

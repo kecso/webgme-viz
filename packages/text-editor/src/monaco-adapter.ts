@@ -47,6 +47,7 @@ export interface MonacoCodeEditorLike {
   deltaDecorations(oldDecorations: string[], newDecorations: MonacoModelDeltaDecoration[]): string[];
   revealRangeInCenter(range: MonacoRangeLike): void;
   setPosition(pos: { lineNumber: number; column: number }): void;
+  focus?(): void;
   onDidChangeModelContent(cb: () => void): { dispose(): void };
   onDidChangeCursorPosition(
     cb: (ev: { position: { lineNumber: number; column: number } }) => void,
@@ -80,6 +81,8 @@ export interface MonacoAdapterOptions {
   readonly stylesheetUrl?: string;
   /** Optional inline Monaco CSS rules injected into Shadow DOM by `<gme-text-editor>`. */
   readonly cssText?: string;
+  /** Optional Shadow DOM host container for fixedOverflowWidgets (prevents clipping hovers). */
+  readonly overflowWidgetsDomNode?: HTMLElement;
 }
 
 function clampRange(span: {
@@ -114,6 +117,9 @@ export function createMonacoTextEditorAdapter(
     lineHeight: 20,
     automaticLayout: true,
     glyphMargin: true,
+    fixedOverflowWidgets: true,
+    ...(options.overflowWidgetsDomNode ? { overflowWidgetsDomNode: options.overflowWidgetsDomNode } : {}),
+    hover: { enabled: true, delay: 180, sticky: true },
     minimap: { enabled: options.minimap ?? false },
   });
 
@@ -231,6 +237,33 @@ export function createMonacoTextEditorAdapter(
       ]);
       editor.revealRangeInCenter(range);
       editor.setPosition({ lineNumber: range.startLineNumber, column: range.startColumn });
+    },
+    revealPosition(line: number, col = 1): void {
+      const lineNumber = Math.max(1, Math.floor(line || 1));
+      const column = Math.max(1, Math.floor(col || 1));
+      const range = {
+        startLineNumber: lineNumber,
+        startColumn: column,
+        endLineNumber: lineNumber,
+        endColumn: column + 1,
+      };
+      revealDecorationIds = editor.deltaDecorations(revealDecorationIds, [
+        {
+          range: {
+            startLineNumber: lineNumber,
+            startColumn: 1,
+            endLineNumber: lineNumber,
+            endColumn: 1,
+          },
+          options: {
+            isWholeLine: true,
+            className: 'gme-text-reveal-line',
+          },
+        },
+      ]);
+      editor.revealRangeInCenter(range);
+      editor.setPosition({ lineNumber, column });
+      editor.focus?.();
     },
     onDidChangeContent(listener: (text: string) => void): () => void {
       contentListener = listener;
