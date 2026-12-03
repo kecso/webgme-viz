@@ -13,6 +13,16 @@ export interface MonacoRangeLike {
   readonly endColumn: number;
 }
 
+export interface MonacoMarkerDataLike {
+  readonly startLineNumber: number;
+  readonly startColumn: number;
+  readonly endLineNumber: number;
+  readonly endColumn: number;
+  readonly message: string;
+  readonly severity: number;
+  readonly source?: string;
+}
+
 export interface MonacoModelDeltaDecoration {
   readonly range: MonacoRangeLike;
   readonly options: {
@@ -45,9 +55,20 @@ export interface MonacoCodeEditorLike {
 }
 
 export interface MonacoLike {
+  readonly MarkerSeverity?: {
+    readonly Hint?: number;
+    readonly Info?: number;
+    readonly Warning?: number;
+    readonly Error?: number;
+  };
   editor: {
     create(container: HTMLElement, options: Record<string, unknown>): MonacoCodeEditorLike;
     setModelLanguage?(model: MonacoModelLike, language: string): void;
+    setModelMarkers?(
+      model: MonacoModelLike,
+      owner: string,
+      markers: MonacoMarkerDataLike[],
+    ): void;
   };
 }
 
@@ -55,11 +76,30 @@ export interface MonacoAdapterOptions {
   readonly theme?: string;
   readonly fontSize?: number;
   readonly minimap?: boolean;
+  /** Optional external Monaco CSS stylesheet injected into Shadow DOM by `<gme-text-editor>`. */
+  readonly stylesheetUrl?: string;
+  /** Optional inline Monaco CSS rules injected into Shadow DOM by `<gme-text-editor>`. */
+  readonly cssText?: string;
+}
+
+function clampRange(span: {
+  startLine: number;
+  startCol: number;
+  endLine: number;
+  endCol: number;
+}): MonacoRangeLike {
+  const startLineNumber = Math.max(1, Math.floor(span.startLine || 1));
+  const startColumn = Math.max(1, Math.floor(span.startCol || 1));
+  const endLineNumber = Math.max(startLineNumber, Math.floor(span.endLine || startLineNumber));
+  const rawEndCol = Math.max(1, Math.floor(span.endCol || startColumn + 1));
+  const endColumn =
+    endLineNumber === startLineNumber && rawEndCol <= startColumn ? startColumn + 1 : rawEndCol;
+  return { startLineNumber, startColumn, endLineNumber, endColumn };
 }
 
 /**
  * Wraps an externally loaded Monaco editor instance without adding a hard dependency
- * on `monaco-editor`, mapping decorations, read-only slice guards, and span reveals.
+ * on `monaco-editor`, mapping decorations, markers, read-only slice guards, and span reveals.
  */
 export function createMonacoTextEditorAdapter(
   monaco: MonacoLike,
@@ -71,6 +111,7 @@ export function createMonacoTextEditorAdapter(
     language: 'plaintext',
     theme: options.theme ?? 'vs',
     fontSize: options.fontSize ?? 13,
+    lineHeight: 20,
     automaticLayout: true,
     glyphMargin: true,
     minimap: { enabled: options.minimap ?? false },
@@ -78,6 +119,7 @@ export function createMonacoTextEditorAdapter(
 
   let decorationIds: string[] = [];
   let readOnlyDecorationIds: string[] = [];
+  let revealDecorationIds: string[] = [];
   let readOnlyRanges: readonly TextLineRange[] = [];
   let contentListener: ((text: string) => void) | null = null;
   let cursorListener: ((pos: TextPosition) => void) | null = null;
@@ -116,12 +158,7 @@ export function createMonacoTextEditorAdapter(
     },
     setDecorations(decorations: readonly TextDecorationItem[]): void {
       const next: MonacoModelDeltaDecoration[] = decorations.map((d) => ({
-        range: {
-          startLineNumber: d.startLine,
-          startColumn: d.startCol,
-          endLineNumber: d.endLine,
-          endColumn: d.endCol,
-        },
+        range: clampRange(d),
         options: {
           className: `gme-text-dec-${d.severity}`,
           inlineClassName: d.inlineClass ?? `gme-text-inline-${d.severity}`,
@@ -130,14 +167,42 @@ export function createMonacoTextEditorAdapter(
         },
       }));
       decorationIds = editor.deltaDecorations(decorationIds, next);
+
+      const model = editor.getModel();
+      if (model && monaco.editor.setModelMarkers) {
+        const sevMap = {
+          error: monaco.MarkerSeverity?.Error ?? 8,
+          conflicted: monaco.MarkerSeverity?.Error ?? 8,
+          warning: monaco.MarkerSeverity?.Warning ?? 4,
+          info: monaco.MarkerSeverity?.Info ?? 2,
+        } as const;
+        const markers: MonacoMarkerDataLike[] = [];
+        for (const d of decorations) {
+          if (
+            d.severity === 'error' ||
+            d.severity === 'conflicted' ||
+            d.severity === 'warning' ||
+            d.severity === 'info'
+          ) {
+            const range = clampRange(d);
+            markers.push({
+              ...range,
+              message: d.hoverMessage ?? `${d.severity}: ${d.id}`,
+              severity: sevMap[d.severity],
+              source: 'sylvii',
+            });
+          }
+        }
+        monaco.editor.setModelMarkers(model, 'webgme-viz', markers);
+      }
     },
     setReadOnlyRanges(ranges: readonly TextLineRange[]): void {
       readOnlyRanges = [...ranges];
       const next: MonacoModelDeltaDecoration[] = ranges.map((r) => ({
         range: {
-          startLineNumber: r.startLine,
+          startLineNumber: Math.max(1, r.startLine),
           startColumn: 1,
-          endLineNumber: r.endLine,
+          endLineNumber: Math.max(Math.max(1, r.startLine), r.endLine),
           endColumn: 1,
         },
         options: {
@@ -149,14 +214,23 @@ export function createMonacoTextEditorAdapter(
       readOnlyDecorationIds = editor.deltaDecorations(readOnlyDecorationIds, next);
     },
     revealRange(span): void {
-      const range: MonacoRangeLike = {
-        startLineNumber: span.startLine,
-        startColumn: span.startCol,
-        endLineNumber: span.endLine,
-        endColumn: span.endCol,
-      };
+      const range = clampRange(span);
+      revealDecorationIds = editor.deltaDecorations(revealDecorationIds, [
+        {
+          range: {
+            startLineNumber: range.startLineNumber,
+            startColumn: 1,
+            endLineNumber: range.startLineNumber,
+            endColumn: 1,
+          },
+          options: {
+            isWholeLine: true,
+            className: 'gme-text-reveal-line',
+          },
+        },
+      ]);
       editor.revealRangeInCenter(range);
-      editor.setPosition({ lineNumber: span.startLine, column: span.startCol });
+      editor.setPosition({ lineNumber: range.startLineNumber, column: range.startColumn });
     },
     onDidChangeContent(listener: (text: string) => void): () => void {
       contentListener = listener;

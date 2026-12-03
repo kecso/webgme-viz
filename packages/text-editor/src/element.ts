@@ -48,6 +48,7 @@ export class GmeTextEditorElement extends BaseHTMLElement {
   private unsubController: (() => void) | null = null;
 
   private editorSeq = 1;
+  private lastRevealKey = '';
   private readonly shadow: ShadowRoot;
   private headerEl!: HTMLElement;
   private badgesEl!: HTMLElement;
@@ -113,32 +114,61 @@ export class GmeTextEditorElement extends BaseHTMLElement {
         }
         .te-actions button:disabled { opacity: 0.45; cursor: default; }
         .te-body { position: relative; flex: 1; display: flex; min-height: 0; }
-        .te-monaco-host { flex: 1; min-height: 0; display: none; }
+        .te-monaco-host { flex: 1; min-height: 0; width: 100%; height: 100%; display: none; overflow: hidden; }
+        .gme-text-reveal-line { background: rgba(59, 130, 246, 0.14); }
+        .gme-text-dec-conflicted, .gme-text-dec-error { background: rgba(220, 38, 38, 0.10); }
+        .gme-text-dec-warning { background: rgba(217, 119, 6, 0.10); }
+        .gme-text-dec-added { background: rgba(22, 163, 74, 0.10); }
+        .gme-text-dec-modified { background: rgba(2, 132, 199, 0.10); }
+        .gme-text-dec-deleted { background: rgba(220, 38, 38, 0.08); text-decoration: line-through; }
+        .gme-text-readonly-slice { background: rgba(148, 163, 184, 0.08); }
+        .gme-text-glyph-conflicted, .gme-text-glyph-error {
+          background: #dc2626;
+          border-radius: 50%;
+          width: 8px !important;
+          height: 8px !important;
+          margin-left: 4px;
+          margin-top: 6px;
+        }
+        .gme-text-glyph-warning {
+          background: #d97706;
+          border-radius: 50%;
+          width: 8px !important;
+          height: 8px !important;
+          margin-left: 4px;
+          margin-top: 6px;
+        }
         .te-fallback { flex: 1; display: flex; min-height: 0; overflow: hidden; }
         .te-gutter {
+          box-sizing: border-box;
           width: 44px;
-          padding: 8px 6px;
+          padding: 8px 6px 24px 6px;
           background: #f8fafc;
           border-right: 1px solid #e2e8f0;
           color: #64748b;
-          font-size: 12px;
-          line-height: 1.5;
+          font-size: 13px;
+          line-height: 20px;
           text-align: right;
           user-select: none;
           overflow: hidden;
         }
+        .te-gutter-line { height: 20px; line-height: 20px; }
         .te-gutter-line.ro { opacity: 0.5; }
         .te-gutter-line.err { color: #dc2626; font-weight: 700; }
         .te-gutter-line.reveal { background: #dbeafe; color: #1d4ed8; font-weight: 700; }
         textarea.te-input {
+          box-sizing: border-box;
           flex: 1;
           border: 0;
           outline: none;
           resize: none;
-          padding: 8px 10px;
+          padding: 8px 10px 24px 10px;
           font: inherit;
           font-size: 13px;
-          line-height: 1.5;
+          line-height: 20px;
+          white-space: pre;
+          overflow: auto;
+          overflow-wrap: normal;
           background: #ffffff;
           color: #0f172a;
         }
@@ -183,6 +213,20 @@ export class GmeTextEditorElement extends BaseHTMLElement {
     };
     this.textareaEl.addEventListener('click', emitCursor);
     this.textareaEl.addEventListener('keyup', emitCursor);
+    this.textareaEl.addEventListener('scroll', () => {
+      this.gutterEl.scrollTop = this.textareaEl.scrollTop;
+    });
+    this.gutterEl.addEventListener(
+      'wheel',
+      (ev: WheelEvent) => {
+        if (Math.abs(ev.deltaY) > 0) {
+          this.textareaEl.scrollTop += ev.deltaY;
+          this.gutterEl.scrollTop = this.textareaEl.scrollTop;
+          ev.preventDefault();
+        }
+      },
+      { passive: false },
+    );
     this.revertBtn.addEventListener('click', () => this.controller?.revert());
     this.saveBtn.addEventListener('click', () => {
       void this.controller?.commit();
@@ -206,18 +250,49 @@ export class GmeTextEditorElement extends BaseHTMLElement {
     this.controller?.attachBackend(adapter);
   }
 
+  private ensureMonacoStyles(options?: MonacoAdapterOptions): void {
+    if (typeof document === 'undefined') return;
+    if (options?.stylesheetUrl) {
+      const existing = this.shadow.querySelector('link.te-monaco-link') as HTMLLinkElement | null;
+      if (!existing || existing.getAttribute('href') !== options.stylesheetUrl) {
+        existing?.remove();
+        const link = document.createElement('link');
+        link.rel = 'stylesheet';
+        link.className = 'te-monaco-link';
+        link.href = options.stylesheetUrl;
+        this.shadow.appendChild(link);
+      }
+    }
+    if (options?.cssText) {
+      let styleEl = this.shadow.querySelector('style.te-monaco-style') as HTMLStyleElement | null;
+      if (!styleEl) {
+        styleEl = document.createElement('style');
+        styleEl.className = 'te-monaco-style';
+        this.shadow.appendChild(styleEl);
+      }
+      if (styleEl.textContent !== options.cssText) {
+        styleEl.textContent = options.cssText;
+      }
+    }
+  }
+
   useMonaco(monaco: MonacoLike, options?: MonacoAdapterOptions): void {
     this.pendingMonaco = { monaco, options };
     this.fallbackWrapEl.style.display = 'none';
     this.monacoHostEl.style.display = 'block';
-    const adapter = createMonacoTextEditorAdapter(monaco, this.monacoHostEl, options);
-    this.customBackend = adapter;
-    this.controller?.attachBackend(adapter);
+    this.ensureMonacoStyles(options);
+    if (this.controller) {
+      this.monacoHostEl.replaceChildren();
+      const adapter = createMonacoTextEditorAdapter(monaco, this.monacoHostEl, options);
+      this.customBackend = adapter;
+      this.controller.attachBackend(adapter);
+    }
   }
 
   setClient(client: GmeClientLike | null, activeObjectId: string | null = null): void {
     this.teardownController();
     if (!client) {
+      this.customBackend = null;
       this.render();
       return;
     }
@@ -227,10 +302,11 @@ export class GmeTextEditorElement extends BaseHTMLElement {
       initialActiveObjectId: activeObjectId ?? this.workspace?.getState().activeObjectId ?? null,
     });
     this.unsubController = this.controller.subscribe(() => this.render());
-    if (this.customBackend) {
-      this.controller.attachBackend(this.customBackend);
-    } else if (this.pendingMonaco) {
+    if (this.pendingMonaco) {
+      this.customBackend = null;
       this.useMonaco(this.pendingMonaco.monaco, this.pendingMonaco.options);
+    } else if (this.customBackend) {
+      this.controller.attachBackend(this.customBackend);
     }
     if (this.workspace) {
       const edId = this.getAttribute('editor-id') || `text-editor-${this.editorSeq++}`;
@@ -366,6 +442,24 @@ export class GmeTextEditorElement extends BaseHTMLElement {
         gutterHtml.push(`<div class="${cls.join(' ')}">${i}</div>`);
       }
       this.gutterEl.innerHTML = gutterHtml.join('');
+
+      const revealKey = `${state.activeObjectId ?? ''}:${revealLine}`;
+      if (revealLine > 0 && revealKey !== this.lastRevealKey) {
+        this.lastRevealKey = revealKey;
+        const lineHeightPx = 20;
+        const targetTop = Math.max(0, (revealLine - 1) * lineHeightPx);
+        const viewH = this.textareaEl.clientHeight;
+        if (
+          viewH > 0 &&
+          (targetTop < this.textareaEl.scrollTop ||
+            targetTop + lineHeightPx > this.textareaEl.scrollTop + viewH - 24)
+        ) {
+          this.textareaEl.scrollTop = Math.max(0, (revealLine - 3) * lineHeightPx);
+        }
+      } else if (revealLine <= 0) {
+        this.lastRevealKey = '';
+      }
+      this.gutterEl.scrollTop = this.textareaEl.scrollTop;
     }
   }
 }

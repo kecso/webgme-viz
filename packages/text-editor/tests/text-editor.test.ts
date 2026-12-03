@@ -273,6 +273,7 @@ describe('@webgme-viz/text-editor: spans, providers, Monaco adapter & Workspace 
       null;
     const optionsLog: Record<string, unknown>[] = [];
     const decorationLog: MonacoModelDeltaDecoration[][] = [];
+    const markersLog: Array<{ owner: string; count: number; messages: string[] }> = [];
     const revealed: unknown[] = [];
     const cursorPosLog: unknown[] = [];
     const mockModel = {
@@ -307,10 +308,14 @@ describe('@webgme-viz/text-editor: spans, providers, Monaco adapter & Workspace 
     };
 
     const mockMonaco: MonacoLike = {
+      MarkerSeverity: { Hint: 1, Info: 2, Warning: 4, Error: 8 },
       editor: {
         create: () => mockEditor,
         setModelLanguage: (_m, lang) => {
           languageSet = lang;
+        },
+        setModelMarkers: (_m, owner, markers) => {
+          markersLog.push({ owner, count: markers.length, messages: markers.map((x) => x.message) });
         },
       },
     };
@@ -362,6 +367,7 @@ describe('@webgme-viz/text-editor: spans, providers, Monaco adapter & Workspace 
     expect(modelValue).toContain('Engine');
     expect(decorationLog.some((batch) => batch.some((d) => d.options.className === 'gme-text-readonly-slice'))).toBe(true);
     expect(decorationLog.some((batch) => batch.some((d) => d.options.glyphMarginClassName === 'gme-text-glyph-conflicted'))).toBe(true);
+    expect(markersLog.some((m) => m.owner === 'webgme-viz' && m.messages.includes('Concurrent redefinition conflict'))).toBe(true);
 
     // Move cursor into readOnly line 1 and into inner span line 3
     cursorCb?.({ position: { lineNumber: 1, column: 3 } });
@@ -375,9 +381,10 @@ describe('@webgme-viz/text-editor: spans, providers, Monaco adapter & Workspace 
     expect(ctrl.getState().dirty).toBe(true);
     expect(ctrl.getState().text).toBe('part def Edited {}');
 
-    // Reveal node calls Monaco revealRangeInCenter + setPosition
+    // Reveal node calls Monaco revealRangeInCenter + setPosition + reveal highlight decoration
     ctrl.revealNode('/engine');
     expect(revealed).toHaveLength(1);
+    expect(decorationLog.some((batch) => batch.some((d) => d.options.className === 'gme-text-reveal-line'))).toBe(true);
     expect(cursorPosLog.at(-1)).toEqual({ lineNumber: 2, column: 1 });
 
     // Custom dummy backend listener cleanup check
