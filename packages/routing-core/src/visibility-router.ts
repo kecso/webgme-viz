@@ -18,6 +18,12 @@ export interface OrthogonalVisibilityRouterOptions {
   crossingPenalty?: number;
   nudgeSpacing?: number;
   /**
+   * Extra vertical clearance (in px) reserved below box bottom faces so edge
+   * labels drawn above horizontal wires do not collide with boxes or pins.
+   * Default: `22`. Set to `0` to disable south-of-box label clearance.
+   */
+  labelClearance?: number;
+  /**
    * Maximum perpendicular micro-jog (in px) that the local straightener pass
    * will attempt to collapse when the straightened path clears all obstacles.
    * Default: `12`. Set to `0` to disable straightening.
@@ -514,6 +520,7 @@ export class OrthogonalVisibilityRouter implements IRouteEngine {
   private readonly sharedPenalty: number;
   private readonly crossingPenalty: number;
   private readonly nudgeSpacing: number;
+  private readonly labelClearance: number;
   private readonly straightenJogThreshold: number;
   private readonly endpointSnapTolerancePx: number;
 
@@ -524,6 +531,7 @@ export class OrthogonalVisibilityRouter implements IRouteEngine {
     this.sharedPenalty = options.sharedPenalty ?? 28;
     this.crossingPenalty = options.crossingPenalty ?? 16;
     this.nudgeSpacing = options.nudgeSpacing ?? 8;
+    this.labelClearance = options.labelClearance ?? 22;
     this.straightenJogThreshold = options.straightenJogThreshold ?? 12;
     this.endpointSnapTolerancePx = options.endpointSnapTolerancePx ?? 3;
   }
@@ -624,10 +632,11 @@ export class OrthogonalVisibilityRouter implements IRouteEngine {
 
     for (const o of obstacles) {
       const p = Math.max(o.pad, padDefault);
+      const pSouth = Math.max(p, this.labelClearance);
       const x1 = o.x - p;
       const y1 = o.y - p;
       const x2 = o.x + o.w + p;
-      const y2 = o.y + o.h + p;
+      const y2 = o.y + o.h + pSouth;
       if (x1 < minX) minX = x1;
       if (x2 > maxX) maxX = x2;
       if (y1 < minY) minY = y1;
@@ -637,15 +646,19 @@ export class OrthogonalVisibilityRouter implements IRouteEngine {
           rawXs.push(pt.x - p, pt.x, pt.x + p);
           rawYs.push(pt.y - p, pt.y, pt.y + p);
         }
+        if (pSouth > p) rawYs.push(y2);
       } else {
         rawXs.push(x1, x2);
         rawYs.push(y1, y2);
       }
     }
 
+    const southStubLen = Math.max(this.stubLength, this.labelClearance);
     const stubs = edges.map((e) => {
-      const s1 = stubFrom(e.src, e.srcAngle, this.stubLength);
-      const s2 = stubFrom(e.dst, e.dstAngle, this.stubLength);
+      const s1Len = angleToCardinalUnit(e.srcAngle).y > 0 ? southStubLen : this.stubLength;
+      const s2Len = angleToCardinalUnit(e.dstAngle).y > 0 ? southStubLen : this.stubLength;
+      const s1 = stubFrom(e.src, e.srcAngle, s1Len);
+      const s2 = stubFrom(e.dst, e.dstAngle, s2Len);
       rawXs.push(s1.x, s2.x);
       rawYs.push(s1.y, s2.y);
       for (const wp of e.waypoints) {
@@ -693,6 +706,7 @@ export class OrthogonalVisibilityRouter implements IRouteEngine {
 
     const hBlocked = new Uint8Array(gridN);
     const vBlocked = new Uint8Array(gridN);
+    const hSoftPen = new Uint16Array(gridN);
     const hUsage = new Uint16Array(gridN);
     const vUsage = new Uint16Array(gridN);
 
@@ -733,6 +747,30 @@ export class OrthogonalVisibilityRouter implements IRouteEngine {
               if (!o.poly || segmentHitsPolygon({ x, y }, { x, y: yNext }, o, insetPad)) {
                 vBlocked[row + ix] = 1;
               }
+            }
+          }
+        }
+      }
+
+      // Soft penalty on horizontal corridors immediately south of each box so
+      // connector labels rendered above the wire do not collide with boxes.
+      if (this.labelClearance > insetPad) {
+        const obsBot = o.y + o.h;
+        const softY1 = obsBot + insetPad;
+        const softY2 = obsBot + this.labelClearance;
+        let siy0 = binarySearchNearest(ys, softY1);
+        while (siy0 > 0 && ys[siy0]! > softY1) siy0--;
+        for (let iy = siy0; iy < H; iy++) {
+          const y = ys[iy]!;
+          if (y >= softY2) break;
+          if (y < softY1) continue;
+          const row = iy * W;
+          for (let ix = ix0; ix < W - 1; ix++) {
+            const xA = xs[ix]!;
+            const xB = xs[ix + 1]!;
+            if (xA >= bx2) break;
+            if (xB > bx1 && xA < bx2) {
+              hSoftPen[row + ix] = Math.min(65535, hSoftPen[row + ix]! + 180);
             }
           }
         }
@@ -807,9 +845,10 @@ export class OrthogonalVisibilityRouter implements IRouteEngine {
             const nState = (nNode << 1) | nDir;
             if (closed[nState] === gen) return;
             const blk = (isHoriz ? hBlocked[edgeIdx] : vBlocked[edgeIdx]) ? blockedPen : 0;
+            const soft = isHoriz ? hSoftPen[edgeIdx]! : 0;
             const share = (isHoriz ? hUsage[edgeIdx]! : vUsage[edgeIdx]!) * sharedPen;
             const cross = (isHoriz ? vUsage[nNode]! : hUsage[nNode]!) > 0 ? crossPen : 0;
-            const ng = g + segLen + (dir === nDir ? 0 : bendPen) + share + cross + blk;
+            const ng = g + segLen + (dir === nDir ? 0 : bendPen) + share + cross + blk + soft;
             if (seen[nState] !== gen || ng < gScore[nState]!) {
               seen[nState] = gen;
               gScore[nState] = ng;
@@ -1013,7 +1052,9 @@ export class OrthogonalVisibilityRouter implements IRouteEngine {
     blockEqualSpaceRoutes(routes, obstacles, {
       smallGap: Math.max(10, this.nudgeSpacing),
       wallMargin: 2.5,
+      southWallMargin: Math.max(2.5, this.labelClearance - 2),
       minStubPx: minStub,
+      southMinStubPx: Math.max(minStub, this.labelClearance),
       maxIterations: 2,
       routeConstraints: edges.map((e) => ({
         srcAngleDeg: e.srcAngle,

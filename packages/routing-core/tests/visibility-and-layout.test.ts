@@ -344,6 +344,36 @@ describe('OrthogonalVisibilityRouter', () => {
     expect(noNudgeRes.edgeIndex.length).toBe(edges.length * 3);
   });
 
+  it('keeps horizontal wires south of boxes clear for edge labels and yields in tight gaps', async () => {
+    const a = makeBoxNode('a', 40, 80, 180, 70); // bottom y = 150
+    const b = makeBoxNode('b', 340, 80, 180, 70); // bottom y = 150
+    const edges: SceneEdge[] = [
+      { id: 's1', kind: 'c', src: { nodeId: 'a', portId: 's' }, dst: { nodeId: 'b', portId: 's' } },
+    ];
+
+    const router = new OrthogonalVisibilityRouter({ stubLength: 16, padding: 8 });
+    const { snapshot, edgeIdByIndex } = packRoutingSnapshot({ epoch: 1, nodes: [a, b], edges });
+    const routes = unpackRoutingResult(await router.route(snapshot), edgeIdByIndex);
+    const pts = routes.get('s1')!;
+    const horizYs = pts
+      .slice(0, -1)
+      .map((p, i) => ({ a: p, b: pts[i + 1]! }))
+      .filter((seg) => Math.abs(seg.a.y - seg.b.y) < 0.5)
+      .map((seg) => seg.a.y);
+    expect(horizYs.length).toBeGreaterThanOrEqual(1);
+    expect(Math.min(...horizYs)).toBeGreaterThanOrEqual(150 + 20);
+
+    // Narrow 16px channel (< labelClearance 22) between stacked obstacles still routes cleanly inside the channel
+    const blockerBelow = makeBoxNode('below', 40, 166, 480, 60); // gap y in [150, 166]
+    const squeezed = packRoutingSnapshot({
+      epoch: 2,
+      nodes: [a, b, blockerBelow],
+      edges: [{ id: 'w', kind: 'c', src: { nodeId: 'a', portId: 'e' }, dst: { nodeId: 'b', portId: 'w' } }],
+    });
+    const squeezedRoutes = unpackRoutingResult(await router.route(squeezed.snapshot), squeezed.edgeIdByIndex);
+    expect(squeezedRoutes.get('w')!.length).toBeGreaterThanOrEqual(2);
+  });
+
   it('blockGetF and blockGetG preserve exact corridor sum f*b + g*s === d across all regimes', () => {
     const S = 12;
     // Spacious mixed corridor: normal gaps absorb slack, bracket gaps hug ~S

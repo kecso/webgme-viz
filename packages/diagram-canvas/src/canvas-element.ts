@@ -350,7 +350,14 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
         .edge-shadow { fill: none; stroke: var(--gme-edge-shadow, #b9dcf7); stroke-width: 6; opacity: 0; pointer-events: none; }
         .edge-group.selected .edge-shadow, .edge-group:hover .edge-shadow { opacity: 0.9; }
         .edge-path { fill: none; pointer-events: none; }
-        .edge-label { cursor: pointer; user-select: none; }
+        .edge-label {
+          cursor: pointer;
+          user-select: none;
+          paint-order: stroke;
+          stroke: var(--gme-canvas-bg, #ffffff);
+          stroke-width: 3px;
+          stroke-linejoin: round;
+        }
         .edge-label:hover { text-decoration: underline; }
         .canvas-drop-accept { outline: 2px dashed var(--gme-valid-target, #16a34a); outline-offset: -4px; }
         .canvas-drop-reject { outline: 2px dashed var(--gme-invalid-target, #dc2626); outline-offset: -4px; }
@@ -754,7 +761,13 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
     this.unsubs = [];
     this.unsubShapeLoaded?.();
     this.unsubShapeLoaded = null;
+    for (const entry of this.nodeDomCache.values()) {
+      entry.group.remove();
+    }
     this.nodeDomCache.clear();
+    this.nodesLayer?.replaceChildren();
+    this.edgesLayer?.replaceChildren();
+    this.overlayLayer?.replaceChildren();
     this.engine = null;
   }
 
@@ -2245,3 +2258,5 @@ export function defineDiagramCanvasElement(tagName = 'gme-diagram-canvas'): void
     customElements.define(tagName, GmeDiagramCanvasElement);
   }
 }
+
+defineDiagramCanvasElement();

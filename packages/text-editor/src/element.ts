@@ -376,3 +376,5 @@ export function defineTextEditorElement(tagName = 'gme-text-editor'): void {
     customElements.define(tagName, GmeTextEditorElement);
   }
 }
+
+defineTextEditorElement();

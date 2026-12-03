@@ -16,8 +16,14 @@ export interface ObjectBrowserFlavorConfig {
   readonly hideConnections?: boolean;
   /** Blacklist specific node IDs from the tree. */
   readonly hiddenIds?: readonly string[];
+  /** Blacklist specific node names (e.g. `['FCO']`) unless `showHiddenInternals` is true. */
+  readonly hiddenNames?: readonly string[];
   /** Blacklist specific meta type names. */
   readonly hiddenMetaTypes?: readonly string[];
+  /** Omit the ROOT container node itself and lift its children to top-level tree roots (default `false`). */
+  readonly hideRoot?: boolean;
+  /** Hide library root subtrees (`isLibraryRoot`) unless `showHiddenInternals` is true (default `false`). */
+  readonly hideLibraries?: boolean;
   /** Hide nodes whose relid starts with any of these prefixes (e.g. `['-s']`) unless `showHiddenInternals` is true. */
   readonly hiddenRelidPrefixes?: readonly string[];
   /** Raw-debug toggle revealing nodes hidden by `hiddenRelidPrefixes` (default `false`). */
@@ -64,8 +70,23 @@ export function buildObjectBrowserTree(
   const hiddenIds = new Set(config.hiddenIds ?? []);
   const hiddenMeta = new Set(config.hiddenMetaTypes ?? []);
   const showHiddenInternals = config.showHiddenInternals ?? false;
+  const hiddenNames = new Set(showHiddenInternals ? [] : (config.hiddenNames ?? []));
+  const hideLibraries = !showHiddenInternals && Boolean(config.hideLibraries);
   const hiddenRelidPrefixes = showHiddenInternals ? [] : (config.hiddenRelidPrefixes ?? []);
   const visited = new Set<string>();
+
+  const shouldHideChild = (cid: string): boolean => {
+    if (hiddenIds.has(cid) || matchesRelidPrefix(cid, hiddenRelidPrefixes)) return true;
+    const cn = client.getNode(cid);
+    if (!cn) return false;
+    if (hideLibraries && cn.isLibraryRoot?.()) return true;
+    const cname = cn.getAttribute('name');
+    if (typeof cname === 'string' && hiddenNames.has(cname)) return true;
+    if (hideConnections && cn.isConnection?.()) return true;
+    const cMeta = resolveMetaTypeName(cn, client);
+    if (cMeta && hiddenMeta.has(cMeta)) return true;
+    return false;
+  };
 
   const buildNode = (id: string, depth: number): TreeNode<ObjectBrowserNodeMeta> | null => {
     if (visited.has(id) || hiddenIds.has(id)) return null;
@@ -73,18 +94,21 @@ export function buildObjectBrowserTree(
     const gmeNode = client.getNode(id);
     if (!gmeNode) return null;
 
+    if (id !== rootId) {
+      if (hideLibraries && gmeNode.isLibraryRoot?.()) return null;
+      const nodeName = gmeNode.getAttribute('name');
+      if (typeof nodeName === 'string' && hiddenNames.has(nodeName)) return null;
+    }
+
     const isConnection = Boolean(gmeNode.isConnection?.());
     if (hideConnections && isConnection) return null;
 
     const metaTypeName = resolveMetaTypeName(gmeNode, client);
-    if (metaTypeName && hiddenMeta.has(metaTypeName)) return null;
+    if (id !== rootId && metaTypeName && hiddenMeta.has(metaTypeName)) return null;
 
     visited.add(id);
     const rawChildIds = gmeNode.getChildrenIds();
-    const childIds =
-      hiddenRelidPrefixes.length > 0
-        ? rawChildIds.filter((cid) => !matchesRelidPrefix(cid, hiddenRelidPrefixes))
-        : rawChildIds;
+    const childIds = rawChildIds.filter((cid) => !shouldHideChild(cid));
     const children: TreeNode<ObjectBrowserNodeMeta>[] = [];
     if (depth < maxDepth) {
       for (const cid of childIds) {
@@ -159,7 +183,11 @@ export function buildObjectBrowserTree(
   };
 
   const root = buildNode(rootId, 0);
-  return root ? [root] : [];
+  if (!root) return [];
+  if (config.hideRoot) {
+    return root.children;
+  }
+  return [root];
 }
 
 /**

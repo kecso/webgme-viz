@@ -717,4 +717,46 @@ describe('@webgme-viz/tree: wireTree', () => {
     });
     expect(findTreeNode(targetRawTree, '/pkg/-s1')).not.toBeNull();
   });
+
+  it('supports hideRoot, hiddenNames (e.g. FCO), and hideLibraries while revealing under showHiddenInternals', () => {
+    const table: Record<string, { name: string; parent: string | null; children: string[]; isLib?: boolean }> = {
+      '': { name: 'ROOT', parent: null, children: ['/1', '/kerml', '/proj'] },
+      '/1': { name: 'FCO', parent: '', children: [] },
+      '/kerml': { name: 'KerMLStdLibs', parent: '', children: ['/kerml/Scalar'], isLib: true },
+      '/kerml/Scalar': { name: 'ScalarValues', parent: '/kerml', children: [] },
+      '/proj': { name: 'drone.sysml', parent: '', children: ['/proj/pkg'] },
+      '/proj/pkg': { name: 'DronePkg', parent: '/proj', children: [] },
+    };
+    const client: GmeClientLike = {
+      addUI: () => 't',
+      removeUI: () => {},
+      updateTerritory: () => {},
+      getNode: (id: string): GmeNodeLike | null => {
+        const row = table[id];
+        if (!row) return null;
+        return {
+          getId: () => id,
+          getParentId: () => row.parent,
+          getChildrenIds: () => row.children,
+          getAttribute: (k) => (k === 'name' ? row.name : undefined),
+          isLibraryRoot: () => Boolean(row.isLib),
+        };
+      },
+    };
+
+    const cleanRoots = buildObjectBrowserTree(client, {
+      hideRoot: true,
+      hiddenNames: ['FCO'],
+      hideLibraries: true,
+    });
+    expect(cleanRoots.map((r) => r.label)).toEqual(['drone.sysml']);
+
+    const withRaw = buildObjectBrowserTree(client, {
+      hideRoot: true,
+      hiddenNames: ['FCO'],
+      hideLibraries: true,
+      showHiddenInternals: true,
+    });
+    expect(withRaw.map((r) => r.label)).toEqual(['drone.sysml', 'FCO', 'KerMLStdLibs']);
+  });
 });

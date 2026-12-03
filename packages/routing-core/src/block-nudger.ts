@@ -43,8 +43,12 @@ export interface BlockEqualSpaceOptions {
   smallGap?: number;
   /** Clearance margin outside obstacle faces (default `2`) */
   wallMargin?: number;
+  /** Extra clearance outside the bottom face of rectangular obstacles for edge labels (defaults to `wallMargin`) */
+  southWallMargin?: number;
   /** Minimum outward stub length preserved for port-adjacent segments (default `6`) */
   minStubPx?: number;
+  /** Minimum outward stub length preserved for south-exiting ports (defaults to `minStubPx`) */
+  southMinStubPx?: number;
   /** Maximum alternating H/V outer iterations (default `3`) */
   maxIterations?: number;
   /** Minimum clearance kept between orthogonal crossing points (jump bumps) and obstacle edges / bends (default `13`, `0` disables) */
@@ -694,7 +698,9 @@ function buildAxisSegments(
   obstacles: readonly BlockNudgeObstacle[],
   isHoriz: boolean,
   wallMargin: number,
+  southWallMargin: number,
   minStubPx: number,
+  southMinStubPx: number,
   smallGap: number,
   constraints: readonly BlockNudgeRouteConstraint[] | undefined,
 ): BlockSeg[] {
@@ -734,7 +740,33 @@ function buildAxisSegments(
       emitPolygonWalls(o.poly, isHoriz, wallMargin, segs);
     } else if (isHoriz) {
       segs.push(makeFixedWall(o.x - 1, o.x + o.w + 1, o.y - wallMargin));
-      segs.push(makeFixedWall(o.x - 1, o.x + o.w + 1, o.y + o.h + wallMargin));
+      let effSouthMargin = wallMargin;
+      if (southWallMargin > wallMargin) {
+        let constrainedSouth = false;
+        const obsBot = o.y + o.h;
+        for (const pts of routes) {
+          for (let i = 0; i < pts.length - 1; i++) {
+            const pA = pts[i]!;
+            const pB = pts[i + 1]!;
+            if (Math.abs(pA.y - pB.y) >= 0.5) continue;
+            const segY = (pA.y + pB.y) / 2;
+            const segX1 = Math.min(pA.x, pB.x);
+            const segX2 = Math.max(pA.x, pB.x);
+            if (
+              segX2 > o.x - 1 &&
+              segX1 < o.x + o.w + 1 &&
+              segY > obsBot + 0.5 &&
+              segY < obsBot + southWallMargin - 0.5
+            ) {
+              constrainedSouth = true;
+              break;
+            }
+          }
+          if (constrainedSouth) break;
+        }
+        if (!constrainedSouth) effSouthMargin = southWallMargin;
+      }
+      segs.push(makeFixedWall(o.x - 1, o.x + o.w + 1, o.y + o.h + effSouthMargin));
     } else {
       segs.push(makeFixedWall(o.y - 1, o.y + o.h + 1, o.x - wallMargin));
       segs.push(makeFixedWall(o.y - 1, o.y + o.h + 1, o.x + o.w + wallMargin));
@@ -775,14 +807,16 @@ function buildAxisSegments(
       if (!fixed && i === 1 && c?.srcAngleDeg !== undefined) {
         const sign = angleToAxisSign(c.srcAngleDeg, isHoriz);
         const anchor = isHoriz ? pts[0]!.y : pts[0]!.x;
-        if (sign > 0) loLimit = Math.max(loLimit, anchor + minStubPx);
-        else if (sign < 0) hiLimit = Math.min(hiLimit, anchor - minStubPx);
+        const reqStub = isHoriz && sign > 0 ? southMinStubPx : minStubPx;
+        if (sign > 0) loLimit = Math.max(loLimit, anchor + reqStub);
+        else if (sign < 0) hiLimit = Math.min(hiLimit, anchor - reqStub);
       }
       if (!fixed && i === pts.length - 3 && c?.dstAngleDeg !== undefined) {
         const sign = angleToAxisSign(c.dstAngleDeg, isHoriz);
         const anchor = isHoriz ? pts[pts.length - 1]!.y : pts[pts.length - 1]!.x;
-        if (sign > 0) loLimit = Math.max(loLimit, anchor + minStubPx);
-        else if (sign < 0) hiLimit = Math.min(hiLimit, anchor - minStubPx);
+        const reqStub = isHoriz && sign > 0 ? southMinStubPx : minStubPx;
+        if (sign > 0) loLimit = Math.max(loLimit, anchor + reqStub);
+        else if (sign < 0) hiLimit = Math.min(hiLimit, anchor - reqStub);
       }
 
       if (!fixed && loLimit > hiLimit) {
@@ -1230,14 +1264,26 @@ export function blockEqualSpaceRoutes(
 
   const smallGap = options.smallGap ?? 12;
   const wallMargin = options.wallMargin ?? 2;
+  const southWallMargin = options.southWallMargin ?? wallMargin;
   const minStubPx = options.minStubPx ?? 6;
+  const southMinStubPx = options.southMinStubPx ?? minStubPx;
   const maxIterations = options.maxIterations ?? 3;
   const crossingClearance = options.crossingClearance ?? 13;
   const constraints = options.routeConstraints;
   const validateRoute = options.validateRoute;
 
   const runAxis = (isHoriz: boolean, allowSwitch: boolean): boolean => {
-    const segs = buildAxisSegments(routes, obstacles, isHoriz, wallMargin, minStubPx, smallGap, constraints);
+    const segs = buildAxisSegments(
+      routes,
+      obstacles,
+      isHoriz,
+      wallMargin,
+      southWallMargin,
+      minStubPx,
+      southMinStubPx,
+      smallGap,
+      constraints,
+    );
     if (segs.length <= 2) return false;
     const solver = new AxisBlockSolver(segs, smallGap);
 

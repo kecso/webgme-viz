@@ -256,12 +256,29 @@ export class GmeTreeElement<
           color: #ffffff;
         }
         .tr-twist {
-          width: 14px;
-          text-align: center;
-          font-size: 10px;
-          color: #64748b;
+          width: 20px;
+          height: 20px;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          font-size: 15px;
+          line-height: 1;
+          border-radius: 3px;
           flex-shrink: 0;
+        }
+        .tr-twist.is-composite {
+          color: #1e293b;
+          font-weight: 700;
           cursor: pointer;
+        }
+        .tr-twist.is-composite:hover {
+          background: #e2e8f0;
+          color: #0f172a;
+        }
+        .tr-twist.is-leaf {
+          font-size: 11px;
+          color: #94a3b8;
+          cursor: default;
         }
         .tr-label-wrap {
           flex: 1;
@@ -963,9 +980,10 @@ export class GmeTreeElement<
       el.draggable = canDrag;
 
       const twist = document.createElement('span');
-      twist.className = 'tr-twist';
       if (row.hasChildren) {
+        twist.className = 'tr-twist is-composite';
         twist.textContent = row.expanded ? '▾' : '▸';
+        twist.title = row.expanded ? 'Collapse composite node' : 'Expand composite node';
         twist.addEventListener('click', (ev) => {
           ev.stopPropagation();
           if (this.expandedIds.has(row.node.id)) this.expandedIds.delete(row.node.id);
@@ -973,7 +991,9 @@ export class GmeTreeElement<
           this.renderTree(treeEl, confirmBtn);
         });
       } else {
+        twist.className = 'tr-twist is-leaf';
         twist.textContent = row.node.icon ?? '•';
+        twist.title = 'Leaf element';
       }
 
       const labelWrap = document.createElement('span');
