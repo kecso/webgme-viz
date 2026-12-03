@@ -996,19 +996,28 @@ export class GmeTreeElement<
         twist.title = 'Leaf element';
       }
 
+      const fullLabel = row.node.subtitle
+        ? `${row.node.label} ${row.node.subtitle}`
+        : row.node.label;
+      const rowTitle = row.node.disabledReason
+        ? `${fullLabel} — ${row.node.disabledReason}`
+        : fullLabel;
+      el.title = rowTitle;
+
       const labelWrap = document.createElement('span');
       labelWrap.className = 'tr-label-wrap';
 
       const nameEl = document.createElement('span');
       nameEl.className = 'tr-name';
       nameEl.textContent = row.node.label;
-      nameEl.title = row.node.disabledReason ?? (row.node.id || 'ROOT');
+      nameEl.title = rowTitle;
       labelWrap.appendChild(nameEl);
 
       if (row.node.subtitle) {
         const subEl = document.createElement('span');
         subEl.className = 'tr-subtitle';
         subEl.textContent = row.node.subtitle;
+        subEl.title = rowTitle;
         labelWrap.appendChild(subEl);
       }
 

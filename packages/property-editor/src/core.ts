@@ -437,10 +437,28 @@ export function inspectNodeProperties(
       const valueType = resolveAttributeValueType(meta0, vals[0]);
       const diff = diffActive && singleNode ? toPropertyDiffMeta(singleNode.getAttributeDiff?.(attrName)) : undefined;
 
+      const attrSections = options.attributeSections;
+      let subGroup: string | undefined;
+      if (attrSections && attrSections.length > 0) {
+        const matched = attrSections.find(
+          (sec) =>
+            (sec.keys && sec.keys.includes(attrName)) ||
+            sec.match?.({
+              name: attrName,
+              isInherited: !anyOwn,
+              value: isCommon ? vals[0] : undefined,
+              node: nodes[0]!,
+            }),
+        );
+        subGroup = matched?.title ?? 'Other';
+        if (hiddenSubGroups.has(subGroup)) continue;
+      }
+
       groups.attributes.push({
         key: `attributes.${attrName}`,
         name: attrName,
         group: 'attributes',
+        ...(subGroup ? { subGroup } : {}),
         value: isCommon ? vals[0] : undefined,
         valueType,
         isCommon,
@@ -455,6 +473,19 @@ export function inspectNodeProperties(
         multilineType: typeof meta0?.['multilineType'] === 'string' ? meta0['multilineType'] : undefined,
         isPassword: meta0?.['isPassword'] === true,
         ...(diff ? { diff } : {}),
+      });
+    }
+
+    if (options.attributeSections && options.attributeSections.length > 0) {
+      const orderMap = new Map<string, number>();
+      options.attributeSections.forEach((sec, idx) => orderMap.set(sec.title, idx));
+      groups.attributes.sort((a, b) => {
+        const ia = a.subGroup !== undefined ? (orderMap.get(a.subGroup) ?? 999) : 999;
+        const ib = b.subGroup !== undefined ? (orderMap.get(b.subGroup) ?? 999) : 999;
+        if (ia !== ib) return ia - ib;
+        if (a.name === 'name') return -1;
+        if (b.name === 'name') return 1;
+        return a.name.localeCompare(b.name);
       });
     }
   }

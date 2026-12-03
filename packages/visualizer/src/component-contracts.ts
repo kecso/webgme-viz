@@ -40,6 +40,19 @@ export interface PropertyPointerPickerConfig {
   readonly showHiddenInternals?: boolean;
 }
 
+export interface PropertyAttributeSectionRule {
+  readonly title: string;
+  /** Explicit attribute names assigned to this section. */
+  readonly keys?: readonly string[];
+  /** Optional predicate classifying attributes dynamically (e.g. own vs inherited vs technical). */
+  readonly match?: (info: {
+    readonly name: string;
+    readonly isInherited: boolean;
+    readonly value: unknown;
+    readonly node: import('./gme-client.js').GmeNodeLike;
+  }) => boolean;
+}
+
 export interface PropertyEditorConfig {
   /** Include attributes marked `hidden: true` in their meta schema (default `false`) */
   readonly showHidden?: boolean;
@@ -59,6 +72,11 @@ export interface PropertyEditorConfig {
   readonly hiddenSetPrefixes?: readonly string[];
   /** Raw-debug override revealing pointers/sets otherwise matched by prefix filters (default `false`). */
   readonly showHiddenInternals?: boolean;
+  /**
+   * Optional ordered section classifiers for the `Attributes` tab. Each attribute
+   * is placed into the first matching section (`subGroup`) and sorted by section order.
+   */
+  readonly attributeSections?: readonly PropertyAttributeSectionRule[];
   /**
    * Allow setting/clearing the `'base'` pointer from the Property Editor (default `false`).
    * By default, `'base'` is visualized only and cannot be changed via pointer target selection.

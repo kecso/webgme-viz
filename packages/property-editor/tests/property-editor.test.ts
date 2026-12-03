@@ -287,6 +287,19 @@ describe('@webgme-viz/visualizer: Property Editor Core (Attributes, Pointers, Me
     expect(multi.groups.preferences.find((p) => p.name === 'color')?.isCommon).toBe(false);
     expect(multi.groups.meta.find((m) => m.name === 'isAbstract')?.isCommon).toBe(true);
     expect(multi.groups.pointers.find((p) => p.name === 'ref')?.isCommon).toBe(false);
+
+    // Custom ordered attributeSections grouping (e.g. Model vs Inherited vs Technical)
+    const sectioned = inspectNodeProperties(client, ['/a'], {
+      attributeSections: [
+        { title: 'Technical', keys: ['code'] },
+        { title: 'Own Model', match: ({ isInherited }) => !isInherited },
+        { title: 'Inherited', match: ({ isInherited }) => isInherited },
+      ],
+    });
+    expect(sectioned.groups.attributes[0]?.name).toBe('code');
+    expect(sectioned.groups.attributes[0]?.subGroup).toBe('Technical');
+    expect(sectioned.groups.attributes.find((a) => a.name === 'name')?.subGroup).toBe('Own Model');
+    expect(sectioned.groups.attributes.find((a) => a.name === 'count')?.subGroup).toBe('Inherited');
   });
 
   it('validates, applies, and resets property values across all groups and exposes createPropertiesAction', async () => {
