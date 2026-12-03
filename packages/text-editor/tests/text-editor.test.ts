@@ -271,6 +271,9 @@ describe('@webgme-viz/text-editor: spans, providers, Monaco adapter & Workspace 
     let contentCb: (() => void) | null = null;
     let cursorCb: ((ev: { position: { lineNumber: number; column: number } }) => void) | null =
       null;
+    let mouseMoveCb: ((ev: unknown) => void) | null = null;
+    let mouseLeaveCb: (() => void) | null = null;
+    const hoverEvents: unknown[] = [];
     const optionsLog: Record<string, unknown>[] = [];
     const decorationLog: MonacoModelDeltaDecoration[][] = [];
     const markersLog: Array<{ owner: string; count: number; messages: string[] }> = [];
@@ -305,6 +308,14 @@ describe('@webgme-viz/text-editor: spans, providers, Monaco adapter & Workspace 
         cursorCb = cb;
         return { dispose: vi.fn() };
       },
+      onMouseMove: (cb) => {
+        mouseMoveCb = cb;
+        return { dispose: vi.fn() };
+      },
+      onMouseLeave: (cb) => {
+        mouseLeaveCb = cb;
+        return { dispose: vi.fn() };
+      },
       dispose: vi.fn(),
     };
 
@@ -331,10 +342,11 @@ describe('@webgme-viz/text-editor: spans, providers, Monaco adapter & Workspace 
       fontSize: 14,
       minimap: true,
       overflowWidgetsDomNode: overflowNode,
+      onDiagnosticHover: (info) => hoverEvents.push(info),
     });
     expect(createdOptions[0]?.['fixedOverflowWidgets']).toBe(true);
     expect(createdOptions[0]?.['overflowWidgetsDomNode']).toBe(overflowNode);
-    expect((createdOptions[0]?.['hover'] as Record<string, unknown>)?.['enabled']).toBe(true);
+    expect((createdOptions[0]?.['hover'] as Record<string, unknown>)?.['enabled']).toBe('on');
 
     const cslProvider: ITextDocumentProvider = {
       id: 'sysml-slice',
@@ -402,6 +414,16 @@ describe('@webgme-viz/text-editor: spans, providers, Monaco adapter & Workspace 
     expect(revealed).toHaveLength(2);
     expect(cursorPosLog.at(-1)).toEqual({ lineNumber: 3, column: 5 });
     expect(mockEditor.focus).toHaveBeenCalled();
+
+    // Mouse move over diagnostic decoration line emits onDiagnosticHover; mouse leave clears it
+    mouseMoveCb?.({
+      event: { browserEvent: { clientX: 200, clientY: 320 } },
+      target: { position: { lineNumber: 3, column: 10 } },
+    });
+    const lastHover = hoverEvents.at(-1) as { decorations?: Array<{ hoverMessage?: string }> } | null;
+    expect(lastHover?.decorations?.[0]?.hoverMessage).toBe('Concurrent redefinition conflict');
+    mouseLeaveCb?.();
+    expect(hoverEvents.at(-1)).toBeNull();
 
     // Custom dummy backend listener cleanup check
     const unsubDummy: TextEditorBackendAdapter = adapter;

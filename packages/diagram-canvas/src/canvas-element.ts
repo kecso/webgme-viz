@@ -830,6 +830,10 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
     win.print();
   }
 
+  private isConnectAllowed(): boolean {
+    return !this.engine?.readOnly && this.visualizer?.getFlavor().capabilities.allowConnect !== false;
+  }
+
   private getScreenPoint(ev: { clientX: number; clientY: number }): Point {
     const rect = this.svg.getBoundingClientRect();
     return { x: ev.clientX - rect.left, y: ev.clientY - rect.top };
@@ -1049,7 +1053,7 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
       // Render explicit ports OR transient WebGME whole-side connection areas for portless boxes
       entry.portsContainer.replaceChildren();
       if (node.ports.length === 0) {
-        if (!this.engine.readOnly) {
+        if (this.isConnectAllowed()) {
           const sides: Array<{ x1: number; y1: number; x2: number; y2: number; mx: number; my: number }> = [
             { x1: 6, y1: 0, x2: boxW - 6, y2: 0, mx: boxW / 2, my: 0 },
             { x1: 6, y1: boxH, x2: boxW - 6, y2: boxH, mx: boxW / 2, my: boxH },
@@ -1802,7 +1806,7 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
 
       // 2a. Explicit port click -> start meta-aware port connection draft
       const portEl = targetEl?.closest('[data-port-id]');
-      if (portEl && !this.engine.readOnly) {
+      if (portEl && this.isConnectAllowed()) {
         const nodeId = portEl.getAttribute('data-node-id')!;
         const portId = portEl.getAttribute('data-port-id')!;
         if (this.visualizer) {
@@ -1817,7 +1821,7 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
 
       // 2b. Portless whole-side connection area / transient handle -> start node-level connection draft
       const connectEl = targetEl?.closest('[data-connect-node-id]');
-      if (connectEl && !this.engine.readOnly) {
+      if (connectEl && this.isConnectAllowed()) {
         const nodeId = connectEl.getAttribute('data-connect-node-id')!;
         if (this.visualizer) {
           this.visualizer.startConnectionFrom({ nodeId }, worldPt);

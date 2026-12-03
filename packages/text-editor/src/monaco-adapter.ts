@@ -39,6 +39,28 @@ export interface MonacoModelLike {
   setValue(val: string): void;
 }
 
+export interface MonacoMouseEventLike {
+  readonly event?: {
+    readonly browserEvent?: {
+      readonly clientX?: number;
+      readonly clientY?: number;
+    };
+  };
+  readonly target?: {
+    readonly position?: {
+      readonly lineNumber: number;
+      readonly column: number;
+    } | null;
+    readonly range?: MonacoRangeLike | null;
+  };
+}
+
+export interface DiagnosticHoverEvent {
+  readonly decorations: readonly TextDecorationItem[];
+  readonly clientX: number;
+  readonly clientY: number;
+}
+
 export interface MonacoCodeEditorLike {
   getValue(): string;
   setValue(val: string): void;
@@ -48,10 +70,13 @@ export interface MonacoCodeEditorLike {
   revealRangeInCenter(range: MonacoRangeLike): void;
   setPosition(pos: { lineNumber: number; column: number }): void;
   focus?(): void;
+  getTargetAtClientPoint?(clientX: number, clientY: number): MonacoMouseEventLike['target'] | null;
   onDidChangeModelContent(cb: () => void): { dispose(): void };
   onDidChangeCursorPosition(
     cb: (ev: { position: { lineNumber: number; column: number } }) => void,
   ): { dispose(): void };
+  onMouseMove?(cb: (ev: MonacoMouseEventLike) => void): { dispose(): void };
+  onMouseLeave?(cb: () => void): { dispose(): void };
   dispose(): void;
 }
 
@@ -83,6 +108,8 @@ export interface MonacoAdapterOptions {
   readonly cssText?: string;
   /** Optional Shadow DOM host container for fixedOverflowWidgets (prevents clipping hovers). */
   readonly overflowWidgetsDomNode?: HTMLElement;
+  /** Optional callback fired when hovering over diagnostic markers in Monaco. */
+  readonly onDiagnosticHover?: (info: DiagnosticHoverEvent | null) => void;
 }
 
 function clampRange(span: {
@@ -119,7 +146,7 @@ export function createMonacoTextEditorAdapter(
     glyphMargin: true,
     fixedOverflowWidgets: true,
     ...(options.overflowWidgetsDomNode ? { overflowWidgetsDomNode: options.overflowWidgetsDomNode } : {}),
-    hover: { enabled: true, delay: 180, sticky: true },
+    hover: { enabled: 'on', delay: 180, sticky: true },
     minimap: { enabled: options.minimap ?? false },
   });
 
@@ -127,6 +154,7 @@ export function createMonacoTextEditorAdapter(
   let readOnlyDecorationIds: string[] = [];
   let revealDecorationIds: string[] = [];
   let readOnlyRanges: readonly TextLineRange[] = [];
+  let latestDecorations: readonly TextDecorationItem[] = [];
   let contentListener: ((text: string) => void) | null = null;
   let cursorListener: ((pos: TextPosition) => void) | null = null;
   let lastValidText = '';
@@ -143,6 +171,78 @@ export function createMonacoTextEditorAdapter(
     }
     cursorListener?.(pos);
   });
+
+  const matchDecorationsAt = (line: number, col: number): TextDecorationItem[] => {
+    return latestDecorations.filter((d) => {
+      if (
+        d.severity !== 'error' &&
+        d.severity !== 'conflicted' &&
+        d.severity !== 'warning' &&
+        d.severity !== 'info'
+      ) {
+        return false;
+      }
+      const r = clampRange(d);
+      if (line < r.startLineNumber || line > r.endLineNumber) return false;
+      if (line === r.startLineNumber && col + 1 < r.startColumn) return false;
+      if (line === r.endLineNumber && col - 1 > r.endColumn) return false;
+      return true;
+    });
+  };
+
+  const handleHoverAtPosition = (
+    pos: { readonly lineNumber: number; readonly column: number } | null | undefined,
+    clientX: number,
+    clientY: number,
+  ) => {
+    if (!options.onDiagnosticHover) return;
+    if (!pos) {
+      options.onDiagnosticHover(null);
+      return;
+    }
+    const matches = matchDecorationsAt(pos.lineNumber, pos.column);
+    if (matches.length === 0) {
+      options.onDiagnosticHover(null);
+      return;
+    }
+    options.onDiagnosticHover({
+      decorations: matches,
+      clientX,
+      clientY,
+    });
+  };
+
+  const mouseMoveSub = editor.onMouseMove?.((ev) => {
+    handleHoverAtPosition(
+      ev?.target?.position,
+      ev.event?.browserEvent?.clientX ?? 0,
+      ev.event?.browserEvent?.clientY ?? 0,
+    );
+  });
+
+  const mouseLeaveSub = editor.onMouseLeave?.(() => {
+    options.onDiagnosticHover?.(null);
+  });
+
+  // Prevent Shadow DOM mousemove retargeting at document level from tricking
+  // Monaco's MouseHandler._mouseLeaveMonitor into firing _onMouseLeave on hover.
+  const domMouseMove = (rawEv: Event) => {
+    const ev = rawEv as MouseEvent;
+    if ((ev.buttons ?? 0) === 0) {
+      ev.stopPropagation();
+    }
+    if (options.onDiagnosticHover && typeof editor.getTargetAtClientPoint === 'function') {
+      const target = editor.getTargetAtClientPoint(ev.clientX, ev.clientY);
+      handleHoverAtPosition(target?.position, ev.clientX, ev.clientY);
+    }
+  };
+  const domMouseLeave = () => {
+    options.onDiagnosticHover?.(null);
+  };
+  if (typeof container?.addEventListener === 'function') {
+    container.addEventListener('mousemove', domMouseMove);
+    container.addEventListener('mouseleave', domMouseLeave);
+  }
 
   return {
     setValue(text: string): void {
@@ -163,6 +263,10 @@ export function createMonacoTextEditorAdapter(
       editor.updateOptions({ readOnly });
     },
     setDecorations(decorations: readonly TextDecorationItem[]): void {
+      latestDecorations = [...decorations];
+      if (decorations.length === 0) {
+        options.onDiagnosticHover?.(null);
+      }
       const next: MonacoModelDeltaDecoration[] = decorations.map((d) => ({
         range: clampRange(d),
         options: {
@@ -278,6 +382,13 @@ export function createMonacoTextEditorAdapter(
       };
     },
     dispose(): void {
+      options.onDiagnosticHover?.(null);
+      if (typeof container?.removeEventListener === 'function') {
+        container.removeEventListener('mousemove', domMouseMove);
+        container.removeEventListener('mouseleave', domMouseLeave);
+      }
+      mouseMoveSub?.dispose();
+      mouseLeaveSub?.dispose();
       contentSub.dispose();
       cursorSub.dispose();
       editor.dispose();

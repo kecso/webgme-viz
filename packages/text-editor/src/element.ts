@@ -11,10 +11,15 @@ import {
 } from './core.js';
 import {
   createMonacoTextEditorAdapter,
+  type DiagnosticHoverEvent,
   type MonacoAdapterOptions,
   type MonacoLike,
 } from './monaco-adapter.js';
-import type { ITextDocumentProvider, TextEditorBackendAdapter } from './types.js';
+import type {
+  ITextDocumentProvider,
+  TextDecorationItem,
+  TextEditorBackendAdapter,
+} from './types.js';
 
 const BaseHTMLElement = (
   typeof HTMLElement !== 'undefined' ? HTMLElement : class {}
@@ -56,6 +61,7 @@ export class GmeTextEditorElement extends BaseHTMLElement {
   private revertBtn!: HTMLButtonElement;
   private monacoHostEl!: HTMLElement;
   private overflowHostEl!: HTMLElement;
+  private diagTooltipEl!: HTMLElement;
   private fallbackWrapEl!: HTMLElement;
   private gutterEl!: HTMLElement;
   private textareaEl!: HTMLTextAreaElement;
@@ -76,6 +82,14 @@ export class GmeTextEditorElement extends BaseHTMLElement {
           color: #0f172a;
           height: 100%;
           min-height: 200px;
+          --vscode-editorHoverWidget-background: #ffffff;
+          --vscode-editorHoverWidget-foreground: #0f172a;
+          --vscode-editorHoverWidget-border: #cbd5e1;
+          --vscode-editorHoverWidget-statusBarBackground: #f8fafc;
+          --vscode-cornerRadius-large: 6px;
+          --vscode-shadow-lg: 0 8px 24px rgba(15, 23, 42, 0.18);
+          --vscode-textLink-foreground: #2563eb;
+          --vscode-textLink-activeForeground: #1d4ed8;
         }
         .te-header {
           display: flex;
@@ -132,6 +146,39 @@ export class GmeTextEditorElement extends BaseHTMLElement {
         .te-monaco-overflow .monaco-editor-hover {
           pointer-events: auto;
         }
+        .te-diag-tooltip {
+          position: fixed;
+          z-index: 95;
+          max-width: min(440px, 85vw);
+          background: #ffffff;
+          color: #0f172a;
+          border: 1px solid #cbd5e1;
+          border-radius: 6px;
+          box-shadow: 0 10px 28px rgba(15, 23, 42, 0.22);
+          padding: 7px 10px;
+          font-family: var(--gme-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
+          font-size: 12px;
+          line-height: 1.4;
+          pointer-events: none;
+          display: flex;
+          flex-direction: column;
+          gap: 5px;
+        }
+        .te-diag-tooltip[hidden] { display: none; }
+        .te-diag-tt-row { display: flex; align-items: flex-start; gap: 6px; }
+        .te-diag-tt-sev {
+          font-size: 10px;
+          font-weight: 700;
+          text-transform: uppercase;
+          padding: 1px 5px;
+          border-radius: 3px;
+          flex-shrink: 0;
+          margin-top: 1px;
+        }
+        .te-diag-tt-sev.error, .te-diag-tt-sev.conflicted { background: #fee2e2; color: #991b1b; }
+        .te-diag-tt-sev.warning { background: #fef3c7; color: #92400e; }
+        .te-diag-tt-sev.info { background: #dbeafe; color: #1e40af; }
+        .te-diag-tt-msg { white-space: pre-wrap; word-break: break-word; }
         .gme-text-reveal-line { background: rgba(59, 130, 246, 0.14); }
         .gme-text-dec-conflicted, .gme-text-dec-error { background: rgba(220, 38, 38, 0.10); }
         .gme-text-dec-warning { background: rgba(217, 119, 6, 0.10); }
@@ -201,6 +248,7 @@ export class GmeTextEditorElement extends BaseHTMLElement {
       <div class="te-body">
         <div class="te-monaco-host"></div>
         <div class="te-monaco-overflow monaco-editor"></div>
+        <div class="te-diag-tooltip" hidden></div>
         <div class="te-fallback">
           <div class="te-gutter"></div>
           <textarea class="te-input" spellcheck="false"></textarea>
@@ -214,6 +262,7 @@ export class GmeTextEditorElement extends BaseHTMLElement {
     this.saveBtn = this.shadow.querySelector('.te-save')!;
     this.monacoHostEl = this.shadow.querySelector('.te-monaco-host')!;
     this.overflowHostEl = this.shadow.querySelector('.te-monaco-overflow')!;
+    this.diagTooltipEl = this.shadow.querySelector('.te-diag-tooltip')!;
     this.fallbackWrapEl = this.shadow.querySelector('.te-fallback')!;
     this.gutterEl = this.shadow.querySelector('.te-gutter')!;
     this.textareaEl = this.shadow.querySelector('.te-input')!;
@@ -306,6 +355,50 @@ export class GmeTextEditorElement extends BaseHTMLElement {
     }
   }
 
+  private renderDiagnosticTooltip(info: DiagnosticHoverEvent | null): void {
+    if (!info || info.decorations.length === 0) {
+      this.diagTooltipEl.hidden = true;
+      this.diagTooltipEl.replaceChildren();
+      return;
+    }
+    const nativeHover = this.shadow.querySelector('.monaco-hover:not(.hidden)') as HTMLElement | null;
+    if (nativeHover && nativeHover.textContent?.trim()) {
+      const rect = nativeHover.getBoundingClientRect();
+      if (rect.width > 10 && rect.height > 10) {
+        this.diagTooltipEl.hidden = true;
+        return;
+      }
+    }
+
+    this.diagTooltipEl.replaceChildren();
+    for (const d of info.decorations.slice(0, 4)) {
+      const row = document.createElement('div');
+      row.className = 'te-diag-tt-row';
+      const sev = document.createElement('span');
+      sev.className = `te-diag-tt-sev ${d.severity}`;
+      sev.textContent =
+        d.severity === 'error' || d.severity === 'conflicted'
+          ? 'ERR'
+          : d.severity === 'info'
+            ? 'INFO'
+            : 'WARN';
+      const msg = document.createElement('span');
+      msg.className = 'te-diag-tt-msg';
+      msg.textContent = (d as TextDecorationItem).hoverMessage ?? `${d.severity}: ${d.id}`;
+      row.append(sev, msg);
+      this.diagTooltipEl.appendChild(row);
+    }
+
+    this.diagTooltipEl.hidden = false;
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1200;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+    const left = Math.max(8, Math.min(vw - 456, (info.clientX || 24) + 10));
+    const preferTop = (info.clientY || 120) - 56;
+    const top = preferTop >= 12 ? preferTop : Math.min(vh - 80, (info.clientY || 120) + 18);
+    this.diagTooltipEl.style.left = `${left}px`;
+    this.diagTooltipEl.style.top = `${top}px`;
+  }
+
   useMonaco(monaco: MonacoLike, options?: MonacoAdapterOptions): void {
     this.pendingMonaco = { monaco, options };
     this.fallbackWrapEl.style.display = 'none';
@@ -314,8 +407,10 @@ export class GmeTextEditorElement extends BaseHTMLElement {
     if (this.controller) {
       this.monacoHostEl.replaceChildren();
       this.overflowHostEl.replaceChildren();
+      this.renderDiagnosticTooltip(null);
       const adapter = createMonacoTextEditorAdapter(monaco, this.monacoHostEl, {
         overflowWidgetsDomNode: this.overflowHostEl,
+        onDiagnosticHover: (info) => this.renderDiagnosticTooltip(info),
         ...options,
       });
       this.customBackend = adapter;

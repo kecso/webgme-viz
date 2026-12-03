@@ -132,6 +132,8 @@ export interface INodeScope {
 
 export interface FlavorCapabilities {
   allowRotation: boolean;
+  /** Whether interactive node/port connection drawing is enabled on the diagram canvas (default `true`). */
+  allowConnect?: boolean;
   connectToConnection: boolean;
   allowDragCopy: boolean;
   editableTabs: boolean;
