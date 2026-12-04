@@ -128,6 +128,8 @@ export interface MonacoAdapterOptions {
   readonly onDiagnosticHover?: (info: DiagnosticHoverEvent | null) => void;
   /** Optional context-menu actions registered via `editor.addAction`. */
   readonly contextMenuActions?: readonly MonacoContextMenuAction[];
+  /** Optional diagnostic source label shown in Monaco markers (defaults to `'webgme-viz'`). */
+  readonly diagnosticSource?: string;
 }
 
 function clampRange(span: {
@@ -351,7 +353,7 @@ export function createMonacoTextEditorAdapter(
               ...range,
               message: d.hoverMessage ?? `${d.severity}: ${d.id}`,
               severity: sevMap[d.severity],
-              source: 'sylvii',
+              source: options.diagnosticSource ?? 'webgme-viz',
             });
           }
         }

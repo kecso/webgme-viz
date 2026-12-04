@@ -25,7 +25,7 @@ export interface ToolbarOption {
  * (or setting `brand: false` to hide it).
  */
 export interface ToolbarBrandConfig {
-  /** Image URL (e.g. `"/sylvii-logo.svg"`) rendered as an `<img>` inside the brand slot. */
+  /** Image URL (e.g. `"/brand-logo.svg"`) rendered as an `<img>` inside the brand slot. */
   readonly logoUrl?: string;
   /** Inline SVG markup rendered inside the brand slot when `logoUrl` is not set. */
   readonly logoSvg?: string;

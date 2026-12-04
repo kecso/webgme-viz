@@ -12,7 +12,7 @@ Site builders can pick and choose only the packages they need—with **zero hard
 | Package | Custom Element | Wiring / Context | Modes |
 | --- | --- | --- | --- |
 | `@webgme-viz/app` | `<gme-app>` | W3C `context-request` provider (`GmeWorkspaceStore`), `createStaticClientConnector()`, `createWebGmeBrowserConnector()` | Transparent `display: contents` host (multi-app safe) |
-| `@webgme-viz/diagram-canvas` | `<gme-diagram-canvas>` | Auto-wires to `<gme-app>`, or imperative `attachVisualizer()` / `registerModalHandler()` | Inplace SVG editor (multi-instance safe) |
+| `@webgme-viz/diagram-canvas` | `<gme-diagram-canvas>` | Auto-wires to `<gme-app>`, or imperative `attachVisualizer()` / `registerModalHandler()` | Inplace SVG editor (multi-instance safe; `SceneEdge.tooltip`, `ScenePort.hideLabel`/`tooltip`) |
 | `@webgme-viz/property-editor` | `<gme-property-editor>` | Auto-wires to `<gme-app>`, or imperative `wirePropertyEditor()` (embeds `<gme-tree flavor="pointer-target">` for pointer target selection) | `panel` \| `popup` |
 | `@webgme-viz/part-browser` | `<gme-part-browser>` | Auto-wires to `<gme-app>`, or imperative `wirePartBrowser()` | `panel` \| `popup` |
 | `@webgme-viz/tree` | `<gme-tree>`, `<gme-inheritance-browser>` | Auto-wires to `<gme-app>` (incl. flavor toolbar button), or imperative `wireTree()` | `panel` \| `popup` |
@@ -21,6 +21,7 @@ Site builders can pick and choose only the packages they need—with **zero hard
 | `@webgme-viz/library-manager` | `<gme-library-manager>` | Auto-wires to `<gme-app>` (workspace client, read-only follow, `Libraries (n)` toolbar button), or imperative `wireLibraryManager()` | `panel` \| `popup` |
 | `@webgme-viz/project-manager` | `<gme-project-manager>` | Auto-wires to `<gme-app>` (workspace client, session sync, `project · branch` toolbar button), or imperative `wireProjectManager()` | `panel` \| `popup` |
 | `@webgme-viz/plugin-runner` | `<gme-plugin-runner>` | Auto-wires to `<gme-app>` (toolbar button + validPlugins manager), or imperative `wirePluginRunner()` | `panel` \| `popup` |
+| `@webgme-viz/text-editor` | `<gme-text-editor>` | Auto-wires to `<gme-app>` (`auto-wire="false"` opts out), or imperative `setClient()` / `useMonaco()` | Hybrid Monaco + fallback textarea |
 
 ---
 
@@ -100,7 +101,7 @@ const props = wirePropertyEditor({
 The successor of classic WebGME's PartBrowser (renamed from the earlier "Create Widget": it is no longer only about creating elements, it is the place parts are browsed, dragged and, in the MetaEditor, shown or derived). It resolves the parts that may be created in the active container, draws each one with its **SVG rendering**, and lets you click, press Enter or drag a part onto the canvas.
 
 - **Parts of the container**: the meta types the real client reports as valid children, **including the types derived from the rule targets** (`getValidChildrenTypesDetailed`, narrowed to the active aspect tab when it is a real aspect). Types whose multiplicity limit is reached are listed but disabled, with the reason as tooltip. Fallbacks are `getValidChildrenTypes()`, `getOwnJsonMeta().children` and `getAllMetaNodes()`, or a custom `resolveItems`.
-- **SVG previews (default on)**: every part is drawn like one of its instances would be on the canvas, scaled into a thumbnail: its own `SVGIcon` (inline SVG, `preset:` id or asset URL), color / border color / text color, abstract and connection styling, falling back to the default model box. Unused fixed port slots of custom shapes are hidden. Server SVG assets load in the background and the list updates when they arrive. Two layouts, **list** (preview and name per row) and **grid** (tiles), switched with the buttons in the header.
+- **SVG previews (default on, opt-out via `showPreviews: false`)**: every part is drawn like one of its instances would be on the canvas, scaled into a thumbnail: its own `SVGIcon` (inline SVG, `preset:` id or asset URL), color / border color / text color, abstract and connection styling, falling back to the default model box. Unused fixed port slots of custom shapes are hidden. Server SVG assets load in the background and the list updates when they arrive. Two layouts, **list** (preview and name per row) and **grid** (tiles), switched with the buttons in the header. Set `config.showPreviews: false` to omit SVG thumbnails and preview cache warming when only categorized text items are desired.
 - **Cached & pre-warmed after project load (`PartPreviewCache`)**: because WebGME loads all META nodes upfront (`client.getAllMetaNodes()`), `<gme-part-browser>` eagerly pre-warms its LRU SVG preview cache as soon as a project/branch/commit loads (even in closed `popup` mode) and clones cached `<svg>` DOM templates on subsequent renders (typing, library filtering, list/grid toggle, container switches, or canvas edits). Entries are keyed per `(resolver, size, partId)` with a visual signature so META edits, async URL SVG loads (`onShapeLoaded`), and project/branch switches invalidate automatically, while Split View editors with different shape resolvers stay hot side-by-side. Disable via `cachePreviews: false`, share one cache via `config.previewCache`, or call `warmPreviews()` / `invalidatePreviews(id?)` explicitly.
 - **Extensible for META node structures & prototype ports (`PartPreviewStructure`)**: ports and nested prototype structures are omitted by default, but flavors or integrators can opt in via `config.resolveStructure(item, node, client)` (or `item.structure`) to supply prototype `ports` (solved through `resolveShapeAndPorts`), nested `children` (exposed via `ctx.children()` to Tier 1/2/3 SVG templates), extra `data`, or an explicit `cacheKey`.
 - **Same shapes as the editor**: the ModelEditor flavor hands its shape resolver to the part browser (`createModelEditorFlavor().partBrowser.shapeResolver`), so DSML presets and asset providers apply to the previews too. Without one, the stock model resolver is used. The MetaEditor flavor keeps the stock resolver on purpose: parts are what gets instantiated, not the UML cards of the metamodel view.
@@ -131,6 +132,7 @@ const partBrowser = wirePartBrowser({
   2. **`inheritance-browser`** (`createInheritanceBrowserFlavor()`, also available as `<gme-inheritance-browser>`): WebGME inheritance hierarchy (`getBaseId` & `getInstancePaths`), showing FCO → META concepts → subtypes → instances with `META` / `Abstract` / `Lib` badges, containment location subtitles, and `metaOnly` / `hideConnections` / `hideLibraries` / `rootId` filters.
   3. **`pointer-target`** (`createPointerTargetFlavor()`): Containment tree tailored for picking valid WebGME pointer targets (embedded inside `<gme-property-editor>`). Validates targets via `isValidTargetOf` / `getValidPointerTarget` / `getJsonMeta().pointers`, highlights the current target, keeps non-selectable ancestor containers navigable, and prunes dead branches by default (`showInvalidNodes: false`).
   4. **Custom Flavors**: Pass any custom `TreeFlavor` object to `treeEl.flavor = myFlavor` or `wireTree({ flavor: myFlavor })`.
+- **Programmatic Highlighting & Context Menus**: Call `treeEl.highlightNodeIds(nodeIds, { expand, scrollToFirst })` (and `treeEl.clearHighlights()`) to spotlight rows matching either `node.id` or `node.meta.gmeNodeId` and expand ancestor branches automatically. Right-clicking any tree row dispatches a cancelable, composed `gme-tree-contextmenu` `CustomEvent` (`detail: { node, nodeId, clientX, clientY, originalEvent }`).
 
 ```html
 <!-- Object Browser (Containment / Project Map) -->
@@ -167,7 +169,7 @@ A central toolbar + status-footer architecture designed around two principles:
    - Hidden non-visual global function houses (Search Node, Plugin Executor, Routing/Layout controls, Export, Live Client Status, Undo/Redo) register via `createGlobalFunctionHouse(registry, sourceId, items)`.
    - Supported item kinds: `'button'`, `'dropdown'`, `'switch'`, `'badge'`, and `'search'`.
    - A flavor `'toolbar'` action becomes a **dropdown** when it defines `toolbarOptions(ctx, client)` and `toolbarValue(ctx, client)`. The selected value reaches `run()` as `payload`. The MetaEditor's **Sheet** picker works this way. The classic adapter renders these dropdowns only when the classic toolbar implements `addDropDownButton`.
-   - **Footer extension (`<gme-footer>`) & placement routing**: `<gme-footer>` (`GmeFooterElement`, extending `GmeToolbarElement`) shares the same `ToolbarRegistry` (`GME_TOOLBAR_REGISTRY_CONTEXT`) as an independent bottom DOM element. **Status badges (`kind: 'badge'`) route to `'footer'` by default**, while interactive controls default to `'toolbar'` (override via `placement: 'toolbar' | 'footer'` per item or source, or use `<gme-toolbar placement="all">` on a single-bar layout). Items with `align: 'end'` align to the right edge. When inside `<gme-app>`, `<gme-footer>` also provides an inline fly-up notification drawer bound to `GmeWorkspaceStore`.
+   - **Brand slot & Footer extension (`<gme-footer>`) & placement routing**: `<gme-toolbar>` renders a configurable leading `brand` mark (`ToolbarBrandConfig`: `logoUrl` / `logoSvg`, `title`, `text`, `href` / `onClick`, or `brand: false` to hide). `<gme-footer>` (`GmeFooterElement`, extending `GmeToolbarElement`) shares the same `ToolbarRegistry` (`GME_TOOLBAR_REGISTRY_CONTEXT`) as an independent bottom DOM element. **Status badges (`kind: 'badge'`) route to `'footer'` by default**, and `ToolbarBadgeItem.segments` (`ToolbarBadgeSegment[]`: `text`, `iconUrl`, `iconSvg`, `iconBg`, `href`, `target`, `title`) supports multi-segment clickable attribution or status chips. Interactive controls default to `'toolbar'` (override via `placement: 'toolbar' | 'footer'` per item or source, or use `<gme-toolbar placement="all">` on a single-bar layout). Items with `align: 'end'` align to the right edge. When inside `<gme-app>`, `<gme-footer>` also provides an inline fly-up notification drawer bound to `GmeWorkspaceStore`.
 2. **Integrators—not components—control what is exposed**:
    - Host applications centrally configure visibility and ordering via `registry.configure(ToolbarConfig)` or per-`<gme-toolbar>` / `<gme-footer>` `config` (`allowedIds`, `hiddenIds`, `allowedSources`, `hiddenSources`, `hiddenKinds`, `allowedPlacements`, `hiddenPlacements`, `order`).
 - **Modes**: `mode="inplace"` (docked bar) or `mode="popup"` (floating command bar).
@@ -302,6 +304,19 @@ const plugins = wirePluginRunner({
   },
 });
 ```
+
+---
+
+## 8. Dual-Syntax Text Editor (`@webgme-viz/text-editor`)
+
+`<gme-text-editor>` pairs a synchronized text buffer with WebGME graph selection and live validation diagnostics. It renders a full Monaco editor when supplied via `useMonaco(monaco, options)` and falls back cleanly to a line-numbered textarea otherwise.
+
+- **Document Resolution & Custom Providers**: Defaults to `createAttributeTextProvider()` (reading/writing a node attribute), or accepts any domain `ITextDocumentProvider` via `setProvider(provider)` so containers (such as source-file nodes) always load full documents while resolving child selections to `sourceSpans`.
+- **Workspace Auto-Wiring & Custom Routing (`auto-wire="false"`)**: Automatically binds to `<gme-app>`'s `GmeWorkspaceStore` unless `auto-wire="false"` is set on the element, allowing host shells with custom file/package routing to drive `selectDocumentNode(docNodeId)` and `revealNode(targetNodeId)` directly. When switching between documents asynchronously, `revealNode(nodeId)` retains a `pendingRevealNodeId` and reveals the target span once the new document's spans finish loading; `revealRange()` centers and highlights full multi-line ranges.
+- **Monaco Adapter Options (`useMonaco(monaco, options)`)**:
+  - `stylesheetUrl` / `overflowWidgetsDomNode`: injects Monaco CSS into Shadow DOM and hosts overflow/hover widgets without clipping.
+  - `contextMenuActions`: registers custom `MonacoContextMenuAction` entries (`id`, `label`, `run(position)`) surfaced through a Shadow DOM context menu (avoiding Monaco global body menu styling issues inside Shadow DOM).
+  - `diagnosticSource`: configures the marker `source` label shown in Monaco hovers and Problems views (defaults to `'webgme-viz'`).
 
 ---
 
