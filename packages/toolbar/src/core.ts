@@ -99,10 +99,23 @@ export interface ToolbarSwitchItem extends ToolbarItemBase {
   readonly onChange: (checked: boolean) => void | Promise<void>;
 }
 
+export interface ToolbarBadgeSegment {
+  readonly id?: string;
+  readonly text: string;
+  readonly iconUrl?: string;
+  readonly iconSvg?: string;
+  /** Optional CSS background color behind the icon chip (e.g. `#1c1c1c` for light/gold-on-dark marks). */
+  readonly iconBg?: string;
+  readonly href?: string;
+  readonly target?: string;
+  readonly title?: string;
+}
+
 export interface ToolbarBadgeItem extends ToolbarItemBase {
   readonly kind: 'badge';
   readonly text: string;
   readonly tone?: ToolbarBadgeTone;
+  readonly segments?: readonly ToolbarBadgeSegment[];
 }
 
 export interface ToolbarSearchItem extends ToolbarItemBase {

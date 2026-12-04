@@ -507,4 +507,51 @@ describe('@webgme-viz/toolbar: Registry, Function Houses, Wiring & Multi-Editor 
       ),
     ).toMatchObject({ text: 'Custom', title: 'Custom App', height: 22 });
   });
+
+  it('routes multi-segment complex badges to footer while preserving segments and link targets', () => {
+    const reg = new ToolbarRegistry();
+    reg.registerSource('src:attrib', [
+      {
+        id: 'badge:attribution',
+        kind: 'badge',
+        text: 'Sylvii v0.1.0 | ICONS | Vanderbilt University',
+        align: 'end',
+        segments: [
+          {
+            id: 'sylvii',
+            text: 'Sylvii v0.1.0',
+            iconUrl: '/sylvii-icon.svg',
+            href: 'https://kecso.github.io/webgme-sylvii/',
+            target: '_blank',
+          },
+          {
+            id: 'icons',
+            text: 'ICONS',
+            iconUrl: '/icons-logo.png',
+            iconBg: '#1c1c1c',
+            href: 'https://www.icons.vanderbilt.edu/',
+            target: '_blank',
+          },
+          {
+            id: 'vanderbilt',
+            text: 'Vanderbilt University',
+            iconUrl: '/vanderbilt-logo.svg',
+            iconBg: '#1c1c1c',
+            href: 'https://www.vanderbilt.edu/',
+            target: '_blank',
+          },
+        ],
+      },
+    ]);
+
+    const footerItems = reg.getVisibleItems({ allowedPlacements: ['footer'] });
+    expect(footerItems).toHaveLength(1);
+    const badge = footerItems[0]!;
+    expect(badge.kind).toBe('badge');
+    if (badge.kind === 'badge') {
+      expect(badge.segments?.map((s) => s.id)).toEqual(['sylvii', 'icons', 'vanderbilt']);
+      expect(badge.segments?.[1]?.iconBg).toBe('#1c1c1c');
+      expect(badge.segments?.[2]?.href).toBe('https://www.vanderbilt.edu/');
+    }
+  });
 });

@@ -224,6 +224,56 @@ export class GmeToolbarElement extends BaseHTMLElement {
         .tb-badge.success { background: #dcfce7; color: #166534; }
         .tb-badge.warning { background: #fef3c7; color: #92400e; }
         .tb-badge.danger { background: #fee2e2; color: #991b1b; }
+        .tb-badge-complex {
+          gap: 0;
+          padding: 2px 6px;
+          font-family: inherit;
+          font-weight: 500;
+          background: #e2e8f0;
+          color: #1e293b;
+          border: 1px solid #cbd5e1;
+        }
+        .tb-badge-seg {
+          display: inline-flex;
+          align-items: center;
+          gap: 4px;
+          padding: 1px 5px;
+          border-radius: 999px;
+          color: inherit;
+          text-decoration: none;
+          white-space: nowrap;
+          font-size: 10.5px;
+          line-height: 1.2;
+        }
+        a.tb-badge-seg:hover {
+          background: rgba(15, 23, 42, 0.08);
+          color: #0f172a;
+        }
+        .tb-badge-seg-icon {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          width: 16px;
+          height: 16px;
+          border-radius: 4px;
+          flex-shrink: 0;
+          overflow: hidden;
+        }
+        .tb-badge-seg-icon img,
+        .tb-badge-seg-icon svg {
+          width: 100%;
+          height: 100%;
+          object-fit: contain;
+          display: block;
+        }
+        .tb-badge-seg-sep {
+          display: inline-block;
+          width: 1px;
+          height: 12px;
+          background: rgba(15, 23, 42, 0.2);
+          margin: 0 2px;
+          flex-shrink: 0;
+        }
         .tb-search {
           font-size: 11px;
           padding: 4px 8px;
@@ -653,6 +703,57 @@ export class GmeToolbarElement extends BaseHTMLElement {
       span.className = `tb-badge ${item.tone ?? 'neutral'}`;
       span.dataset['tbId'] = item.id;
       if (tooltip) span.title = tooltip;
+      if (item.segments && item.segments.length > 0) {
+        span.classList.add('tb-badge-complex');
+        item.segments.forEach((seg, idx) => {
+          if (idx > 0) {
+            const sep = document.createElement('span');
+            sep.className = 'tb-badge-seg-sep';
+            sep.setAttribute('aria-hidden', 'true');
+            span.appendChild(sep);
+          }
+          const segEl = seg.href ? document.createElement('a') : document.createElement('span');
+          segEl.className = seg.href ? 'tb-badge-seg tb-badge-seg-link' : 'tb-badge-seg';
+          if (seg.id) segEl.dataset['segId'] = seg.id;
+          if (segEl instanceof HTMLAnchorElement && seg.href) {
+            segEl.href = seg.href;
+            if (seg.target) {
+              segEl.target = seg.target;
+              if (seg.target === '_blank') segEl.rel = 'noopener noreferrer';
+            }
+          }
+          if (seg.title) {
+            segEl.title = seg.title;
+            segEl.setAttribute('aria-label', seg.title);
+          }
+          if (seg.iconUrl || seg.iconSvg) {
+            const iconWrap = document.createElement('span');
+            iconWrap.className = 'tb-badge-seg-icon';
+            iconWrap.setAttribute('aria-hidden', 'true');
+            if (seg.iconBg) {
+              iconWrap.style.background = seg.iconBg;
+              iconWrap.style.padding = '2px';
+              iconWrap.style.boxSizing = 'border-box';
+            }
+            if (seg.iconUrl) {
+              const img = document.createElement('img');
+              img.src = seg.iconUrl;
+              img.alt = '';
+              iconWrap.appendChild(img);
+            } else if (seg.iconSvg) {
+              const iconSpan = createIconSpan(seg.iconSvg);
+              const svg = iconSpan.querySelector('svg');
+              if (svg) iconWrap.appendChild(svg);
+            }
+            segEl.appendChild(iconWrap);
+          }
+          const txt = document.createElement('span');
+          txt.textContent = seg.text;
+          segEl.appendChild(txt);
+          span.appendChild(segEl);
+        });
+        return span;
+      }
       if (item.icon) span.appendChild(createIconSpan(item.icon));
       span.appendChild(document.createTextNode(item.label ? `${item.label}: ${item.text}` : item.text));
       return span;
