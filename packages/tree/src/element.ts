@@ -84,6 +84,7 @@ export class GmeTreeElement<
   private diffFilter: TreeDiffFilterMode = 'all';
   private isOpen = false;
   private selectedId: string | null = null;
+  private highlightedIds = new Set<string>();
   private keydownHandler: ((ev: KeyboardEvent) => void) | null = null;
 
   // Picker modal session state
@@ -222,6 +223,8 @@ export class GmeTreeElement<
         }
         .tr-row:hover { background: #f1f5f9; }
         .tr-row.selected { background: #dbeafe; color: #1e40af; font-weight: 600; }
+        .tr-row.usage-highlight { background: #fef3c7; outline: 1px solid #f59e0b; outline-offset: -1px; font-weight: 600; }
+        .tr-row.usage-highlight.selected { background: #fde68a; }
         .tr-row.active-obj { outline: 1px solid #93c5fd; }
         .tr-row.is-ghost .tr-name { opacity: 0.65; text-decoration: line-through; color: #b91c1c; }
         .tr-row.hl-focus { outline: 2px solid #2563eb; background: #eff6ff; }
@@ -439,6 +442,68 @@ export class GmeTreeElement<
     if (this.showHiddenInternalsOverride !== null) return this.showHiddenInternalsOverride;
     const baseCfg = (this.pickerConfigOverride ?? this._config) as Record<string, unknown>;
     return Boolean(baseCfg['showHiddenInternals']);
+  }
+
+  private buildCurrentRoots(): TreeNode<TMeta>[] {
+    if (!this.client) return [];
+    const flavor = this.getEffectiveFlavor();
+    const cfg = this.getEffectiveConfig();
+    return flavor.buildTree({ client: this.client, config: cfg, visualizer: this.visualizer });
+  }
+
+  private matchesHighlight(node: TreeNode<TMeta>): boolean {
+    if (this.highlightedIds.has(node.id)) return true;
+    const gmeId = (node.meta as Record<string, unknown> | undefined)?.['gmeNodeId'];
+    return typeof gmeId === 'string' && this.highlightedIds.has(gmeId);
+  }
+
+  /**
+   * Highlights one or more tree rows (matching by `node.id` or `node.meta.gmeNodeId`),
+   * optionally expanding their ancestor branches and scrolling the first match into view.
+   */
+  highlightNodeIds(
+    nodeIds: readonly string[],
+    options?: { expand?: boolean; scrollToFirst?: boolean },
+  ): number {
+    this.highlightedIds = new Set(nodeIds);
+    let matchCount = 0;
+
+    if (this.highlightedIds.size > 0 && this.client) {
+      const roots = this.buildCurrentRoots();
+      const visit = (nodes: readonly TreeNode<TMeta>[], ancestors: string[]) => {
+        for (const n of nodes) {
+          if (this.matchesHighlight(n)) {
+            matchCount++;
+            if (options?.expand !== false) {
+              for (const ancId of ancestors) {
+                this.expandedIds.add(ancId);
+              }
+            }
+          }
+          if (n.children.length > 0) {
+            visit(n.children, [...ancestors, n.id]);
+          }
+        }
+      };
+      visit(roots, []);
+    }
+
+    this.render();
+
+    if (matchCount > 0 && options?.scrollToFirst !== false) {
+      const firstMatch = this.shadowRoot?.querySelector('.tr-row.usage-highlight');
+      if (firstMatch && typeof (firstMatch as HTMLElement).scrollIntoView === 'function') {
+        (firstMatch as HTMLElement).scrollIntoView({ block: 'nearest' });
+      }
+    }
+
+    return matchCount;
+  }
+
+  clearHighlights(): void {
+    if (this.highlightedIds.size === 0) return;
+    this.highlightedIds.clear();
+    this.render();
   }
 
   set showHiddenInternals(value: boolean) {
@@ -989,6 +1054,10 @@ export class GmeTreeElement<
         if (row.node.disabledReason) el.title = row.node.disabledReason;
       }
       if (row.node.selectable && selSet.has(row.node.id)) el.classList.add('selected');
+      if (this.matchesHighlight(row.node)) {
+        el.classList.add('usage-highlight');
+        el.dataset['highlighted'] = 'true';
+      }
       if (activeObjId === row.node.id) el.classList.add('active-obj');
       if (row.node.ghost) el.classList.add('is-ghost');
       const hl = transientHighlights[row.node.id];
@@ -1085,6 +1154,25 @@ export class GmeTreeElement<
         }
         this.emitOpenEvent(row.node);
         if (this._mode === 'popup') this.close();
+      });
+
+      el.addEventListener('contextmenu', (ev) => {
+        const customEv = new CustomEvent('gme-tree-contextmenu', {
+          detail: {
+            node: row.node,
+            nodeId: row.node.id,
+            clientX: ev.clientX,
+            clientY: ev.clientY,
+            originalEvent: ev,
+          },
+          bubbles: true,
+          composed: true,
+          cancelable: true,
+        });
+        this.dispatchEvent(customEv);
+        if (customEv.defaultPrevented) {
+          ev.preventDefault();
+        }
       });
 
       if (canDrag && flavor.getDragPayload) {

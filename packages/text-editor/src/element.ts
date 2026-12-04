@@ -14,12 +14,14 @@ import {
   createMonacoTextEditorAdapter,
   type DiagnosticHoverEvent,
   type MonacoAdapterOptions,
+  type MonacoContextMenuAction,
   type MonacoLike,
 } from './monaco-adapter.js';
 import type {
   ITextDocumentProvider,
   TextDecorationItem,
   TextEditorBackendAdapter,
+  TextPosition,
 } from './types.js';
 
 const BaseHTMLElement = (
@@ -48,6 +50,9 @@ export class GmeTextEditorElement extends BaseHTMLElement {
   private customBackend: TextEditorBackendAdapter | null = null;
   private pendingMonaco: { monaco: MonacoLike; options?: MonacoAdapterOptions } | null = null;
   private _autoFocusOnHover: boolean | null = null;
+  private _contextMenuActions: readonly MonacoContextMenuAction[] = [];
+  private closeContextMenuDocHandler: ((ev: MouseEvent) => void) | null = null;
+  private closeContextMenuKeyHandler: ((ev: KeyboardEvent) => void) | null = null;
 
   private unsubWorkspaceContext: (() => void) | null = null;
   private unsubWorkspaceState: (() => void) | null = null;
@@ -64,6 +69,7 @@ export class GmeTextEditorElement extends BaseHTMLElement {
   private monacoHostEl!: HTMLElement;
   private overflowHostEl!: HTMLElement;
   private diagTooltipEl!: HTMLElement;
+  private contextMenuEl!: HTMLDivElement;
   private fallbackWrapEl!: HTMLElement;
   private gutterEl!: HTMLElement;
   private textareaEl!: HTMLTextAreaElement;
@@ -167,6 +173,33 @@ export class GmeTextEditorElement extends BaseHTMLElement {
           gap: 5px;
         }
         .te-diag-tooltip[hidden] { display: none; }
+        .te-context-menu {
+          position: fixed;
+          z-index: 80;
+          min-width: 175px;
+          background: #ffffff;
+          border: 1px solid #cbd5e1;
+          border-radius: 7px;
+          box-shadow: 0 12px 28px rgba(15, 23, 42, 0.22);
+          padding: 4px;
+          display: flex;
+          flex-direction: column;
+          gap: 2px;
+          font-family: var(--gme-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
+        }
+        .te-context-menu[hidden] { display: none; }
+        .te-context-item {
+          border: none;
+          background: transparent;
+          color: #0f172a;
+          text-align: left;
+          padding: 6px 10px;
+          border-radius: 4px;
+          cursor: pointer;
+          font-size: 12px;
+          font-family: inherit;
+        }
+        .te-context-item:hover { background: #eff6ff; color: #1d4ed8; }
         .te-diag-tt-row { display: flex; align-items: flex-start; gap: 6px; }
         .te-diag-tt-sev {
           font-size: 10px;
@@ -251,6 +284,7 @@ export class GmeTextEditorElement extends BaseHTMLElement {
         <div class="te-monaco-host"></div>
         <div class="te-monaco-overflow monaco-editor"></div>
         <div class="te-diag-tooltip" hidden></div>
+        <div class="te-context-menu" hidden role="menu"></div>
         <div class="te-fallback">
           <div class="te-gutter"></div>
           <textarea class="te-input" spellcheck="false"></textarea>
@@ -265,6 +299,7 @@ export class GmeTextEditorElement extends BaseHTMLElement {
     this.monacoHostEl = this.shadow.querySelector('.te-monaco-host')!;
     this.overflowHostEl = this.shadow.querySelector('.te-monaco-overflow')!;
     this.diagTooltipEl = this.shadow.querySelector('.te-diag-tooltip')!;
+    this.contextMenuEl = this.shadow.querySelector('.te-context-menu')!;
     this.fallbackWrapEl = this.shadow.querySelector('.te-fallback')!;
     this.gutterEl = this.shadow.querySelector('.te-gutter')!;
     this.textareaEl = this.shadow.querySelector('.te-input')!;
@@ -318,6 +353,85 @@ export class GmeTextEditorElement extends BaseHTMLElement {
       if (!canAutoFocusOnHover(this)) return;
       this.focusEditor();
     });
+    const bodyEl = this.shadow.querySelector('.te-body');
+    bodyEl?.addEventListener(
+      'contextmenu',
+      (ev) => {
+        this.openContextMenu(ev as MouseEvent);
+      },
+      { capture: true },
+    );
+  }
+
+  get contextMenuActions(): readonly MonacoContextMenuAction[] {
+    return this._contextMenuActions;
+  }
+
+  set contextMenuActions(actions: readonly MonacoContextMenuAction[]) {
+    this._contextMenuActions = Array.isArray(actions) ? [...actions] : [];
+  }
+
+  private hideContextMenu(): void {
+    this.contextMenuEl.hidden = true;
+    this.contextMenuEl.replaceChildren();
+    if (typeof window !== 'undefined') {
+      if (this.closeContextMenuDocHandler) {
+        window.removeEventListener('click', this.closeContextMenuDocHandler, true);
+        this.closeContextMenuDocHandler = null;
+      }
+      if (this.closeContextMenuKeyHandler) {
+        window.removeEventListener('keydown', this.closeContextMenuKeyHandler, true);
+        this.closeContextMenuKeyHandler = null;
+      }
+    }
+  }
+
+  private openContextMenu(ev: MouseEvent): void {
+    if (this._contextMenuActions.length === 0) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+
+    const pos: TextPosition =
+      this.customBackend?.getPositionAtClientPoint?.(ev.clientX, ev.clientY) ??
+      this.controller?.getState().cursor ?? { line: 1, col: 1 };
+
+    this.hideContextMenu();
+    for (const act of this._contextMenuActions) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'te-context-item';
+      btn.setAttribute('role', 'menuitem');
+      btn.textContent = act.label;
+      btn.addEventListener('click', (clickEv) => {
+        clickEv.stopPropagation();
+        this.hideContextMenu();
+        act.run(pos);
+      });
+      this.contextMenuEl.appendChild(btn);
+    }
+
+    this.contextMenuEl.hidden = false;
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1200;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+    const left = Math.max(8, Math.min(vw - 200, ev.clientX));
+    const top = Math.max(8, Math.min(vh - 100, ev.clientY));
+    this.contextMenuEl.style.left = `${left}px`;
+    this.contextMenuEl.style.top = `${top}px`;
+
+    if (typeof window !== 'undefined') {
+      this.closeContextMenuDocHandler = (docEv: MouseEvent) => {
+        if (!docEv.composedPath().includes(this.contextMenuEl)) {
+          this.hideContextMenu();
+        }
+      };
+      this.closeContextMenuKeyHandler = (keyEv: KeyboardEvent) => {
+        if (keyEv.key === 'Escape') {
+          this.hideContextMenu();
+        }
+      };
+      window.addEventListener('click', this.closeContextMenuDocHandler, true);
+      window.addEventListener('keydown', this.closeContextMenuKeyHandler, true);
+    }
   }
 
   get autoFocusOnHover(): boolean {
@@ -438,6 +552,9 @@ export class GmeTextEditorElement extends BaseHTMLElement {
 
   useMonaco(monaco: MonacoLike, options?: MonacoAdapterOptions): void {
     this.pendingMonaco = { monaco, options };
+    if (Array.isArray(options?.contextMenuActions)) {
+      this._contextMenuActions = [...options.contextMenuActions];
+    }
     this.fallbackWrapEl.style.display = 'none';
     this.monacoHostEl.style.display = 'block';
     this.ensureMonacoStyles(options);
@@ -496,6 +613,7 @@ export class GmeTextEditorElement extends BaseHTMLElement {
   }
 
   disconnectedCallback(): void {
+    this.hideContextMenu();
     this.unsubWorkspaceContext?.();
     this.unsubWorkspaceContext = null;
     this.unsubWorkspaceState?.();

@@ -65,11 +65,19 @@ export interface MonacoCodeEditorLike {
   getValue(): string;
   setValue(val: string): void;
   getModel(): MonacoModelLike | null;
+  getPosition?(): { lineNumber: number; column: number } | null;
   updateOptions(options: Record<string, unknown>): void;
   deltaDecorations(oldDecorations: string[], newDecorations: MonacoModelDeltaDecoration[]): string[];
   revealRangeInCenter(range: MonacoRangeLike): void;
   setPosition(pos: { lineNumber: number; column: number }): void;
   focus?(): void;
+  addAction?(descriptor: {
+    readonly id: string;
+    readonly label: string;
+    readonly contextMenuGroupId?: string;
+    readonly contextMenuOrder?: number;
+    readonly run: (editor: MonacoCodeEditorLike) => void;
+  }): { dispose(): void };
   getTargetAtClientPoint?(clientX: number, clientY: number): MonacoMouseEventLike['target'] | null;
   onDidChangeModelContent(cb: () => void): { dispose(): void };
   onDidChangeCursorPosition(
@@ -78,6 +86,14 @@ export interface MonacoCodeEditorLike {
   onMouseMove?(cb: (ev: MonacoMouseEventLike) => void): { dispose(): void };
   onMouseLeave?(cb: () => void): { dispose(): void };
   dispose(): void;
+}
+
+export interface MonacoContextMenuAction {
+  readonly id: string;
+  readonly label: string;
+  readonly contextMenuGroupId?: string;
+  readonly contextMenuOrder?: number;
+  readonly run: (position: TextPosition) => void;
 }
 
 export interface MonacoLike {
@@ -110,6 +126,8 @@ export interface MonacoAdapterOptions {
   readonly overflowWidgetsDomNode?: HTMLElement;
   /** Optional callback fired when hovering over diagnostic markers in Monaco. */
   readonly onDiagnosticHover?: (info: DiagnosticHoverEvent | null) => void;
+  /** Optional context-menu actions registered via `editor.addAction`. */
+  readonly contextMenuActions?: readonly MonacoContextMenuAction[];
 }
 
 function clampRange(span: {
@@ -146,6 +164,7 @@ export function createMonacoTextEditorAdapter(
     glyphMargin: true,
     fixedOverflowWidgets: true,
     ...(options.overflowWidgetsDomNode ? { overflowWidgetsDomNode: options.overflowWidgetsDomNode } : {}),
+    contextmenu: !(Array.isArray(options.contextMenuActions) && options.contextMenuActions.length > 0),
     hover: options.onDiagnosticHover ? { enabled: 'off' } : { enabled: 'on', delay: 180, sticky: true },
     minimap: { enabled: options.minimap ?? false },
   });
@@ -158,6 +177,23 @@ export function createMonacoTextEditorAdapter(
   let contentListener: ((text: string) => void) | null = null;
   let cursorListener: ((pos: TextPosition) => void) | null = null;
   let lastValidText = '';
+
+  const actionDisposables: Array<{ dispose(): void }> = [];
+  if (Array.isArray(options.contextMenuActions) && typeof editor.addAction === 'function') {
+    for (const act of options.contextMenuActions) {
+      const disp = editor.addAction({
+        id: act.id,
+        label: act.label,
+        contextMenuGroupId: act.contextMenuGroupId ?? 'navigation',
+        contextMenuOrder: act.contextMenuOrder ?? 1.5,
+        run: (ed) => {
+          const pos = ed?.getPosition?.();
+          act.run({ line: pos?.lineNumber ?? 1, col: pos?.column ?? 1 });
+        },
+      });
+      if (disp) actionDisposables.push(disp);
+    }
+  }
 
   const contentSub = editor.onDidChangeModelContent(() => {
     lastValidText = editor.getValue();
@@ -388,6 +424,11 @@ export function createMonacoTextEditorAdapter(
     focus(): void {
       editor.focus?.();
     },
+    getPositionAtClientPoint(clientX: number, clientY: number): TextPosition | null {
+      const target = editor.getTargetAtClientPoint?.(clientX, clientY);
+      const p = target?.position;
+      return p ? { line: p.lineNumber, col: p.column } : null;
+    },
     onDidChangeContent(listener: (text: string) => void): () => void {
       contentListener = listener;
       return () => {
@@ -411,6 +452,7 @@ export function createMonacoTextEditorAdapter(
       }
       mouseMoveSub?.dispose();
       mouseLeaveSub?.dispose();
+      for (const disp of actionDisposables) disp.dispose();
       contentSub.dispose();
       cursorSub.dispose();
       editor.dispose();
