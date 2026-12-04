@@ -11,6 +11,7 @@ import {
   createGlobalFunctionHouse,
   createMultiEditorToolbarCoordinator,
   getGlobalToolbarRegistry,
+  resolveToolbarBrand,
   resolveToolbarItemDisplayMode,
   resolveToolbarItemPlacement,
   resolveToolbarItemTooltip,
@@ -470,5 +471,40 @@ describe('@webgme-viz/toolbar: Registry, Function Houses, Wiring & Multi-Editor 
     expect(items[0]).toMatchObject({ id: 'btn:sync', icon: '<svg></svg>' });
     expect(items[1]).toMatchObject({ id: 'btn:proj', displayMode: 'icon-text' });
     expect(reg.getConfig().displayMode).toBe('icon-only');
+  });
+
+  it('resolves configurable brand logo (default WebGME, false to hide, custom logoUrl replacement)', () => {
+    const def = resolveToolbarBrand();
+    expect(def).not.toBeNull();
+    expect(def?.text).toBe('WebGME');
+    expect(def?.logoSvg).toContain('<svg');
+
+    expect(resolveToolbarBrand({ brand: false })).toBeNull();
+    expect(resolveToolbarBrand({ brand: null })).toBeNull();
+
+    const sylvii = resolveToolbarBrand({
+      brand: { logoUrl: '/sylvii-logo.svg', title: 'Sylvii', height: 26 },
+    });
+    expect(sylvii).toEqual({
+      logoUrl: '/sylvii-logo.svg',
+      title: 'Sylvii',
+      height: 26,
+    });
+    expect(sylvii?.logoSvg).toBeUndefined();
+    expect(sylvii?.text).toBeUndefined();
+
+    // Instance config overrides global config
+    expect(
+      resolveToolbarBrand(
+        { brand: { logoUrl: '/sylvii-logo.svg', title: 'Sylvii' } },
+        { brand: false },
+      ),
+    ).toBeNull();
+    expect(
+      resolveToolbarBrand(
+        { brand: false },
+        { brand: { text: 'Custom', title: 'Custom App' } },
+      ),
+    ).toMatchObject({ text: 'Custom', title: 'Custom App', height: 22 });
   });
 });

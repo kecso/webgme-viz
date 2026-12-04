@@ -7,8 +7,10 @@ import {
 } from '@webgme-viz/visualizer';
 import {
   getGlobalToolbarRegistry,
+  resolveToolbarBrand,
   resolveToolbarItemDisplayMode,
   resolveToolbarItemTooltip,
+  type ToolbarBrandConfig,
   type ToolbarConfig,
   type ToolbarItemDescriptor,
   type ToolbarMode,
@@ -37,7 +39,7 @@ const BaseHTMLElement = (
  * - `mode="popup"` — floating command bar toggled on demand via `open()` / `toggle()` / `close()`
  */
 export class GmeToolbarElement extends BaseHTMLElement {
-  static observedAttributes = ['mode', 'placement'];
+  static observedAttributes = ['mode', 'placement', 'logo-url', 'brand-title', 'brand-text', 'brand'];
 
   private _registry: ToolbarRegistry = getGlobalToolbarRegistry();
   private _mode: ToolbarMode = 'inplace';
@@ -241,6 +243,33 @@ export class GmeToolbarElement extends BaseHTMLElement {
           font-size: 11px;
           cursor: pointer;
         }
+        .tb-brand {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          padding: 2px 6px;
+          border-radius: 5px;
+          background: rgba(255, 255, 255, 0.72);
+          border: 1px solid rgba(148, 163, 184, 0.45);
+          color: #0f172a;
+          text-decoration: none;
+          font: inherit;
+          font-weight: 700;
+          font-size: 12px;
+          line-height: 1;
+          flex-shrink: 0;
+        }
+        button.tb-brand { cursor: pointer; }
+        button.tb-brand:hover, a.tb-brand:hover { border-color: #007680; }
+        .tb-brand img, .tb-brand svg {
+          display: block;
+          width: auto;
+          flex-shrink: 0;
+        }
+        .tb-brand-text {
+          letter-spacing: 0.02em;
+          color: #0f172a;
+        }
       </style>
       <div class="tb-wrap">
         <div class="tb-bar" role="toolbar" aria-label="WebGME Toolbar"></div>
@@ -310,6 +339,8 @@ export class GmeToolbarElement extends BaseHTMLElement {
       this.render();
     } else if (name === 'placement' && (val === 'toolbar' || val === 'footer' || val === 'all')) {
       this._placement = val;
+      this.render();
+    } else if (name === 'logo-url' || name === 'brand-title' || name === 'brand-text' || name === 'brand') {
       this.render();
     }
   }
@@ -411,6 +442,82 @@ export class GmeToolbarElement extends BaseHTMLElement {
     const items = this._registry.getVisibleItems(this.getEffectiveInstanceConfig());
     const startItems = items.filter((i) => i.align !== 'end');
     const endItems = items.filter((i) => i.align === 'end');
+
+    const brandAttr = this.getAttribute('brand');
+    const logoUrlAttr = this.getAttribute('logo-url');
+    const brandTitleAttr = this.getAttribute('brand-title');
+    const brandTextAttr = this.getAttribute('brand-text');
+    let brandCfg: ToolbarBrandConfig | null = resolveToolbarBrand(this._registry.getConfig(), this._config);
+    if (brandAttr === 'false' || brandAttr === 'none') {
+      brandCfg = null;
+    } else if (logoUrlAttr || brandTitleAttr || brandTextAttr) {
+      brandCfg = {
+        ...(logoUrlAttr ? { logoUrl: logoUrlAttr } : { logoSvg: brandCfg?.logoSvg }),
+        title: brandTitleAttr ?? brandCfg?.title ?? 'WebGME',
+        ...(brandTextAttr ? { text: brandTextAttr } : {}),
+        height: brandCfg?.height ?? 22,
+        ...(brandCfg?.href ? { href: brandCfg.href } : {}),
+        ...(brandCfg?.onClick ? { onClick: brandCfg.onClick } : {}),
+      };
+    }
+
+    const explicitBrand =
+      Boolean(logoUrlAttr || brandTitleAttr || brandTextAttr) ||
+      Boolean(this._config && 'brand' in this._config && this._config.brand) ||
+      Boolean(this._registry.getConfig()?.brand);
+
+    if (
+      brandCfg &&
+      this._placement !== 'footer' &&
+      this._mode === 'inplace' &&
+      (items.length > 0 || explicitBrand)
+    ) {
+      const brandEl = brandCfg.href
+        ? document.createElement('a')
+        : brandCfg.onClick
+          ? document.createElement('button')
+          : document.createElement('span');
+      brandEl.className = 'tb-brand';
+      if (brandEl instanceof HTMLAnchorElement && brandCfg.href) {
+        brandEl.href = brandCfg.href;
+      } else if (brandEl instanceof HTMLButtonElement && brandCfg.onClick) {
+        brandEl.type = 'button';
+        const handler = brandCfg.onClick;
+        brandEl.addEventListener('click', () => handler());
+      }
+      if (brandCfg.title) {
+        brandEl.title = brandCfg.title;
+        brandEl.setAttribute('aria-label', brandCfg.title);
+      }
+      const h = brandCfg.height ?? 22;
+      if (brandCfg.logoUrl) {
+        const img = document.createElement('img');
+        img.src = brandCfg.logoUrl;
+        img.alt = brandCfg.title ?? '';
+        img.style.height = `${h}px`;
+        brandEl.appendChild(img);
+      } else if (brandCfg.logoSvg) {
+        const holder = document.createElement('span');
+        holder.innerHTML = brandCfg.logoSvg;
+        const svgEl = holder.querySelector('svg');
+        if (svgEl) {
+          svgEl.style.height = `${h}px`;
+          brandEl.appendChild(svgEl);
+        }
+      }
+      if (brandCfg.text) {
+        const txt = document.createElement('span');
+        txt.className = 'tb-brand-text';
+        txt.textContent = brandCfg.text;
+        brandEl.appendChild(txt);
+      }
+      this.barEl.appendChild(brandEl);
+      if (startItems.length > 0) {
+        const sep = document.createElement('span');
+        sep.className = 'tb-sep';
+        this.barEl.appendChild(sep);
+      }
+    }
 
     const appendGroup = (list: ToolbarItemDescriptor[]) => {
       let prevGroup: string | undefined;

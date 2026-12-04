@@ -19,6 +19,41 @@ export interface ToolbarOption {
   readonly label: string;
 }
 
+/**
+ * Configurable brand / logo shown at the start of an inline `<gme-toolbar>`.
+ * Consumers replace the default WebGME logo by passing `brand` in `ToolbarConfig`
+ * (or setting `brand: false` to hide it).
+ */
+export interface ToolbarBrandConfig {
+  /** Image URL (e.g. `"/sylvii-logo.svg"`) rendered as an `<img>` inside the brand slot. */
+  readonly logoUrl?: string;
+  /** Inline SVG markup rendered inside the brand slot when `logoUrl` is not set. */
+  readonly logoSvg?: string;
+  /** Tooltip and accessible label for the brand mark. */
+  readonly title?: string;
+  /** Optional short text label rendered alongside the logo mark. */
+  readonly text?: string;
+  /** Optional navigation link when clicking the logo. */
+  readonly href?: string;
+  /** Optional click handler when clicking the logo (used if `href` is not set). */
+  readonly onClick?: () => void;
+  /** Target logo height in CSS pixels (default `22`). */
+  readonly height?: number;
+}
+
+export const DEFAULT_WEBGME_BRAND: ToolbarBrandConfig = {
+  title: 'WebGME',
+  text: 'WebGME',
+  height: 22,
+  logoSvg:
+    '<svg viewBox="0 0 24 24" aria-hidden="true">' +
+    '<rect x="2.5" y="2.5" width="7" height="7" rx="1.5" fill="#2563eb"/>' +
+    '<rect x="14.5" y="2.5" width="7" height="7" rx="1.5" fill="#0ea5e9"/>' +
+    '<rect x="8.5" y="14.5" width="7" height="7" rx="1.5" fill="#1d4ed8"/>' +
+    '<path d="M9.5 6h5M6 9.5l4.5 5M18 9.5l-4.5 5" fill="none" stroke="#475569" stroke-width="1.8" stroke-linecap="round"/>' +
+    '</svg>',
+};
+
 interface ToolbarItemBase {
   readonly id: string;
   readonly kind: ToolbarItemKind;
@@ -125,6 +160,28 @@ export function resolveToolbarItemTooltip(
 }
 
 /**
+ * Resolves the effective brand/logo configuration for a toolbar:
+ * `instanceConfig.brand` > `globalConfig.brand` > `DEFAULT_WEBGME_BRAND`.
+ * Pass `false` or `null` to suppress the brand slot.
+ */
+export function resolveToolbarBrand(
+  globalConfig?: ToolbarConfig,
+  instanceConfig?: ToolbarConfig,
+): ToolbarBrandConfig | null {
+  const raw =
+    instanceConfig && 'brand' in instanceConfig
+      ? instanceConfig.brand
+      : globalConfig?.brand;
+  if (raw === false || raw === null) return null;
+  if (raw === undefined || raw === true) return DEFAULT_WEBGME_BRAND;
+  return {
+    title: raw.title ?? DEFAULT_WEBGME_BRAND.title,
+    height: raw.height ?? DEFAULT_WEBGME_BRAND.height,
+    ...raw,
+  };
+}
+
+/**
  * Integrator-level toolbar configuration. Components freely contribute functions
  * when active; the integrator decides which functions/sources/kinds/placements to expose.
  */
@@ -147,6 +204,8 @@ export interface ToolbarConfig {
   readonly order?: readonly string[];
   /** Default icon/text display mode for items that do not override `displayMode`. */
   readonly displayMode?: ToolbarDisplayMode;
+  /** Optional brand / logo configuration replacing the default WebGME emblem (or `false` to hide). */
+  readonly brand?: ToolbarBrandConfig | boolean | null;
 }
 
 interface RegisteredSource {
