@@ -382,7 +382,7 @@ export function createMonacoTextEditorAdapter(
           range: {
             startLineNumber: range.startLineNumber,
             startColumn: 1,
-            endLineNumber: range.startLineNumber,
+            endLineNumber: range.endLineNumber,
             endColumn: 1,
           },
           options: {

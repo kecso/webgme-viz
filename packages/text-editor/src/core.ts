@@ -189,6 +189,7 @@ export class TextEditorController implements WorkspaceEditorLike {
   private syncingBackend = false;
 
   private activeObjectId: string | null;
+  private pendingRevealNodeId: string | null = null;
   private projectedReadOnly = false;
   private protectedMode = false;
   private transientHighlights: Readonly<Record<string, HighlightChannel>> = {};
@@ -426,9 +427,11 @@ export class TextEditorController implements WorkspaceEditorLike {
   revealNode(nodeId: string): void {
     const span = findSpanForNode(this.state.spans, nodeId);
     if (!span) {
+      this.pendingRevealNodeId = nodeId;
       this.setSelection([nodeId]);
       return;
     }
+    this.pendingRevealNodeId = null;
     this.state = {
       ...this.state,
       lastReveal: span,
@@ -561,6 +564,21 @@ export class TextEditorController implements WorkspaceEditorLike {
     };
 
     this.syncBackendFull();
+    if (this.pendingRevealNodeId) {
+      const pendingSpan = findSpanForNode(this.state.spans, this.pendingRevealNodeId);
+      if (pendingSpan) {
+        const rid = this.pendingRevealNodeId;
+        this.pendingRevealNodeId = null;
+        this.state = {
+          ...this.state,
+          lastReveal: pendingSpan,
+          cursor: { line: pendingSpan.startLine, col: pendingSpan.startCol },
+          selectionNodeIds: [rid],
+        };
+        this.backend?.revealRange(pendingSpan);
+        this.emitSelection();
+      }
+    }
     this.emitState();
   }
 

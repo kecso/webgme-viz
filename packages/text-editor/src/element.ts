@@ -602,13 +602,15 @@ export class GmeTextEditorElement extends BaseHTMLElement {
 
   connectedCallback(): void {
     this.syncAttributeProvider();
-    this.unsubWorkspaceContext?.();
-    this.unsubWorkspaceContext = requestContext(
-      this,
-      GME_WORKSPACE_CONTEXT,
-      (ws) => this.bindWorkspace(ws),
-      true,
-    );
+    if (this.getAttribute('auto-wire') !== 'false') {
+      this.unsubWorkspaceContext?.();
+      this.unsubWorkspaceContext = requestContext(
+        this,
+        GME_WORKSPACE_CONTEXT,
+        (ws) => this.bindWorkspace(ws),
+        true,
+      );
+    }
     this.render();
   }
 
