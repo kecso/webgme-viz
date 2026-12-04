@@ -1033,6 +1033,13 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
       if (edge.opacity !== undefined) {
         g.setAttribute('opacity', String(edge.opacity));
       }
+      const edgeTooltip =
+        edge.tooltip ?? (typeof edge.data?.['tooltip'] === 'string' ? edge.data['tooltip'] : undefined);
+      if (edgeTooltip) {
+        const titleEl = svgEl('title');
+        titleEl.textContent = edgeTooltip;
+        g.appendChild(titleEl);
+      }
 
       const d = pointsToSvgPath(pts, {
         bezier: edge.style?.lineType === 'bezier',

@@ -183,6 +183,8 @@ export interface SceneEdge {
   opacity?: number;
   badges?: readonly SceneBadge[];
   cssClass?: string;
+  /** Optional hover tooltip text rendered as an SVG `<title>` on the edge group. */
+  tooltip?: string;
   data?: Record<string, unknown>;
 }
 
