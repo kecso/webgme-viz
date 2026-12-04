@@ -1,5 +1,6 @@
 import {
   GME_WORKSPACE_CONTEXT,
+  canAutoFocusOnHover,
   requestContext,
   type GmeClientLike,
   type GmeWorkspaceStore,
@@ -39,13 +40,14 @@ function escapeHtml(raw: string): string {
  * line-numbered fallback editor with decoration badges and Save/Revert actions.
  */
 export class GmeTextEditorElement extends BaseHTMLElement {
-  static observedAttributes = ['editor-id', 'attribute', 'language', 'readonly'];
+  static observedAttributes = ['editor-id', 'attribute', 'language', 'readonly', 'auto-focus'];
 
   private workspace: GmeWorkspaceStore | null = null;
   private controller: TextEditorController | null = null;
   private provider: ITextDocumentProvider = createAttributeTextProvider();
   private customBackend: TextEditorBackendAdapter | null = null;
   private pendingMonaco: { monaco: MonacoLike; options?: MonacoAdapterOptions } | null = null;
+  private _autoFocusOnHover: boolean | null = null;
 
   private unsubWorkspaceContext: (() => void) | null = null;
   private unsubWorkspaceState: (() => void) | null = null;
@@ -310,6 +312,31 @@ export class GmeTextEditorElement extends BaseHTMLElement {
     this.saveBtn.addEventListener('click', () => {
       void this.controller?.commit();
     });
+    this.addEventListener('pointerenter', (ev: PointerEvent) => {
+      if ((ev.buttons ?? 0) !== 0) return;
+      if (!this.autoFocusOnHover) return;
+      if (!canAutoFocusOnHover(this)) return;
+      this.focusEditor();
+    });
+  }
+
+  get autoFocusOnHover(): boolean {
+    if (this._autoFocusOnHover !== null) return this._autoFocusOnHover;
+    const attr = this.getAttribute('auto-focus');
+    if (attr !== null) return attr === 'hover' || attr === 'true' || attr === '';
+    return Boolean(this.workspace?.getState().autoFocusOnHover);
+  }
+
+  set autoFocusOnHover(value: boolean | null) {
+    this._autoFocusOnHover = value === null ? null : Boolean(value);
+  }
+
+  focusEditor(): void {
+    if (this.customBackend?.focus) {
+      this.customBackend.focus();
+      return;
+    }
+    this.textareaEl?.focus({ preventScroll: true });
   }
 
   getController(): TextEditorController | null {
@@ -370,8 +397,18 @@ export class GmeTextEditorElement extends BaseHTMLElement {
       }
     }
 
+    const seen = new Set<string>();
+    const unique: TextDecorationItem[] = [];
+    for (const d of info.decorations) {
+      const msgText = (d as TextDecorationItem).hoverMessage ?? `${d.severity}: ${d.id}`;
+      const key = `${d.severity}|${msgText}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      unique.push(d);
+    }
+
     this.diagTooltipEl.replaceChildren();
-    for (const d of info.decorations.slice(0, 4)) {
+    for (const d of unique.slice(0, 4)) {
       const row = document.createElement('div');
       row.className = 'te-diag-tt-row';
       const sev = document.createElement('span');
@@ -410,7 +447,6 @@ export class GmeTextEditorElement extends BaseHTMLElement {
       this.renderDiagnosticTooltip(null);
       const adapter = createMonacoTextEditorAdapter(monaco, this.monacoHostEl, {
         overflowWidgetsDomNode: this.overflowHostEl,
-        onDiagnosticHover: (info) => this.renderDiagnosticTooltip(info),
         ...options,
       });
       this.customBackend = adapter;

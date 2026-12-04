@@ -346,7 +346,7 @@ describe('@webgme-viz/text-editor: spans, providers, Monaco adapter & Workspace 
     });
     expect(createdOptions[0]?.['fixedOverflowWidgets']).toBe(true);
     expect(createdOptions[0]?.['overflowWidgetsDomNode']).toBe(overflowNode);
-    expect((createdOptions[0]?.['hover'] as Record<string, unknown>)?.['enabled']).toBe('on');
+    expect((createdOptions[0]?.['hover'] as Record<string, unknown>)?.['enabled']).toBe('off');
 
     const cslProvider: ITextDocumentProvider = {
       id: 'sysml-slice',
@@ -389,6 +389,11 @@ describe('@webgme-viz/text-editor: spans, providers, Monaco adapter & Workspace 
     expect(modelValue).toContain('Engine');
     expect(decorationLog.some((batch) => batch.some((d) => d.options.className === 'gme-text-readonly-slice'))).toBe(true);
     expect(decorationLog.some((batch) => batch.some((d) => d.options.glyphMarginClassName === 'gme-text-glyph-conflicted'))).toBe(true);
+    expect(
+      decorationLog.some((batch) =>
+        batch.some((d) => d.options.className === 'gme-text-dec-conflicted' && d.options.hoverMessage === undefined),
+      ),
+    ).toBe(true);
     expect(markersLog.some((m) => m.owner === 'webgme-viz' && m.messages.includes('Concurrent redefinition conflict'))).toBe(true);
 
     // Move cursor into readOnly line 1 and into inner span line 3
@@ -434,6 +439,29 @@ describe('@webgme-viz/text-editor: spans, providers, Monaco adapter & Workspace 
 
     ctrl.destroy();
     expect(mockEditor.dispose).toHaveBeenCalled();
+
+    // Default native hover mode (without custom onDiagnosticHover): keeps hover enabled & shields overflowWidgetsDomNode mousemove
+    const listeners: Record<string, ((ev: unknown) => void) | undefined> = {};
+    const overflowEl = {
+      addEventListener: (type: string, cb: (ev: unknown) => void) => {
+        listeners[type] = cb;
+      },
+      removeEventListener: (type: string, cb: (ev: unknown) => void) => {
+        if (listeners[type] === cb) delete listeners[type];
+      },
+    } as unknown as HTMLElement;
+    const nativeAdapter = createMonacoTextEditorAdapter(mockMonaco, {} as HTMLElement, {
+      overflowWidgetsDomNode: overflowEl,
+    });
+    expect(createdOptions.at(-1)?.['hover']).toEqual({ enabled: 'on', delay: 180, sticky: true });
+    const stopHoverMove = vi.fn();
+    listeners['mousemove']?.({ buttons: 0, stopPropagation: stopHoverMove });
+    expect(stopHoverMove).toHaveBeenCalledTimes(1);
+    const stopDragMove = vi.fn();
+    listeners['mousemove']?.({ buttons: 1, stopPropagation: stopDragMove });
+    expect(stopDragMove).not.toHaveBeenCalled();
+    nativeAdapter.dispose();
+    expect(listeners['mousemove']).toBeUndefined();
   });
 
   it('enforces Layer 1 protectedMode, transientHighlights, reproject, and auto diff decorations', async () => {
@@ -477,6 +505,10 @@ describe('@webgme-viz/text-editor: spans, providers, Monaco adapter & Workspace 
     ws.setProtectedMode(false);
     // Still read-only while diffClient.isDiffMergeActive() returns true
     expect(ctrl.getState().readOnly).toBe(true);
+
+    expect(ws.getState().autoFocusOnHover).toBe(false);
+    ws.setAutoFocusOnHover(true);
+    expect(ws.getState().autoFocusOnHover).toBe(true);
 
     unreg();
     ctrl.destroy();

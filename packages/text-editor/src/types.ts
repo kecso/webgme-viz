@@ -81,6 +81,7 @@ export interface TextEditorBackendAdapter {
   setReadOnlyRanges(ranges: readonly TextLineRange[]): void;
   revealRange(span: { startLine: number; startCol: number; endLine: number; endCol: number }): void;
   revealPosition?(line: number, col?: number): void;
+  focus?(): void;
   onDidChangeContent(listener: (text: string) => void): () => void;
   onDidChangeCursorPosition(listener: (pos: TextPosition) => void): () => void;
   dispose(): void;

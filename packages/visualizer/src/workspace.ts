@@ -45,8 +45,90 @@ export interface GmeWorkspaceState {
   readonly canUndo: boolean;
   readonly canRedo: boolean;
   readonly userId: string | null;
+  /** Opt-in hover auto-focus mode across connected components (`<gme-app auto-focus="hover">`). */
+  readonly autoFocusOnHover: boolean;
   /** Bounded list of recent session/client notifications (newest last) */
   readonly notifications: readonly GmeNotification[];
+}
+
+const MODAL_OPEN_SELECTOR =
+  'dialog[open], .settings-overlay.open, .merge-overlay.open, ' +
+  '.pm-backdrop.open, .np-backdrop.open, .pb-backdrop.open, .gme-modal-backdrop.open, .tr-backdrop.open';
+
+function findDeepActiveElement(doc: Document): Element | null {
+  let active: Element | null = doc.activeElement;
+  while (active && active.shadowRoot?.activeElement) {
+    active = active.shadowRoot.activeElement;
+  }
+  return active;
+}
+
+function isVisibleModalElement(el: Element): boolean {
+  let cur: Node | null = el;
+  while (cur) {
+    if (typeof Element !== 'undefined' && cur instanceof Element) {
+      if (cur.hasAttribute('hidden')) return false;
+      if (typeof getComputedStyle === 'function') {
+        const cs = getComputedStyle(cur);
+        if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+      }
+    }
+    cur =
+      cur.parentNode ??
+      (typeof ShadowRoot !== 'undefined' && cur instanceof ShadowRoot ? cur.host : null);
+  }
+  return true;
+}
+
+function hasOpenModalInTree(root: Document | ShadowRoot): boolean {
+  for (const el of Array.from(root.querySelectorAll(MODAL_OPEN_SELECTOR))) {
+    if (isVisibleModalElement(el)) return true;
+  }
+  for (const el of Array.from(root.querySelectorAll('[aria-modal="true"]'))) {
+    if (isVisibleModalElement(el)) return true;
+  }
+  for (const el of Array.from(root.querySelectorAll('*'))) {
+    if (el.shadowRoot && hasOpenModalInTree(el.shadowRoot)) return true;
+  }
+  return false;
+}
+
+/**
+ * Guard for opt-in `pointerenter` auto-focus across `@webgme-viz` panels:
+ * refuses to steal focus when `host` already holds focus, a modal dialog is open,
+ * or the user is actively typing in an `<input>`, `<select>`, `[contenteditable]`,
+ * or non-Monaco `<textarea>`.
+ */
+export function canAutoFocusOnHover(host: HTMLElement | null | undefined): boolean {
+  if (!host || typeof document === 'undefined') return false;
+  const doc = host.ownerDocument ?? document;
+  const deepActive = findDeepActiveElement(doc);
+  if (deepActive) {
+    let cur: Node | null = deepActive;
+    while (cur) {
+      if (cur === host) return false;
+      cur = cur.parentNode ?? (typeof ShadowRoot !== 'undefined' && cur instanceof ShadowRoot ? cur.host : null);
+    }
+    if (typeof Element !== 'undefined' && deepActive instanceof Element) {
+      if (deepActive.closest('[aria-modal="true"], dialog[open]')) return false;
+      const tag = deepActive.tagName;
+      const inMonacoFind = Boolean(deepActive.closest?.('.find-widget'));
+      const isMonacoSurface =
+        !inMonacoFind &&
+        ((tag === 'TEXTAREA' && deepActive.classList.contains('inputarea')) ||
+          deepActive.classList.contains('native-edit-context') ||
+          deepActive.classList.contains('ime-text-area'));
+      const isEditableInput =
+        !isMonacoSurface &&
+        (tag === 'INPUT' ||
+          tag === 'SELECT' ||
+          tag === 'TEXTAREA' ||
+          (deepActive as HTMLElement).isContentEditable);
+      if (isEditableInput) return false;
+    }
+  }
+  if (hasOpenModalInTree(doc)) return false;
+  return true;
 }
 
 export interface GmeNotificationInput {
@@ -175,6 +257,7 @@ export class GmeWorkspaceStore {
     canUndo: false,
     canRedo: false,
     userId: null,
+    autoFocusOnHover: false,
     notifications: [],
   };
 
@@ -274,6 +357,13 @@ export class GmeWorkspaceStore {
   clearNotifications(): void {
     if (this.state.notifications.length === 0) return;
     this.updateState({ notifications: [] });
+  }
+
+  /** Enables or disables opt-in hover auto-focus across workspace panels. */
+  setAutoFocusOnHover(enabled: boolean): void {
+    const next = Boolean(enabled);
+    if (this.state.autoFocusOnHover === next) return;
+    this.updateState({ autoFocusOnHover: next });
   }
 
   /** Executes `client.undo` on the active branch when supported and available. */

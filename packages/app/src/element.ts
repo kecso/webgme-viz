@@ -47,7 +47,7 @@ function isTextInputTarget(target: EventTarget | null): boolean {
  * toolbars, and footers.
  */
 export class GmeAppElement extends BaseHTMLElement {
-  static observedAttributes = ['project', 'branch', 'server', 'active-object'];
+  static observedAttributes = ['project', 'branch', 'server', 'active-object', 'auto-focus'];
 
   public readonly workspace: GmeWorkspaceStore;
   public readonly toolbarRegistry: ToolbarRegistry;
@@ -168,6 +168,11 @@ export class GmeAppElement extends BaseHTMLElement {
       this.workspace.setActiveObject(activeAttr);
     }
 
+    const autoFocusAttr = this.getAttribute('auto-focus');
+    if (autoFocusAttr !== null) {
+      this.workspace.setAutoFocusOnHover(autoFocusAttr === 'hover' || autoFocusAttr === 'true' || autoFocusAttr === '');
+    }
+
     if (this._connector && this.workspace.getState().status === 'disconnected') {
       void this.connect();
     }
@@ -200,6 +205,10 @@ export class GmeAppElement extends BaseHTMLElement {
     if (oldVal === newVal) return;
     if (name === 'active-object' && newVal !== null) {
       this.workspace.setActiveObject(newVal);
+      return;
+    }
+    if (name === 'auto-focus') {
+      this.workspace.setAutoFocusOnHover(newVal === 'hover' || newVal === 'true' || newVal === '');
       return;
     }
     if (this.reflectingSession && (name === 'project' || name === 'branch')) return;

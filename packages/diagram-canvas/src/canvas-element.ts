@@ -37,6 +37,7 @@ import {
 } from '@webgme-viz/svg-shapes';
 import {
   GME_WORKSPACE_CONTEXT,
+  canAutoFocusOnHover,
   isActionFormFieldVisible,
   requestContext,
   validateActionFormValues,
@@ -156,6 +157,7 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
   private visualizer: WebGMEVisualizer | null = null;
   private _nodeDragMode: NodeDragMode | null = null;
   private _showHiddenInternals: boolean | null = null;
+  private _autoFocusOnHover: boolean | null = null;
   private _overlayContributor: ((ctx: CanvasOverlayContext) => void) | null = null;
   private readonly modalHandlers = new Map<string, RegisteredModalHandler>();
   private lastContextWorldPt: Point | undefined;
@@ -712,9 +714,33 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
   private unsubWorkspaceState: (() => void) | null = null;
   private unsubWorkspaceEditor: (() => void) | null = null;
   private focusActivateHandler: (() => void) | null = null;
+  private hoverFocusHandler: ((ev: PointerEvent) => void) | null = null;
+
+  get autoFocusOnHover(): boolean {
+    if (this._autoFocusOnHover !== null) return this._autoFocusOnHover;
+    const attr = this.getAttribute('auto-focus');
+    if (attr !== null) return attr === 'hover' || attr === 'true' || attr === '';
+    return Boolean(this.workspace?.getState().autoFocusOnHover);
+  }
+
+  set autoFocusOnHover(value: boolean | null) {
+    this._autoFocusOnHover = value === null ? null : Boolean(value);
+  }
 
   connectedCallback(): void {
     if (this.id) this.editorId = this.id;
+    if (!this.hoverFocusHandler) {
+      this.hoverFocusHandler = (ev: PointerEvent) => {
+        if ((ev.buttons ?? 0) !== 0) return;
+        if (!this.autoFocusOnHover) return;
+        if (!canAutoFocusOnHover(this)) return;
+        this.svg?.focus({ preventScroll: true });
+        if (this.workspace && this.visualizer) {
+          this.workspace.setActiveEditor(this.editorId);
+        }
+      };
+      this.addEventListener('pointerenter', this.hoverFocusHandler);
+    }
     if (this.getAttribute('auto-wire') === 'false') return;
     this.unsubWorkspaceContext?.();
     this.unsubWorkspaceContext = requestContext(
@@ -830,6 +856,10 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
       this.removeEventListener('pointerdown', this.focusActivateHandler);
       this.removeEventListener('focusin', this.focusActivateHandler);
       this.focusActivateHandler = null;
+    }
+    if (this.hoverFocusHandler) {
+      this.removeEventListener('pointerenter', this.hoverFocusHandler);
+      this.hoverFocusHandler = null;
     }
     this.visualizer?.setDefaultModalHandler(null);
     this.detach();

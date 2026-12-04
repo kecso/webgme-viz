@@ -146,7 +146,7 @@ export function createMonacoTextEditorAdapter(
     glyphMargin: true,
     fixedOverflowWidgets: true,
     ...(options.overflowWidgetsDomNode ? { overflowWidgetsDomNode: options.overflowWidgetsDomNode } : {}),
-    hover: { enabled: 'on', delay: 180, sticky: true },
+    hover: options.onDiagnosticHover ? { enabled: 'off' } : { enabled: 'on', delay: 180, sticky: true },
     minimap: { enabled: options.minimap ?? false },
   });
 
@@ -243,6 +243,15 @@ export function createMonacoTextEditorAdapter(
     container.addEventListener('mousemove', domMouseMove);
     container.addEventListener('mouseleave', domMouseLeave);
   }
+  const overflowMouseMove = (rawEv: Event) => {
+    const ev = rawEv as MouseEvent;
+    if ((ev.buttons ?? 0) === 0) {
+      ev.stopPropagation();
+    }
+  };
+  if (typeof options.overflowWidgetsDomNode?.addEventListener === 'function') {
+    options.overflowWidgetsDomNode.addEventListener('mousemove', overflowMouseMove);
+  }
 
   return {
     setValue(text: string): void {
@@ -267,15 +276,22 @@ export function createMonacoTextEditorAdapter(
       if (decorations.length === 0) {
         options.onDiagnosticHover?.(null);
       }
-      const next: MonacoModelDeltaDecoration[] = decorations.map((d) => ({
-        range: clampRange(d),
-        options: {
-          className: `gme-text-dec-${d.severity}`,
-          inlineClassName: d.inlineClass ?? `gme-text-inline-${d.severity}`,
-          glyphMarginClassName: d.gutterBadge ? `gme-text-glyph-${d.severity}` : undefined,
-          hoverMessage: d.hoverMessage ? { value: d.hoverMessage } : undefined,
-        },
-      }));
+      const next: MonacoModelDeltaDecoration[] = decorations.map((d) => {
+        const isDiag =
+          d.severity === 'error' ||
+          d.severity === 'conflicted' ||
+          d.severity === 'warning' ||
+          d.severity === 'info';
+        return {
+          range: clampRange(d),
+          options: {
+            className: `gme-text-dec-${d.severity}`,
+            inlineClassName: d.inlineClass ?? `gme-text-inline-${d.severity}`,
+            glyphMarginClassName: d.gutterBadge ? `gme-text-glyph-${d.severity}` : undefined,
+            hoverMessage: !isDiag && d.hoverMessage ? { value: d.hoverMessage } : undefined,
+          },
+        };
+      });
       decorationIds = editor.deltaDecorations(decorationIds, next);
 
       const model = editor.getModel();
@@ -369,6 +385,9 @@ export function createMonacoTextEditorAdapter(
       editor.setPosition({ lineNumber, column });
       editor.focus?.();
     },
+    focus(): void {
+      editor.focus?.();
+    },
     onDidChangeContent(listener: (text: string) => void): () => void {
       contentListener = listener;
       return () => {
@@ -386,6 +405,9 @@ export function createMonacoTextEditorAdapter(
       if (typeof container?.removeEventListener === 'function') {
         container.removeEventListener('mousemove', domMouseMove);
         container.removeEventListener('mouseleave', domMouseLeave);
+      }
+      if (typeof options.overflowWidgetsDomNode?.removeEventListener === 'function') {
+        options.overflowWidgetsDomNode.removeEventListener('mousemove', overflowMouseMove);
       }
       mouseMoveSub?.dispose();
       mouseLeaveSub?.dispose();

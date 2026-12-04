@@ -1,6 +1,7 @@
 import { dragSession, writeDragPayload } from '@webgme-viz/diagram-core';
 import {
   GME_WORKSPACE_CONTEXT,
+  canAutoFocusOnHover,
   requestContext,
   type GmeClientLike,
   type GmeWorkspaceStore,
@@ -66,7 +67,7 @@ export class GmeTreeElement<
   TConfig extends object = Record<string, unknown>,
   TMeta = Record<string, unknown>,
 > extends BaseHTMLElement {
-  static observedAttributes = ['mode', 'flavor', 'title'];
+  static observedAttributes = ['mode', 'flavor', 'title', 'auto-focus'];
 
   protected client: GmeClientLike | null = null;
   protected visualizer: WebGMEVisualizer | null = null;
@@ -75,6 +76,7 @@ export class GmeTreeElement<
   protected _flavor: TreeFlavor<TConfig, TMeta>;
   protected _config: TConfig = {} as TConfig;
   private showHiddenInternalsOverride: boolean | null = null;
+  private _autoFocusOnHover: boolean | null = null;
   private _titleOverride: string | null = null;
   private expandedIds = new Set<string>();
   private expandedInitialized = false;
@@ -207,6 +209,7 @@ export class GmeTreeElement<
           overflow-y: auto;
           padding: 6px 8px 10px;
           min-height: 120px;
+          outline: none;
         }
         .tr-row {
           display: flex;
@@ -368,6 +371,24 @@ export class GmeTreeElement<
         this.close();
       }
     });
+    this.addEventListener('pointerenter', (ev: PointerEvent) => {
+      if ((ev.buttons ?? 0) !== 0 || this._mode !== 'panel') return;
+      if (!this.autoFocusOnHover) return;
+      if (!canAutoFocusOnHover(this)) return;
+      const treeBody = this.panelEl.querySelector<HTMLElement>('.tr-tree');
+      treeBody?.focus({ preventScroll: true });
+    });
+  }
+
+  get autoFocusOnHover(): boolean {
+    if (this._autoFocusOnHover !== null) return this._autoFocusOnHover;
+    const attr = this.getAttribute('auto-focus');
+    if (attr !== null) return attr === 'hover' || attr === 'true' || attr === '';
+    return Boolean(this.workspace?.getState().autoFocusOnHover);
+  }
+
+  set autoFocusOnHover(value: boolean | null) {
+    this._autoFocusOnHover = value === null ? null : Boolean(value);
   }
 
   protected getDefaultMode(): TreeMode {
@@ -832,6 +853,7 @@ export class GmeTreeElement<
     // Tree body
     const treeEl = document.createElement('div');
     treeEl.className = 'tr-tree';
+    treeEl.tabIndex = -1;
     this.panelEl.appendChild(treeEl);
 
     // Optional picker footer
