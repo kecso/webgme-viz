@@ -148,6 +148,9 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
   private overlayLayer!: SVGGElement;
   private menuContainer!: HTMLDivElement;
   private modalBackdrop!: HTMLDivElement;
+  private externalDropZone!: HTMLDivElement;
+  private externalDropPill!: HTMLDivElement;
+  private hoveringExternalBorder = false;
 
   private engine: DiagramEngine | null = null;
   private visualizer: WebGMEVisualizer | null = null;
@@ -394,6 +397,43 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
         .popover-menu button:disabled { opacity: 0.45; cursor: not-allowed; }
         .popover-menu .menu-divider { height: 1px; background: #e2e8f0; margin: 4px 2px; }
         .popover-menu .menu-shortcut { font-size: 10px; color: #94a3b8; font-family: monospace; }
+        .external-drop-zone {
+          position: absolute;
+          inset: 0;
+          pointer-events: none;
+          z-index: 12;
+          opacity: 0;
+          transition: opacity 0.12s ease, box-shadow 0.12s ease;
+        }
+        .external-drop-zone.visible {
+          opacity: 1;
+          box-shadow: inset 0 0 0 36px rgba(59, 130, 246, 0.08);
+        }
+        .external-drop-zone.active {
+          opacity: 1;
+          box-shadow:
+            inset 0 0 0 36px rgba(37, 99, 235, 0.20),
+            inset 0 0 0 38px rgba(37, 99, 235, 0.65);
+        }
+        .external-drop-pill {
+          position: absolute;
+          top: 7px;
+          left: 50%;
+          transform: translateX(-50%);
+          background: rgba(15, 23, 42, 0.88);
+          color: #f8fafc;
+          border: 1px solid #334155;
+          border-radius: 999px;
+          padding: 3px 12px;
+          font-size: 11px;
+          font-weight: 600;
+          white-space: nowrap;
+          box-shadow: 0 4px 12px rgba(15, 23, 42, 0.22);
+        }
+        .external-drop-zone.active .external-drop-pill {
+          background: #1d4ed8;
+          border-color: #1e40af;
+        }
         .gme-modal-backdrop {
           position: absolute;
           inset: 0;
@@ -532,10 +572,16 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
     this.menuContainer = document.createElement('div');
     this.menuContainer.className = 'popover-menu';
 
+    this.externalDropZone = document.createElement('div');
+    this.externalDropZone.className = 'external-drop-zone';
+    this.externalDropPill = document.createElement('div');
+    this.externalDropPill.className = 'external-drop-pill';
+    this.externalDropZone.appendChild(this.externalDropPill);
+
     this.modalBackdrop = document.createElement('div');
     this.modalBackdrop.className = 'gme-modal-backdrop';
 
-    shadow.append(this.svg, this.menuContainer, this.modalBackdrop);
+    shadow.append(this.svg, this.externalDropZone, this.menuContainer, this.modalBackdrop);
     this.attachDomListeners();
   }
 
@@ -749,7 +795,10 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
       engine.on('viewportChange', () => this.applyViewport()),
       engine.on('selectionChange', () => this.render()),
       engine.on('highlightChange', () => this.render()),
-      engine.on('connectionDraftChange', () => this.renderOverlay()),
+      engine.on('connectionDraftChange', () => {
+        this.renderOverlay();
+        this.updateExternalDropZone();
+      }),
       engine.on('dropFeedbackChange', () => this.renderDropFeedback()),
     ];
     this.applyViewport();
@@ -768,7 +817,9 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
     this.nodesLayer?.replaceChildren();
     this.edgesLayer?.replaceChildren();
     this.overlayLayer?.replaceChildren();
+    this.hoveringExternalBorder = false;
     this.engine = null;
+    this.updateExternalDropZone();
   }
 
   disconnectedCallback(): void {
@@ -832,6 +883,41 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
 
   private isConnectAllowed(): boolean {
     return !this.engine?.readOnly && this.visualizer?.getFlavor().capabilities.allowConnect !== false;
+  }
+
+  private isExternalDropAllowed(): boolean {
+    return Boolean(
+      this.isConnectAllowed() &&
+        this.visualizer?.getFlavor().capabilities.allowExternalConnectionDrop,
+    );
+  }
+
+  private isPointInExternalBorder(screenPt: Point, insetPx = 36): boolean {
+    const w = this.svg?.clientWidth || this.clientWidth || 0;
+    const h = this.svg?.clientHeight || this.clientHeight || 0;
+    if (w <= 0 || h <= 0) return false;
+    const effInset = Math.min(insetPx, Math.floor(Math.min(w, h) / 4));
+    return (
+      screenPt.x <= effInset ||
+      screenPt.y <= effInset ||
+      screenPt.x >= w - effInset ||
+      screenPt.y >= h - effInset
+    );
+  }
+
+  private updateExternalDropZone(): void {
+    if (!this.externalDropZone) return;
+    const draft = this.engine?.getConnectionDraft() ?? null;
+    const show = Boolean(draft && this.isExternalDropAllowed());
+    this.externalDropZone.classList.toggle('visible', show);
+    const active = show && this.hoveringExternalBorder;
+    this.externalDropZone.classList.toggle('active', active);
+    if (show) {
+      const label =
+        this.visualizer?.getFlavor().capabilities.externalConnectionDropLabel ||
+        'Drop on outer edge to link external element...';
+      this.externalDropPill.textContent = label;
+    }
   }
 
   private getScreenPoint(ev: { clientX: number; clientY: number }): Point {
@@ -1916,7 +2002,10 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
         const hovered = this.resolveEndpointFromTarget(
           this.shadowRoot?.elementFromPoint(ev.clientX, ev.clientY) ?? null,
         );
+        this.hoveringExternalBorder =
+          !hovered && this.isExternalDropAllowed() && this.isPointInExternalBorder(screenPt);
         this.engine.updateConnectionDraft(worldPt, hovered);
+        this.updateExternalDropZone();
       } else if (this.dragState.kind === 'move') {
         const dx = worldPt.x - this.dragState.startWorld.x;
         const dy = worldPt.y - this.dragState.startWorld.y;
@@ -1988,15 +2077,18 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
         }
       } else if (state.kind === 'connect') {
         const draft = this.engine.getConnectionDraft();
+        const screenPt = this.getScreenPoint(ev);
         const hovered = this.resolveEndpointFromTarget(
           this.shadowRoot?.elementFromPoint(ev.clientX, ev.clientY) ?? null,
         );
+        const onExternalBorder =
+          !hovered && this.isExternalDropAllowed() && this.isPointInExternalBorder(screenPt);
+        this.hoveringExternalBorder = false;
         if (draft && hovered && draft.validTargetKeys.has(endpointKey(hovered))) {
           const choices = this.visualizer
             ? this.visualizer.getPossibleConnectionTypes(draft.source, hovered)
             : [];
           if (choices.length > 1) {
-            const screenPt = this.getScreenPoint(ev);
             const src = draft.source;
             this.engine.cancelConnectionDraft();
             this.showActionMenu(
@@ -2017,9 +2109,20 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
           } else {
             this.engine.commitConnectionDraft(hovered, choices[0]?.id);
           }
+        } else if (draft && onExternalBorder) {
+          const src = draft.source;
+          const worldPt = this.engine.screenToWorld(screenPt);
+          this.engine.cancelConnectionDraft();
+          this.engine.dispatchIntent({
+            type: 'createEdgeToExternal',
+            src,
+            worldPos: worldPt,
+            screenPos: screenPt,
+          });
         } else {
           this.engine.cancelConnectionDraft();
         }
+        this.updateExternalDropZone();
       }
     });
 

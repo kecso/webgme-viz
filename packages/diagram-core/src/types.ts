@@ -235,6 +235,7 @@ export type DiagramIntent =
   | { type: 'rotateNodes'; ids: string[]; deltaDeg: number }
   | { type: 'deleteSelection'; nodeIds: string[]; edgeIds: string[] }
   | { type: 'createEdge'; src: EndpointRef; dst: EndpointRef; edgeKind?: string; connectionTypeId?: string }
+  | { type: 'createEdgeToExternal'; src: EndpointRef; worldPos: Point; screenPos?: Point; edgeKind?: string }
   | { type: 'reconnectEdge'; edgeId: string; end: 'src' | 'dst'; newEndpoint: EndpointRef }
   | { type: 'updateWaypoints'; edgeId: string; waypoints: Point[] }
   | { type: 'editNodeLabel'; nodeId: string; newValue: string }

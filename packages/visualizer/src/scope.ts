@@ -134,6 +134,10 @@ export interface FlavorCapabilities {
   allowRotation: boolean;
   /** Whether interactive node/port connection drawing is enabled on the diagram canvas (default `true`). */
   allowConnect?: boolean;
+  /** Whether dropping an active connection drag on the outer border of the canvas offers an external target picker. */
+  allowExternalConnectionDrop?: boolean;
+  /** Pill label shown inside the outer border drop zone during a connection drag when `allowExternalConnectionDrop` is enabled. */
+  externalConnectionDropLabel?: string;
   connectToConnection: boolean;
   allowDragCopy: boolean;
   editableTabs: boolean;
