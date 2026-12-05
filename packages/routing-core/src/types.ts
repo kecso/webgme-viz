@@ -22,6 +22,11 @@ export interface RoutingSnapshot {
    * for non-box shapes (diamonds, circles, hexagons, concave polygons).
    */
   obstaclePolygons?: ReadonlyArray<readonly Point[] | null>;
+  /**
+   * Optional per-edge ancestor/container obstacle indices (indexed by edgeIdx)
+   * exempted during post-routing cleanup and overlap validation.
+   */
+  edgeIgnoreObstacles?: ReadonlyArray<readonly number[] | null>;
 }
 
 export interface RoutingResult {

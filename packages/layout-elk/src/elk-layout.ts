@@ -115,45 +115,68 @@ export class ElkLayoutEngine implements ILayoutEngine {
     const cornerNodes = sortedNodes.filter((n) => !n.isFrame && n.cornerPlacement !== undefined);
     const flowNodes = sortedNodes.filter((n) => !n.isFrame && n.cornerPlacement === undefined);
     const hasPartition = flowNodes.some((n) => n.partition !== undefined);
+    const containerSizes: Record<string, Size> = {};
 
     if (flowNodes.length > 0) {
+      const flowNodeById = new Map(flowNodes.map((n) => [n.id, n]));
+      const effectiveParent = new Map<string, string>();
+      for (const n of flowNodes) {
+        if (!n.parentId || n.parentId === n.id || !flowNodeById.has(n.parentId)) continue;
+        // Cycle guard along parent chain
+        const seen = new Set<string>([n.id]);
+        let cur: string | undefined = n.parentId;
+        let valid = true;
+        while (cur) {
+          if (seen.has(cur)) {
+            valid = false;
+            break;
+          }
+          seen.add(cur);
+          const parentNode = flowNodeById.get(cur);
+          cur = parentNode?.parentId && flowNodeById.has(parentNode.parentId) ? parentNode.parentId : undefined;
+        }
+        if (valid) {
+          effectiveParent.set(n.id, n.parentId);
+        }
+      }
+
+      const childrenByParent = new Map<string, LayoutNodeInput[]>();
+      const topLevelFlowNodes: LayoutNodeInput[] = [];
+      for (const n of flowNodes) {
+        const pid = effectiveParent.get(n.id);
+        if (pid) {
+          const list = childrenByParent.get(pid) ?? [];
+          list.push(n);
+          childrenByParent.set(pid, list);
+        } else {
+          topLevelFlowNodes.push(n);
+        }
+      }
+
+      const hasCompound = flowNodes.some((n) => effectiveParent.has(n.id) || n.isContainer === true);
       const nodePortIds = new Map<string, Set<string>>();
-      const children: ElkNode[] = flowNodes.map((n) => {
+
+      for (const n of flowNodes) {
         const portIds = new Set<string>();
-        const ports: ElkPort[] | undefined = n.ports?.map((p) => {
-          const eid = portKey(n.id, p.id);
+        for (const p of n.ports ?? []) {
           portIds.add(p.id);
-          const portSide = p.side ? SIDE_MAP[p.side] : undefined;
-          return {
-            id: eid,
-            x: p.localX,
-            y: p.localY,
-            width: 8,
-            height: 8,
-            ...(portSide ? { layoutOptions: { 'org.eclipse.elk.port.side': portSide } } : {}),
-          };
-        });
+        }
         nodePortIds.set(n.id, portIds);
+      }
 
-        const nodeOpts: Record<string, string> = {};
-        if (ports && ports.length > 0) {
-          nodeOpts['org.eclipse.elk.portConstraints'] = 'FIXED_SIDE';
+      const edgesByContainer = new Map<string, ElkExtendedEdge[]>();
+      const rootEdges: ElkExtendedEdge[] = [];
+      const strictAncestors = (nodeId: string): string[] => {
+        const list: string[] = [];
+        let cur = effectiveParent.get(nodeId);
+        while (cur) {
+          list.push(cur);
+          cur = effectiveParent.get(cur);
         }
-        if (n.partition !== undefined) {
-          nodeOpts['org.eclipse.elk.partitioning.partition'] = String(n.partition);
-        }
-
-        return {
-          id: n.id,
-          width: n.w,
-          height: n.h,
-          ...(ports ? { ports } : {}),
-          ...(Object.keys(nodeOpts).length > 0 ? { layoutOptions: nodeOpts } : {}),
-        };
-      });
+        return list;
+      };
 
       const flowNodeIds = new Set(flowNodes.map((n) => n.id));
-      const elkEdges: ElkExtendedEdge[] = [];
       for (const e of edges) {
         if (!flowNodeIds.has(e.srcNodeId) || !flowNodeIds.has(e.dstNodeId)) continue;
         const srcPorts = nodePortIds.get(e.srcNodeId);
@@ -166,12 +189,76 @@ export class ElkLayoutEngine implements ILayoutEngine {
           e.dstPortId && dstPorts?.has(e.dstPortId)
             ? portKey(e.dstNodeId, e.dstPortId)
             : e.dstNodeId;
-        elkEdges.push({
+        const elkEdge: ElkExtendedEdge = {
           id: e.id,
           sources: [srcRef],
           targets: [dstRef],
-        });
+        };
+
+        const srcAnc = strictAncestors(e.srcNodeId);
+        const dstAncSet = new Set(strictAncestors(e.dstNodeId));
+        const lca = srcAnc.find((a) => dstAncSet.has(a) && a !== e.srcNodeId && a !== e.dstNodeId);
+        if (lca) {
+          const list = edgesByContainer.get(lca) ?? [];
+          list.push(elkEdge);
+          edgesByContainer.set(lca, list);
+        } else {
+          rootEdges.push(elkEdge);
+        }
       }
+
+      const buildElkNode = (n: LayoutNodeInput): ElkNode => {
+        const ports: ElkPort[] | undefined = n.ports?.map((p) => {
+          const eid = portKey(n.id, p.id);
+          const portSide = p.side ? SIDE_MAP[p.side] : undefined;
+          return {
+            id: eid,
+            x: p.localX,
+            y: p.localY,
+            width: 8,
+            height: 8,
+            ...(portSide ? { layoutOptions: { 'org.eclipse.elk.port.side': portSide } } : {}),
+          };
+        });
+
+        const nodeOpts: Record<string, string> = {};
+        if (ports && ports.length > 0) {
+          nodeOpts['org.eclipse.elk.portConstraints'] = 'FIXED_SIDE';
+        }
+        if (n.partition !== undefined) {
+          nodeOpts['org.eclipse.elk.partitioning.partition'] = String(n.partition);
+        }
+
+        const childList = childrenByParent.get(n.id) ?? [];
+        const isContainerNode = childList.length > 0 || n.isContainer === true;
+        if (isContainerNode) {
+          const cPad = n.containerPadding ?? 24;
+          const headerH = n.containerHeaderHeight ?? 34;
+          nodeOpts['org.eclipse.elk.padding'] = `[top=${headerH + cPad},left=${cPad},bottom=${cPad},right=${cPad}]`;
+          nodeOpts['org.eclipse.elk.nodeSize.constraints'] = 'MINIMUM_SIZE';
+          nodeOpts['org.eclipse.elk.nodeSize.minimum'] = `(${Math.max(n.w, 120)},${Math.max(n.h, headerH + cPad * 2)})`;
+          nodeOpts['org.eclipse.elk.spacing.nodeNode'] = String(Math.max(24, Math.round(nodeSpacing * 0.75)));
+          nodeOpts['org.eclipse.elk.layered.spacing.nodeNodeBetweenLayers'] = String(
+            Math.max(40, Math.round(layerSpacing * 0.75)),
+          );
+          if (n.containerDirection) {
+            nodeOpts['org.eclipse.elk.direction'] = DIRECTION_MAP[n.containerDirection];
+          }
+        }
+
+        const containerEdges = edgesByContainer.get(n.id);
+        return {
+          id: n.id,
+          width: n.w,
+          height: n.h,
+          ...(ports ? { ports } : {}),
+          ...(childList.length > 0 ? { children: childList.map(buildElkNode) } : {}),
+          ...(containerEdges && containerEdges.length > 0 ? { edges: containerEdges } : {}),
+          ...(Object.keys(nodeOpts).length > 0 ? { layoutOptions: nodeOpts } : {}),
+        };
+      };
+
+      const children: ElkNode[] = topLevelFlowNodes.map(buildElkNode);
 
       const graphOptions: Record<string, string> = {
         'org.eclipse.elk.algorithm': this.algorithm,
@@ -182,6 +269,7 @@ export class ElkLayoutEngine implements ILayoutEngine {
         'org.eclipse.elk.layered.spacing.edgeNodeBetweenLayers': '28',
         'org.eclipse.elk.padding': `[top=${pad},left=${pad},bottom=${pad},right=${pad}]`,
         'org.eclipse.elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
+        ...(hasCompound ? { 'org.eclipse.elk.hierarchyHandling': 'INCLUDE_CHILDREN' } : {}),
         ...(hasPartition ? { 'org.eclipse.elk.partitioning.activate': 'true' } : {}),
         ...this.extraElkOptions,
       };
@@ -190,19 +278,35 @@ export class ElkLayoutEngine implements ILayoutEngine {
         id: 'root',
         layoutOptions: graphOptions,
         children,
-        edges: elkEdges,
+        edges: rootEdges,
       });
 
       if (signal?.aborted) {
         throw new Error('Layout aborted');
       }
 
-      for (const child of laidOut.children ?? []) {
-        positions[child.id] = {
-          x: Math.round(child.x ?? pad),
-          y: Math.round(child.y ?? pad),
-        };
-      }
+      const collectWorld = (elkNodes: readonly ElkNode[] | undefined, offsetX: number, offsetY: number, isRootLevel: boolean): void => {
+        if (!elkNodes) return;
+        for (const child of elkNodes) {
+          const wx = Math.round(offsetX + (child.x ?? (isRootLevel ? pad : 0)));
+          const wy = Math.round(offsetY + (child.y ?? (isRootLevel ? pad : 0)));
+          positions[child.id] = { x: wx, y: wy };
+          const orig = flowNodeById.get(child.id);
+          const isContainerNode =
+            (childrenByParent.get(child.id)?.length ?? 0) > 0 || orig?.isContainer === true;
+          if (orig && isContainerNode) {
+            containerSizes[child.id] = {
+              w: Math.round(Math.max(orig.w, child.width ?? orig.w)),
+              h: Math.round(Math.max(orig.h, child.height ?? orig.h)),
+            };
+          }
+          if (child.children && child.children.length > 0) {
+            collectWorld(child.children, wx, wy, false);
+          }
+        }
+      };
+
+      collectWorld(laidOut.children, 0, 0, true);
 
       // Preserve pinned coordinates when provided on flow nodes
       for (const n of flowNodes) {
@@ -211,6 +315,10 @@ export class ElkLayoutEngine implements ILayoutEngine {
         }
       }
     }
+
+    const effectiveFlowNodes = flowNodes.map((n) =>
+      containerSizes[n.id] ? { ...n, ...containerSizes[n.id] } : n,
+    );
 
     if (cornerNodes.length > 0) {
       const cornerGap = Math.max(24, Math.round(nodeSpacing * 0.6));
@@ -227,7 +335,7 @@ export class ElkLayoutEngine implements ILayoutEngine {
         topLeftBottom = tlY - 16;
       }
 
-      const flowBounds = computeBounds(flowNodes, positions);
+      const flowBounds = computeBounds(effectiveFlowNodes, positions);
       if (flowBounds) {
         const minFlowY = topLeftNodes.length > 0 ? topLeftBottom + cornerGap : pad;
         const dy = flowBounds.y < minFlowY ? minFlowY - flowBounds.y : 0;
@@ -243,7 +351,7 @@ export class ElkLayoutEngine implements ILayoutEngine {
         }
       }
 
-      const shiftedBounds = computeBounds(flowNodes, positions) ?? { x: pad, y: pad, w: 220, h: 120 };
+      const shiftedBounds = computeBounds(effectiveFlowNodes, positions) ?? { x: pad, y: pad, w: 220, h: 120 };
       let trY = pad;
       for (const cn of topRightNodes) {
         positions[cn.id] = { x: Math.round(shiftedBounds.x + shiftedBounds.w + cornerGap), y: trY };
@@ -261,13 +369,14 @@ export class ElkLayoutEngine implements ILayoutEngine {
       }
     }
 
-    let sizes: Record<string, Size> | undefined;
+    let sizes: Record<string, Size> | undefined =
+      Object.keys(containerSizes).length > 0 ? { ...containerSizes } : undefined;
     let portPositions: LayoutResult['portPositions'];
 
     if (frameNodes.length > 0) {
-      sizes = {};
+      sizes = sizes ?? {};
       portPositions = {};
-      const innerNodes = [...flowNodes, ...cornerNodes];
+      const innerNodes = [...effectiveFlowNodes, ...cornerNodes];
 
       for (const frame of frameNodes) {
         const framePad = frame.framePadding ?? 36;

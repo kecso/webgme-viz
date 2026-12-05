@@ -64,6 +64,30 @@ function pointOnSide(
   return { x: node.x + node.w * t, y: node.y, sideMask: SideMask.N, angleDeg: 270 };
 }
 
+function isPointStrictlyInside(pt: Point, node: SceneNode): boolean {
+  return pt.x > node.x && pt.x < node.x + node.w && pt.y > node.y && pt.y < node.y + node.h;
+}
+
+function resolveNearestSideInside(
+  node: SceneNode,
+  insidePt: Point,
+  hintMask?: SideMask,
+): SideMask {
+  const distances: Array<{ side: SideMask; dist: number }> = [
+    { side: SideMask.N, dist: insidePt.y - node.y },
+    { side: SideMask.S, dist: node.y + node.h - insidePt.y },
+    { side: SideMask.W, dist: insidePt.x - node.x },
+    { side: SideMask.E, dist: node.x + node.w - insidePt.x },
+  ];
+  const filtered =
+    hintMask && hintMask !== SideMask.ALL
+      ? distances.filter((d) => (hintMask & d.side) !== 0)
+      : distances;
+  const pool = filtered.length > 0 ? filtered : distances;
+  pool.sort((a, b) => a.dist - b.dist);
+  return pool[0]!.side;
+}
+
 function resolveEndpointGeometry(
   ref: EndpointRef,
   nodeMap: Map<string, { node: SceneNode; idx: number }>,
@@ -87,10 +111,53 @@ function resolveEndpointGeometry(
     }
   }
 
-  // Node-level whole-side connection area
+  // Node-level whole-side connection area (flip stub inward when targeting own nested child)
+  if (isPointStrictlyInside(otherCenter, node)) {
+    const side = resolveNearestSideInside(node, otherCenter, ref.sideMask);
+    const frac =
+      side === SideMask.N || side === SideMask.S
+        ? node.w > 0
+          ? (otherCenter.x - node.x) / node.w
+          : 0.5
+        : node.h > 0
+          ? (otherCenter.y - node.y) / node.h
+          : 0.5;
+    const pt = pointOnSide(node, side, frac);
+    return {
+      ownerIdx: idx,
+      ...pt,
+      angleDeg: (pt.angleDeg + 180) % 360,
+      isPortless: true,
+    };
+  }
+
   const side = resolveSideFromHintOrTarget(node, otherCenter, ref.sideMask);
   const pt = pointOnSide(node, side, 0.5);
   return { ownerIdx: idx, ...pt, isPortless: true };
+}
+
+function getNodeParentId(node: SceneNode): string | undefined {
+  if (typeof node.parentId === 'string' && node.parentId.length > 0) return node.parentId;
+  const raw = node.data?.['parentId'];
+  return typeof raw === 'string' && raw.length > 0 ? raw : undefined;
+}
+
+function collectAncestorObstacleIndices(
+  nodeId: string,
+  nodeMap: Map<string, { node: SceneNode; idx: number }>,
+  out: Set<number>,
+): void {
+  const visited = new Set<string>([nodeId]);
+  let cur = nodeMap.get(nodeId)?.node;
+  while (cur) {
+    const pid = getNodeParentId(cur);
+    if (!pid || visited.has(pid)) break;
+    visited.add(pid);
+    const pEntry = nodeMap.get(pid);
+    if (!pEntry) break;
+    if (pEntry.idx >= 0) out.add(pEntry.idx);
+    cur = pEntry.node;
+  }
 }
 
 /**
@@ -131,6 +198,37 @@ export function packRoutingSnapshot(input: RoutingSceneInput): PackedRoutingScen
         const obsIdx = nextObsIdx++;
         obstacleNums.push(obsIdx, n.x + n.w - rawTrInset.w, n.y, rawTrInset.w, rawTrInset.h, obstaclePadding);
         if (obstaclePolygons) obstaclePolygons.push(null);
+      }
+      continue;
+    }
+
+    const isContainer = n.isContainer === true || n.data?.['isContainer'] === true;
+    if (isContainer) {
+      const rawHeaderInset = n.data?.['containerHeaderInset'] as { w?: unknown; h?: unknown } | undefined;
+      const rawHeaderH =
+        typeof n.containerHeaderHeight === 'number'
+          ? n.containerHeaderHeight
+          : typeof n.data?.['containerHeaderHeight'] === 'number'
+            ? n.data['containerHeaderHeight']
+            : 0;
+      if (
+        rawHeaderInset &&
+        typeof rawHeaderInset.w === 'number' &&
+        typeof rawHeaderInset.h === 'number' &&
+        rawHeaderInset.w > 0 &&
+        rawHeaderInset.h > 0
+      ) {
+        const obsIdx = nextObsIdx++;
+        nodeMap.set(n.id, { node: n, idx: obsIdx });
+        obstacleNums.push(obsIdx, n.x, n.y, rawHeaderInset.w, rawHeaderInset.h, obstaclePadding);
+        if (obstaclePolygons) obstaclePolygons.push(null);
+      } else if (rawHeaderH > 0) {
+        const obsIdx = nextObsIdx++;
+        nodeMap.set(n.id, { node: n, idx: obsIdx });
+        obstacleNums.push(obsIdx, n.x, n.y, n.w, rawHeaderH, obstaclePadding);
+        if (obstaclePolygons) obstaclePolygons.push(null);
+      } else {
+        nodeMap.set(n.id, { node: n, idx: -1 });
       }
       continue;
     }
@@ -228,6 +326,7 @@ export function packRoutingSnapshot(input: RoutingSceneInput): PackedRoutingScen
   const waypointRecords: number[] = [];
   const edgeIdByIndex: string[] = [];
   const dirtyIndices: number[] = [];
+  let edgeIgnoreObstacles: Array<number[] | null> | undefined;
 
   const registerPort = (
     key: string,
@@ -252,6 +351,16 @@ export function packRoutingSnapshot(input: RoutingSceneInput): PackedRoutingScen
     const edgeIdx = edgeIdByIndex.length;
     edgeIdByIndex.push(edge.id);
 
+    const ancestorObs = new Set<number>();
+    collectAncestorObstacleIndices(edge.src.nodeId, nodeMap, ancestorObs);
+    collectAncestorObstacleIndices(edge.dst.nodeId, nodeMap, ancestorObs);
+    if (ancestorObs.size > 0) {
+      if (!edgeIgnoreObstacles) edgeIgnoreObstacles = new Array<number[] | null>(edgeIdx).fill(null);
+      edgeIgnoreObstacles[edgeIdx] = Array.from(ancestorObs);
+    } else if (edgeIgnoreObstacles) {
+      edgeIgnoreObstacles.push(null);
+    }
+
     const wpOffset = waypointRecords.length / 2;
     const wpList = edge.waypoints ?? [];
     for (const wp of wpList) {
@@ -274,6 +383,7 @@ export function packRoutingSnapshot(input: RoutingSceneInput): PackedRoutingScen
     waypoints: new Float32Array(waypointRecords),
     dirtyEdges: dirtyEdgeIds ? new Uint32Array(dirtyIndices) : undefined,
     obstaclePolygons,
+    ...(edgeIgnoreObstacles ? { edgeIgnoreObstacles } : {}),
   };
 
   return { snapshot, edgeIdByIndex };

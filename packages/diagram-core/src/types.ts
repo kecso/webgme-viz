@@ -159,6 +159,12 @@ export interface SceneNode {
    */
   obstaclePolygon?: Point[];
   ports: ScenePort[];
+  /** Optional parent container node ID for compound/nested diagrams */
+  parentId?: string;
+  /** Marks this node as an expanded compound container hosting child nodes */
+  isContainer?: boolean;
+  /** Reserved top header height (px) inside an expanded container before child content */
+  containerHeaderHeight?: number;
   status?: SceneDiffStatus;
   ghost?: boolean;
   opacity?: number;

@@ -172,6 +172,7 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
   private svg!: SVGSVGElement;
   private gridPattern!: SVGPatternElement;
   private viewportGroup!: SVGGElement;
+  private containersLayer!: SVGGElement;
   private edgesLayer!: SVGGElement;
   private nodesLayer!: SVGGElement;
   private overlayLayer!: SVGGElement;
@@ -312,8 +313,9 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
   zoomToReadable(options: { targetFontSizePx?: number; lockZoom?: boolean } = {}): boolean {
     if (!this.engine) return false;
     const fontSizes: number[] = [];
-    if (this.nodesLayer) {
-      for (const el of Array.from(this.nodesLayer.querySelectorAll('text'))) {
+    for (const layer of [this.containersLayer, this.nodesLayer]) {
+      if (!layer) continue;
+      for (const el of Array.from(layer.querySelectorAll('text'))) {
         if (!el.textContent?.trim()) continue;
         const raw = Number.parseFloat(el.getAttribute('font-size') || '');
         if (Number.isFinite(raw) && raw > 0) fontSizes.push(raw);
@@ -793,10 +795,11 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
     this.svg.appendChild(bg);
 
     this.viewportGroup = svgEl('g', { class: 'viewport-group' });
+    this.containersLayer = svgEl('g', { class: 'containers-layer' });
     this.edgesLayer = svgEl('g', { class: 'edges-layer' });
     this.nodesLayer = svgEl('g', { class: 'nodes-layer' });
     this.overlayLayer = svgEl('g', { class: 'overlay-layer' });
-    this.viewportGroup.append(this.edgesLayer, this.nodesLayer, this.overlayLayer);
+    this.viewportGroup.append(this.containersLayer, this.edgesLayer, this.nodesLayer, this.overlayLayer);
     this.svg.appendChild(this.viewportGroup);
 
     this.menuContainer = document.createElement('div');
@@ -1197,6 +1200,7 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
       entry.group.remove();
     }
     this.nodeDomCache.clear();
+    this.containersLayer?.replaceChildren();
     this.nodesLayer?.replaceChildren();
     this.edgesLayer?.replaceChildren();
     this.overlayLayer?.replaceChildren();
@@ -1514,15 +1518,71 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
 
     this.svg.classList.toggle('is-connecting', Boolean(draft));
 
-    for (let idx = 0; idx < nodes.length; idx++) {
-      const node = nodes[idx]!;
+    const nodeById = new Map<string, SceneNode>(nodes.map((n) => [n.id, n]));
+    const depthCache = new Map<string, number>();
+    const getDepth = (node: SceneNode): number => {
+      const cached = depthCache.get(node.id);
+      if (cached !== undefined) return cached;
+      if (node.data?.['isDiagramFrame'] === true) {
+        depthCache.set(node.id, -1);
+        return -1;
+      }
+      let depth = 0;
+      const seen = new Set<string>([node.id]);
+      let pid =
+        typeof node.parentId === 'string' && node.parentId.length > 0
+          ? node.parentId
+          : typeof node.data?.['parentId'] === 'string' && node.data['parentId'].length > 0
+            ? node.data['parentId']
+            : undefined;
+      while (pid && !seen.has(pid)) {
+        const parent = nodeById.get(pid);
+        if (!parent) break;
+        seen.add(pid);
+        depth += 1;
+        pid =
+          typeof parent.parentId === 'string' && parent.parentId.length > 0
+            ? parent.parentId
+            : typeof parent.data?.['parentId'] === 'string' && parent.data['parentId'].length > 0
+              ? parent.data['parentId']
+              : undefined;
+      }
+      depthCache.set(node.id, depth);
+      return depth;
+    };
+
+    const isContainerNode = (node: SceneNode): boolean =>
+      node.data?.['isDiagramFrame'] !== true &&
+      (node.isContainer === true || node.data?.['isContainer'] === true);
+
+    const indexedNodes = nodes.map((node, origIdx) => ({
+      node,
+      origIdx,
+      isFrame: node.data?.['isDiagramFrame'] === true,
+      isContainer: isContainerNode(node),
+      depth: getDepth(node),
+    }));
+    const orderedEntries = [
+      ...indexedNodes
+        .filter((item) => item.isFrame || item.isContainer)
+        .sort((a, b) => a.depth - b.depth || a.origIdx - b.origIdx),
+      ...indexedNodes
+        .filter((item) => !item.isFrame && !item.isContainer)
+        .sort((a, b) => a.depth - b.depth || a.origIdx - b.origIdx),
+    ];
+
+    let containerDomIdx = 0;
+    let nodeDomIdx = 0;
+
+    for (let idx = 0; idx < orderedEntries.length; idx++) {
+      const { node, isFrame, isContainer } = orderedEntries[idx]!;
       const entry = this.getOrCreateNodeEntry(node.id);
-      const isFrame = node.data?.['isDiagramFrame'] === true;
       const nodeEpKey = endpointKey({ nodeId: node.id });
       const isValidPortlessTarget = Boolean(draft && node.ports.length === 0 && validTargets.has(nodeEpKey));
       const nodeChannels = this.engine.getEntityHighlightChannels(node.id);
       const classes = ['node-group'];
       if (isFrame) classes.push('diagram-frame');
+      if (isContainer) classes.push('node-container');
       if (selectedNodes.has(node.id)) classes.push('selected');
       if (searchMatches.has(node.id)) classes.push('search-match');
       if (node.status && node.status !== 'unchanged') classes.push(`status-${node.status}`);
@@ -1551,7 +1611,7 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
         `translate(${node.x} ${node.y})${node.rotation ? ` rotate(${node.rotation} ${node.w / 2} ${node.h / 2})` : ''}`,
       );
 
-      if (isFrame) {
+      if (isFrame || isContainer) {
         if (!entry.frameBorder) {
           entry.frameBorder = svgEl('rect', { class: 'frame-border', 'pointer-events': 'none' });
           entry.group.insertBefore(entry.frameBorder, entry.bodyContainer);
@@ -1560,10 +1620,29 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
         entry.frameBorder.setAttribute('y', '0');
         entry.frameBorder.setAttribute('width', String(node.w));
         entry.frameBorder.setAttribute('height', String(node.h));
-        entry.frameBorder.setAttribute('rx', '0');
-        entry.frameBorder.setAttribute('fill', 'none');
-        entry.frameBorder.setAttribute('stroke', node.borderColor ?? '#0f172a');
-        entry.frameBorder.setAttribute('stroke-width', '1.5');
+        if (isFrame) {
+          entry.frameBorder.setAttribute('rx', '0');
+          entry.frameBorder.setAttribute('fill', 'none');
+          entry.frameBorder.setAttribute('stroke', node.borderColor ?? '#0f172a');
+          entry.frameBorder.setAttribute('stroke-width', '1.5');
+          entry.frameBorder.removeAttribute('stroke-dasharray');
+        } else {
+          const radius =
+            typeof node.data?.['containerRadius'] === 'number' ? node.data['containerRadius'] : 12;
+          const strokeWidth =
+            typeof node.data?.['containerStrokeWidth'] === 'number'
+              ? node.data['containerStrokeWidth']
+              : 1.5;
+          entry.frameBorder.setAttribute('rx', String(radius));
+          entry.frameBorder.setAttribute('fill', node.color ?? '#ffffff');
+          entry.frameBorder.setAttribute('stroke', node.borderColor ?? '#0f172a');
+          entry.frameBorder.setAttribute('stroke-width', String(strokeWidth));
+          if (typeof node.data?.['containerDashArray'] === 'string' && node.data['containerDashArray']) {
+            entry.frameBorder.setAttribute('stroke-dasharray', node.data['containerDashArray']);
+          } else {
+            entry.frameBorder.removeAttribute('stroke-dasharray');
+          }
+        }
       } else if (entry.frameBorder) {
         entry.frameBorder.remove();
         entry.frameBorder = undefined;
@@ -1591,8 +1670,8 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
         bodyEl = patchSvgDom(entry.bodyContainer, svgTree, document);
         const renderedH = Number(svgTree.attrs['height']) || node.h;
         const renderedW = Number(svgTree.attrs['width']) || node.w;
-        boxW = isFrame ? node.w : Math.max(node.w, renderedW);
-        boxH = isFrame ? node.h : Math.max(node.h, renderedH);
+        boxW = isFrame || isContainer ? node.w : Math.max(node.w, renderedW);
+        boxH = isFrame || isContainer ? node.h : Math.max(node.h, renderedH);
 
         // Update selection / search / drop highlight frame
         entry.selectionRing.setAttribute('width', String(boxW + 6));
@@ -1738,10 +1817,12 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
         }
       }
 
-      // Keep DOM ordering synchronized without removing unchanged nodes
-      const currentAtIdx = this.nodesLayer.childNodes[idx];
-      if (currentAtIdx !== entry.group) {
-        this.nodesLayer.insertBefore(entry.group, currentAtIdx ?? null);
+      // Keep DOM ordering synchronized per layer without removing unchanged nodes
+      const targetLayer = isFrame || isContainer ? this.containersLayer : this.nodesLayer;
+      const layerIdx = isFrame || isContainer ? containerDomIdx++ : nodeDomIdx++;
+      const currentAtIdx = targetLayer.childNodes[layerIdx];
+      if (entry.group.parentNode !== targetLayer || currentAtIdx !== entry.group) {
+        targetLayer.insertBefore(entry.group, currentAtIdx ?? null);
       }
     }
 
@@ -2548,8 +2629,38 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
         if (canDrag) {
           const initialPositions = new Map<string, Point>();
           const ghostPositions = new Map<string, Point>();
-          const selectedSet = new Set(this.engine.getSelection().nodeIds);
-          for (const id of selectedSet) {
+          const dragSet = new Set<string>(this.engine.getSelection().nodeIds);
+          // Collect transitive descendants when dragging expanded containers
+          const allSceneNodes = this.engine.getNodes();
+          const childrenByPid = new Map<string, string[]>();
+          for (const candidate of allSceneNodes) {
+            const pid =
+              typeof candidate.parentId === 'string' && candidate.parentId.length > 0
+                ? candidate.parentId
+                : typeof candidate.data?.['parentId'] === 'string' && candidate.data['parentId'].length > 0
+                  ? candidate.data['parentId']
+                  : undefined;
+            if (pid) {
+              const list = childrenByPid.get(pid) ?? [];
+              list.push(candidate.id);
+              childrenByPid.set(pid, list);
+            }
+          }
+          const stack = Array.from(dragSet);
+          while (stack.length > 0) {
+            const curId = stack.pop()!;
+            const curNode = this.engine.getNode(curId);
+            const curIsContainer =
+              curNode?.isContainer === true || curNode?.data?.['isContainer'] === true;
+            if (!curIsContainer) continue;
+            for (const cid of childrenByPid.get(curId) ?? []) {
+              if (!dragSet.has(cid)) {
+                dragSet.add(cid);
+                stack.push(cid);
+              }
+            }
+          }
+          for (const id of dragSet) {
             const n = this.engine.getNode(id);
             if (n) {
               initialPositions.set(id, { x: n.x, y: n.y });
@@ -2558,7 +2669,7 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
           }
           const dirtyEdgeIds = new Set<string>();
           for (const edge of this.engine.getEdges()) {
-            if (selectedSet.has(edge.src.nodeId) || selectedSet.has(edge.dst.nodeId)) {
+            if (dragSet.has(edge.src.nodeId) || dragSet.has(edge.dst.nodeId)) {
               dirtyEdgeIds.add(edge.id);
             }
           }
@@ -2684,10 +2795,82 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
           this.render();
         }
         if (moved && moves.length > 0) {
-          // Keep any enclosing diagram frame wrapping moved inner boxes
+          // Bottom-up auto-grow any expanded containers whose children exceed current bounds,
+          // then keep enclosing diagram frames wrapping all inner nodes.
           const allNodes = this.engine.getNodes();
-          const frameNodes = allNodes.filter((node) => node.data?.['isDiagramFrame'] === true);
+          const allNodeById = new Map<string, SceneNode>(allNodes.map((node) => [node.id, node]));
+          const readParentId = (node: SceneNode): string | undefined => {
+            if (typeof node.parentId === 'string' && node.parentId.length > 0) return node.parentId;
+            const raw = node.data?.['parentId'];
+            return typeof raw === 'string' && raw.length > 0 ? raw : undefined;
+          };
+          const nodeDepth = (node: SceneNode): number => {
+            let depth = 0;
+            const seen = new Set<string>([node.id]);
+            let pid = readParentId(node);
+            while (pid && !seen.has(pid)) {
+              const p = allNodeById.get(pid);
+              if (!p) break;
+              seen.add(pid);
+              depth += 1;
+              pid = readParentId(p);
+            }
+            return depth;
+          };
+
+          const containerNodes = allNodes
+            .filter(
+              (node) =>
+                node.data?.['isDiagramFrame'] !== true &&
+                (node.isContainer === true || node.data?.['isContainer'] === true),
+            )
+            .sort((a, b) => nodeDepth(b) - nodeDepth(a));
+
           let frameResized = false;
+          for (const container of containerNodes) {
+            const directChildren = allNodes.filter((node) => readParentId(node) === container.id);
+            if (directChildren.length === 0) continue;
+            const cPad =
+              typeof container.data?.['containerPadding'] === 'number'
+                ? container.data['containerPadding']
+                : 24;
+            const headerH =
+              typeof container.containerHeaderHeight === 'number'
+                ? container.containerHeaderHeight
+                : typeof container.data?.['containerHeaderHeight'] === 'number'
+                  ? container.data['containerHeaderHeight']
+                  : 34;
+            let minX = Infinity;
+            let minY = Infinity;
+            let maxX = -Infinity;
+            let maxY = -Infinity;
+            for (const child of directChildren) {
+              if (child.x < minX) minX = child.x;
+              if (child.y < minY) minY = child.y;
+              if (child.x + child.w > maxX) maxX = child.x + child.w;
+              if (child.y + child.h > maxY) maxY = child.y + child.h;
+            }
+            const nextLeft = Math.min(container.x, Math.round(minX - cPad));
+            const nextTop = Math.min(container.y, Math.round(minY - headerH - cPad));
+            const nextRight = Math.max(container.x + container.w, Math.round(maxX + cPad));
+            const nextBottom = Math.max(container.y + container.h, Math.round(maxY + cPad));
+            const nextW = nextRight - nextLeft;
+            const nextH = nextBottom - nextTop;
+            if (
+              nextLeft !== container.x ||
+              nextTop !== container.y ||
+              nextW !== container.w ||
+              nextH !== container.h
+            ) {
+              container.x = nextLeft;
+              container.y = nextTop;
+              container.w = nextW;
+              container.h = nextH;
+              frameResized = true;
+            }
+          }
+
+          const frameNodes = allNodes.filter((node) => node.data?.['isDiagramFrame'] === true);
           for (const frame of frameNodes) {
             const innerNodes = allNodes.filter((node) => node.data?.['isDiagramFrame'] !== true);
             if (innerNodes.length === 0) continue;

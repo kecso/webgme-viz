@@ -30,6 +30,11 @@ export interface LayoutNodeInput {
   framePadding?: number;
   frameInset?: Size;
   frameTopRightInset?: Size;
+  parentId?: string;
+  isContainer?: boolean;
+  containerHeaderHeight?: number;
+  containerPadding?: number;
+  containerDirection?: LayoutDirection;
   groupId?: string;
   ports?: LayoutPortInput[];
   partition?: number;
@@ -118,6 +123,13 @@ function parseLayoutCornerPlacement(raw: unknown): LayoutCornerPlacement | undef
   return undefined;
 }
 
+function parseLayoutDirection(raw: unknown): LayoutDirection | undefined {
+  if (raw === 'LR' || raw === 'TB' || raw === 'RL' || raw === 'BT') {
+    return raw;
+  }
+  return undefined;
+}
+
 export function packLayoutSnapshot(
   epoch: number,
   nodes: readonly SceneNode[],
@@ -136,6 +148,23 @@ export function packLayoutSnapshot(
       const isFrame = n.data?.isDiagramFrame === true ? true : undefined;
       const framePadding =
         typeof n.data?.framePadding === 'number' ? n.data.framePadding : undefined;
+      const parentId =
+        typeof n.parentId === 'string' && n.parentId.length > 0
+          ? n.parentId
+          : typeof n.data?.parentId === 'string' && n.data.parentId.length > 0
+            ? n.data.parentId
+            : undefined;
+      const isContainer =
+        n.isContainer === true || n.data?.isContainer === true ? true : undefined;
+      const containerHeaderHeight =
+        typeof n.containerHeaderHeight === 'number'
+          ? n.containerHeaderHeight
+          : typeof n.data?.containerHeaderHeight === 'number'
+            ? n.data.containerHeaderHeight
+            : undefined;
+      const containerPadding =
+        typeof n.data?.containerPadding === 'number' ? n.data.containerPadding : undefined;
+      const containerDirection = parseLayoutDirection(n.data?.containerDirection);
       const rawInset = n.data?.frameInset as Partial<Size> | undefined;
       const frameInset: Size | undefined =
         rawInset && typeof rawInset.w === 'number' && typeof rawInset.h === 'number'
@@ -173,6 +202,11 @@ export function packLayoutSnapshot(
         ...(framePadding !== undefined ? { framePadding } : {}),
         ...(frameInset ? { frameInset } : {}),
         ...(frameTopRightInset ? { frameTopRightInset } : {}),
+        ...(parentId ? { parentId } : {}),
+        ...(isContainer ? { isContainer } : {}),
+        ...(containerHeaderHeight !== undefined ? { containerHeaderHeight } : {}),
+        ...(containerPadding !== undefined ? { containerPadding } : {}),
+        ...(containerDirection ? { containerDirection } : {}),
         ...(partition !== undefined ? { partition } : {}),
         ...(orderIndex !== undefined ? { orderIndex } : {}),
         ...(ports ? { ports } : {}),

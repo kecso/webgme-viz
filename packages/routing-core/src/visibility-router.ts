@@ -80,6 +80,19 @@ interface TargetEdge {
   srcAngle: number;
   dstAngle: number;
   waypoints: Point[];
+  ignoreObstacles?: readonly number[];
+}
+
+function makeIgnoreSet(edge: TargetEdge): Set<number> {
+  const out = new Set<number>();
+  if (edge.srcOwner >= 0) out.add(edge.srcOwner);
+  if (edge.dstOwner >= 0) out.add(edge.dstOwner);
+  if (edge.ignoreObstacles) {
+    for (const idx of edge.ignoreObstacles) {
+      if (idx >= 0) out.add(idx);
+    }
+  }
+  return out;
 }
 
 function binarySearchNearest(arr: readonly number[], val: number): number {
@@ -607,6 +620,7 @@ export class OrthogonalVisibilityRouter implements IRouteEngine {
         const base = (wpOff + i) * 2;
         waypoints.push({ x: snapshot.waypoints[base]!, y: snapshot.waypoints[base + 1]! });
       }
+      const ignoreRaw = snapshot.edgeIgnoreObstacles?.[edgeIdx];
       out.push({
         edgeIdx,
         srcOwner: snapshot.ports[srcOff + 1]!,
@@ -616,6 +630,7 @@ export class OrthogonalVisibilityRouter implements IRouteEngine {
         srcAngle: snapshot.ports[srcOff + 5]!,
         dstAngle: snapshot.ports[dstOff + 5]!,
         waypoints,
+        ...(ignoreRaw && ignoreRaw.length > 0 ? { ignoreObstacles: ignoreRaw } : {}),
       });
     }
     return out;
@@ -954,7 +969,7 @@ export class OrthogonalVisibilityRouter implements IRouteEngine {
           minStubPx: minStub,
           srcAngleDeg: e.srcAngle,
           dstAngleDeg: e.dstAngle,
-          ignoreObstacleIndices: new Set([e.srcOwner, e.dstOwner]),
+          ignoreObstacleIndices: makeIgnoreSet(e),
         });
       }
       routes[i] = cleaned;
@@ -988,7 +1003,7 @@ export class OrthogonalVisibilityRouter implements IRouteEngine {
           minStubPx: minStub,
           srcAngleDeg: e.srcAngle,
           dstAngleDeg: e.dstAngle,
-          ignoreObstacleIndices: new Set([e.srcOwner, e.dstOwner]),
+          ignoreObstacleIndices: makeIgnoreSet(e),
           otherRoutes: others,
         });
       }
@@ -1008,7 +1023,7 @@ export class OrthogonalVisibilityRouter implements IRouteEngine {
     const clearance = Math.max(3, this.padding - 2);
     const srcDir = angleToCardinalUnit(edge.srcAngle);
     const dstDir = angleToCardinalUnit(edge.dstAngle);
-    const ignore = new Set([edge.srcOwner, edge.dstOwner]);
+    const ignore = makeIgnoreSet(edge);
 
     for (let pass = 0; pass < 2 && cur.length >= 6; pass++) {
       let changed = false;
@@ -1047,7 +1062,7 @@ export class OrthogonalVisibilityRouter implements IRouteEngine {
 
     const srcDirs = edges.map((e) => angleToCardinalUnit(e.srcAngle));
     const dstDirs = edges.map((e) => angleToCardinalUnit(e.dstAngle));
-    const ignores = edges.map((e) => new Set([e.srcOwner, e.dstOwner]));
+    const ignores = edges.map((e) => makeIgnoreSet(e));
 
     blockEqualSpaceRoutes(routes, obstacles, {
       smallGap: Math.max(10, this.nudgeSpacing),

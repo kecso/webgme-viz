@@ -743,4 +743,84 @@ describe('Pluggable Layout Engines', () => {
     expect(nudgeCrossingClearance([], boxObs)).toBe(false);
     expect(nudgeCrossingClearance(routes1, boxObs, { crossingClearance: 0 })).toBe(false);
   });
+
+  it('emits header-only obstacles for expanded containers and routes internal & cross-boundary edges cleanly', async () => {
+    const container: SceneNode = {
+      ...makeBoxNode('C', 100, 80, 420, 260),
+      isContainer: true,
+      containerHeaderHeight: 36,
+      ports: [],
+    };
+    const childA: SceneNode = {
+      ...makeBoxNode('C.a', 140, 150, 110, 56),
+      parentId: 'C',
+      ports: [],
+    };
+    const childB: SceneNode = {
+      ...makeBoxNode('C.b', 360, 150, 110, 56),
+      parentId: 'C',
+      ports: [],
+    };
+    const external: SceneNode = {
+      ...makeBoxNode('ext', 20, 150, 60, 56),
+      ports: [],
+    };
+
+    const edges: SceneEdge[] = [
+      { id: 'internal', kind: 't', src: { nodeId: 'C.a' }, dst: { nodeId: 'C.b' } },
+      { id: 'cross', kind: 't', src: { nodeId: 'ext' }, dst: { nodeId: 'C.a' } },
+    ];
+
+    const { snapshot, edgeIdByIndex } = packRoutingSnapshot({
+      epoch: 10,
+      nodes: [container, childA, childB, external],
+      edges,
+    });
+
+    // Container obstacle is header-strip only (h === 36), never blocking full body (h === 260)
+    expect(snapshot.obstacles.length / 6).toBe(4);
+    expect(snapshot.obstacles[4]).toBe(36);
+    expect(snapshot.edgeIgnoreObstacles?.[0]).toContain(0);
+
+    const router = new OrthogonalVisibilityRouter();
+    const routes = unpackRoutingResult(await router.route(snapshot), edgeIdByIndex);
+    const internalRoute = routes.get('internal')!;
+    const crossRoute = routes.get('cross')!;
+
+    expect(internalRoute.length).toBeGreaterThanOrEqual(2);
+    expect(crossRoute.length).toBeGreaterThanOrEqual(2);
+    // Cross-boundary edge travels cleanly inside container interior (from ext east x=80 to C.a west x=140)
+    expect(crossRoute[0]!.x).toBe(80);
+    expect(crossRoute[crossRoute.length - 1]!.x).toBe(140);
+  });
+
+  it('flips container endpoint stub inward when connecting a container directly to its own child', async () => {
+    const container: SceneNode = {
+      ...makeBoxNode('C', 60, 40, 320, 240),
+      isContainer: true,
+      containerHeaderHeight: 34,
+      ports: [],
+    };
+    const child: SceneNode = {
+      ...makeBoxNode('C.init', 180, 90, 24, 24),
+      parentId: 'C',
+      ports: [],
+    };
+    const edges: SceneEdge[] = [
+      { id: 'c_to_child', kind: 't', src: { nodeId: 'C' }, dst: { nodeId: 'C.init' } },
+    ];
+    const { snapshot, edgeIdByIndex } = packRoutingSnapshot({
+      epoch: 11,
+      nodes: [container, child],
+      edges,
+    });
+    // Container source port should point inward (+y down from North edge, angleDeg=90)
+    expect(snapshot.ports[5]).toBe(90);
+
+    const router = new OrthogonalVisibilityRouter();
+    const routes = unpackRoutingResult(await router.route(snapshot), edgeIdByIndex);
+    const pts = routes.get('c_to_child')!;
+    expect(pts.length).toBeGreaterThanOrEqual(2);
+    expect(pts[1]!.y).toBeGreaterThan(pts[0]!.y);
+  });
 });

@@ -312,4 +312,140 @@ describe('ElkLayoutEngine', () => {
     expect(snapshot.obstacles.length / 6).toBe(2);
     expect(snapshot.obstacles[6 + 1]).toBe(28 + sz.w - 170);
   });
+
+  it('lays out multi-level nested compound containers with world coordinates, sizes, and enclosing frames', async () => {
+    const engine = new ElkLayoutEngine();
+    const nodes: SceneNode[] = [
+      makeNode('frame', {
+        w: 300,
+        h: 220,
+        data: { isDiagramFrame: true, framePadding: 32, frameInset: { w: 160, h: 28 } },
+      }),
+      makeNode('outer', {
+        w: 160,
+        h: 90,
+        isContainer: true,
+        containerHeaderHeight: 36,
+        data: { containerPadding: 20, layoutOrderIndex: 2 },
+      }),
+      makeNode('inner', {
+        parentId: 'outer',
+        w: 130,
+        h: 70,
+        isContainer: true,
+        containerHeaderHeight: 32,
+        data: { containerPadding: 16, layoutOrderIndex: 3 },
+      }),
+      makeNode('leafA', {
+        parentId: 'inner',
+        w: 90,
+        h: 44,
+        data: { layoutOrderIndex: 4 },
+      }),
+      makeNode('leafB', {
+        parentId: 'inner',
+        w: 90,
+        h: 44,
+        data: { layoutOrderIndex: 5 },
+      }),
+      makeNode('extIn', {
+        w: 100,
+        h: 48,
+        data: { layoutOrderIndex: 1 },
+      }),
+      makeNode('extOut', {
+        w: 100,
+        h: 48,
+        data: { layoutOrderIndex: 6 },
+      }),
+    ];
+    const edges: SceneEdge[] = [
+      { id: 'e_enter', kind: 'transition', src: { nodeId: 'extIn' }, dst: { nodeId: 'leafA' } },
+      { id: 'e_inner', kind: 'transition', src: { nodeId: 'leafA' }, dst: { nodeId: 'leafB' } },
+      { id: 'e_exit', kind: 'transition', src: { nodeId: 'leafB' }, dst: { nodeId: 'extOut' } },
+    ];
+
+    const snap = packLayoutSnapshot(8, nodes, edges, { direction: 'LR', padding: 28 });
+    const res = await engine.layout(snap);
+
+    const outerPos = res.positions['outer']!;
+    const outerSz = res.sizes!['outer']!;
+    const innerPos = res.positions['inner']!;
+    const innerSz = res.sizes!['inner']!;
+    const leafAPos = res.positions['leafA']!;
+    const leafBPos = res.positions['leafB']!;
+
+    // Outer container grew to wrap inner container + header height
+    expect(outerSz.w).toBeGreaterThan(160);
+    expect(outerSz.h).toBeGreaterThan(90);
+    expect(innerPos.x).toBeGreaterThanOrEqual(outerPos.x + 20);
+    expect(innerPos.y).toBeGreaterThanOrEqual(outerPos.y + 36 + 20);
+    expect(innerPos.x + innerSz.w).toBeLessThanOrEqual(outerPos.x + outerSz.w);
+    expect(innerPos.y + innerSz.h).toBeLessThanOrEqual(outerPos.y + outerSz.h);
+
+    // 3rd-level leaves sit strictly inside inner container bounds in world coordinates
+    for (const lp of [leafAPos, leafBPos]) {
+      expect(lp.x).toBeGreaterThanOrEqual(innerPos.x + 16);
+      expect(lp.y).toBeGreaterThanOrEqual(innerPos.y + 32 + 16);
+      expect(lp.x + 90).toBeLessThanOrEqual(innerPos.x + innerSz.w);
+      expect(lp.y + 44).toBeLessThanOrEqual(innerPos.y + innerSz.h);
+    }
+    // LR layout inside inner places leafA left of leafB
+    expect(leafAPos.x).toBeLessThan(leafBPos.x);
+
+    // Enclosing diagram frame wraps grown outer container and external flow nodes
+    const framePos = res.positions['frame']!;
+    const frameSz = res.sizes!['frame']!;
+    expect(outerPos.x).toBeGreaterThanOrEqual(framePos.x + 32);
+    expect(outerPos.x + outerSz.w).toBeLessThanOrEqual(framePos.x + frameSz.w);
+    expect(outerPos.y + outerSz.h).toBeLessThanOrEqual(framePos.y + frameSz.h);
+  });
+
+  it('lays out sibling compound containers with cross-boundary edges without overlap', async () => {
+    const engine = new ElkLayoutEngine();
+    const nodes: SceneNode[] = [
+      makeNode('c1', {
+        w: 140,
+        h: 80,
+        isContainer: true,
+        containerHeaderHeight: 34,
+        data: { containerDirection: 'TB', containerPadding: 20 },
+      }),
+      makeNode('c1_a', { parentId: 'c1', w: 96, h: 42 }),
+      makeNode('c1_b', { parentId: 'c1', w: 96, h: 42 }),
+      makeNode('c2', {
+        w: 140,
+        h: 80,
+        isContainer: true,
+        containerHeaderHeight: 34,
+        data: { containerDirection: 'TB', containerPadding: 20 },
+      }),
+      makeNode('c2_a', { parentId: 'c2', w: 96, h: 42 }),
+    ];
+    const edges: SceneEdge[] = [
+      { id: 'e1', kind: 't', src: { nodeId: 'c1_a' }, dst: { nodeId: 'c1_b' } },
+      { id: 'e2', kind: 't', src: { nodeId: 'c1_b' }, dst: { nodeId: 'c2_a' } },
+    ];
+
+    const snapLR = packLayoutSnapshot(9, nodes, edges, { direction: 'LR' });
+    const resLR = await engine.layout(snapLR);
+    const p1 = resLR.positions['c1']!;
+    const s1 = resLR.sizes!['c1']!;
+    const p2 = resLR.positions['c2']!;
+    const s2 = resLR.sizes!['c2']!;
+
+    // Under INCLUDE_CHILDREN with root direction 'LR', inner flow c1_a -> c1_b flows left-to-right
+    expect(resLR.positions['c1_a']!.x).toBeLessThan(resLR.positions['c1_b']!.x);
+    expect(resLR.positions['c1_b']!.x).toBeLessThan(resLR.positions['c2_a']!.x);
+    // Sibling containers do not overlap each other
+    const disjointX = p1.x + s1.w <= p2.x || p2.x + s2.w <= p1.x;
+    const disjointY = p1.y + s1.h <= p2.y || p2.y + s2.h <= p1.y;
+    expect(disjointX || disjointY).toBe(true);
+
+    // Under root direction 'TB', hierarchy flows top-to-bottom cleanly
+    const snapTB = packLayoutSnapshot(10, nodes, edges, { direction: 'TB' });
+    const resTB = await engine.layout(snapTB);
+    expect(resTB.positions['c1_a']!.y).toBeLessThan(resTB.positions['c1_b']!.y);
+    expect(resTB.positions['c1_b']!.y).toBeLessThan(resTB.positions['c2_a']!.y);
+  });
 });
