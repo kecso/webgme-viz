@@ -92,6 +92,17 @@ function escapeXml(str: string): string {
     .replace(/"/g, '&quot;');
 }
 
+export interface InlineEditOptions {
+  readonly rect: { left: number; top: number; width: number; height: number };
+  readonly value: string;
+  readonly placeholder?: string;
+  readonly fontFamily?: string;
+  readonly fontSize?: number;
+  readonly fontWeight?: string;
+  readonly textAlign?: 'left' | 'center' | 'right';
+  readonly selectAll?: boolean;
+}
+
 export interface CanvasOverlayContext {
   readonly overlayLayer: SVGGElement;
   readonly engine: DiagramEngine;
@@ -148,6 +159,9 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
   private nodesLayer!: SVGGElement;
   private overlayLayer!: SVGGElement;
   private menuContainer!: HTMLDivElement;
+  private inlineEditorEl!: HTMLInputElement;
+  private inlineEditCancel: (() => void) | null = null;
+  private inlineEditCommit: (() => void) | null = null;
   private modalBackdrop!: HTMLDivElement;
   private externalDropZone!: HTMLDivElement;
   private externalDropPill!: HTMLDivElement;
@@ -436,6 +450,26 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
           background: #1d4ed8;
           border-color: #1e40af;
         }
+        svg.canvas-root:not(.is-readonly) [data-gme-inline-edit] { cursor: text; }
+        svg.canvas-root:not(.is-readonly) [data-gme-inline-edit]:hover rect.inline-edit-hit { fill: rgba(37, 99, 235, 0.08); }
+        svg.canvas-root:not(.is-readonly) [data-gme-inline-edit]:hover text {
+          text-decoration: underline;
+          text-decoration-style: dotted;
+          text-underline-offset: 2px;
+        }
+        .gme-inline-editor {
+          position: absolute;
+          z-index: 30;
+          box-sizing: border-box;
+          background: #ffffff;
+          color: #0f172a;
+          border: 1.5px solid #2563eb;
+          border-radius: 3px;
+          box-shadow: 0 2px 10px rgba(37, 99, 235, 0.22);
+          outline: none;
+          padding: 1px 5px;
+          display: none;
+        }
         .gme-modal-backdrop {
           position: absolute;
           inset: 0;
@@ -574,6 +608,12 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
     this.menuContainer = document.createElement('div');
     this.menuContainer.className = 'popover-menu';
 
+    this.inlineEditorEl = document.createElement('input');
+    this.inlineEditorEl.type = 'text';
+    this.inlineEditorEl.className = 'gme-inline-editor';
+    this.inlineEditorEl.autocomplete = 'off';
+    this.inlineEditorEl.spellcheck = false;
+
     this.externalDropZone = document.createElement('div');
     this.externalDropZone.className = 'external-drop-zone';
     this.externalDropPill = document.createElement('div');
@@ -583,7 +623,13 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
     this.modalBackdrop = document.createElement('div');
     this.modalBackdrop.className = 'gme-modal-backdrop';
 
-    shadow.append(this.svg, this.externalDropZone, this.menuContainer, this.modalBackdrop);
+    shadow.append(
+      this.svg,
+      this.externalDropZone,
+      this.menuContainer,
+      this.inlineEditorEl,
+      this.modalBackdrop,
+    );
     this.attachDomListeners();
   }
 
@@ -832,6 +878,7 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
   }
 
   detach(): void {
+    this.hideInlineEditor(false);
     for (const u of this.unsubs) u();
     this.unsubs = [];
     this.unsubShapeLoaded?.();
@@ -992,6 +1039,7 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
 
   private render(): void {
     if (!this.engine) return;
+    this.svg.classList.toggle('is-readonly', Boolean(this.engine.readOnly));
     const nodes = this.engine.getNodes();
     const edges = this.engine.getEdges();
     const sel = this.engine.getSelection();
@@ -1573,6 +1621,91 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
     this.menuContainer.style.display = 'none';
   }
 
+  /** Closes any active in-place SVG text editor overlay, optionally committing its current value. */
+  hideInlineEditor(commit = false): void {
+    if (commit) {
+      this.inlineEditCommit?.();
+    } else {
+      this.inlineEditCancel?.();
+    }
+  }
+
+  /** Opens an in-place text input overlay aligned to a viewport bounding box and resolves on commit/cancel. */
+  openInlineEditor(options: InlineEditOptions): Promise<string | null> {
+    this.hideInlineEditor(false);
+    this.hideActionMenu();
+
+    return new Promise((resolve) => {
+      const inp = this.inlineEditorEl;
+      const hostRect = this.getBoundingClientRect();
+      const rawLeft = options.rect.left - hostRect.left;
+      const rawTop = options.rect.top - hostRect.top;
+      const width = Math.max(96, Math.round(options.rect.width + 18));
+      const height = Math.max(20, Math.round(options.rect.height + 4));
+      const maxLeft = hostRect.width > 0 ? Math.max(4, hostRect.width - width - 4) : rawLeft;
+      const maxTop = hostRect.height > 0 ? Math.max(4, hostRect.height - height - 4) : rawTop;
+      const left = hostRect.width > 0 ? Math.max(4, Math.min(rawLeft - 4, maxLeft)) : Math.round(rawLeft - 4);
+      const top = hostRect.height > 0 ? Math.max(4, Math.min(rawTop - 2, maxTop)) : Math.round(rawTop - 2);
+
+      inp.style.left = `${left}px`;
+      inp.style.top = `${top}px`;
+      inp.style.width = `${width}px`;
+      inp.style.height = `${height}px`;
+      inp.style.fontFamily =
+        options.fontFamily || 'var(--gme-font-family, system-ui, -apple-system, sans-serif)';
+      inp.style.fontSize = `${options.fontSize ?? 11}px`;
+      inp.style.fontWeight = options.fontWeight ?? '600';
+      inp.style.textAlign = options.textAlign ?? 'left';
+      inp.placeholder = options.placeholder ?? '';
+      inp.value = options.value;
+      inp.style.display = 'block';
+
+      let settled = false;
+      const cleanup = () => {
+        inp.removeEventListener('keydown', onKeyDown);
+        inp.removeEventListener('blur', onBlur);
+        inp.style.display = 'none';
+        if (this.inlineEditCancel === cancel) this.inlineEditCancel = null;
+        if (this.inlineEditCommit === commit) this.inlineEditCommit = null;
+      };
+      const commit = () => {
+        if (settled) return;
+        settled = true;
+        const val = inp.value;
+        cleanup();
+        resolve(val);
+      };
+      const cancel = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(null);
+      };
+      const onKeyDown = (ev: KeyboardEvent) => {
+        ev.stopPropagation();
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          commit();
+        } else if (ev.key === 'Escape') {
+          ev.preventDefault();
+          cancel();
+        }
+      };
+      const onBlur = () => {
+        commit();
+      };
+
+      this.inlineEditCancel = cancel;
+      this.inlineEditCommit = commit;
+      inp.addEventListener('keydown', onKeyDown);
+      inp.addEventListener('blur', onBlur);
+      inp.focus?.();
+      if (options.selectAll !== false) {
+        inp.select?.();
+      }
+    });
+  }
+
   /**
    * Built-in zero-dependency modal dialog rendering any `FlavorModalRequest`
    * driven by a JSON-serializable `ActionFormSchema`. Used automatically as the
@@ -1897,6 +2030,7 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
 
       this.svg.focus({ preventScroll: true });
       this.hideActionMenu();
+      this.hideInlineEditor(true);
       const targetEl = ev.target instanceof Element ? ev.target : null;
 
       // 1. Declarative SVG action / click trigger on nodes OR edges
@@ -2166,6 +2300,107 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
     this.svg.addEventListener('dblclick', (ev) => {
       if (!this.engine) return;
       const targetEl = ev.target instanceof Element ? ev.target : null;
+
+      // 1. Declarative in-place editing (`data-gme-inline-edit`) before `openNode` / edge actions
+      const editEl = targetEl?.closest('[data-gme-inline-edit]');
+      if (editEl && !this.engine.readOnly) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const nodeEl = editEl.closest('[data-node-id]');
+        const edgeEl = editEl.closest('[data-edge-id]');
+        const field = editEl.getAttribute('data-gme-inline-edit') || 'label';
+        const initialValue =
+          editEl.getAttribute('data-gme-inline-value') ?? editEl.textContent?.trim() ?? '';
+        const placeholder = editEl.getAttribute('data-gme-inline-placeholder') ?? undefined;
+        const rawPayload = parseSvgActionPayload(editEl.getAttribute('data-gme-inline-payload'));
+        const textEl = editEl.querySelector('text') ?? editEl;
+        const anchorAttr = textEl.getAttribute('text-anchor');
+        const textAlign: 'left' | 'center' | 'right' =
+          anchorAttr === 'middle' ? 'center' : anchorAttr === 'end' ? 'right' : 'left';
+        const rawFs = Number(textEl.getAttribute('font-size'));
+        const fontSize = Number.isFinite(rawFs) && rawFs > 0 ? rawFs : 11;
+        const fontWeight = textEl.getAttribute('font-weight') ?? undefined;
+        const fontFamily = textEl.getAttribute('font-family') ?? undefined;
+        const rectEl = editEl.querySelector('rect.inline-edit-hit') ?? editEl;
+
+        void this.openInlineEditor({
+          rect: rectEl.getBoundingClientRect(),
+          value: initialValue,
+          placeholder,
+          fontFamily,
+          fontSize,
+          fontWeight,
+          textAlign,
+        }).then((val) => {
+          if (val === null || val === initialValue) return;
+          const payloadObj =
+            rawPayload && typeof rawPayload === 'object' && !Array.isArray(rawPayload)
+              ? (rawPayload as Record<string, unknown>)
+              : rawPayload !== undefined
+                ? { raw: rawPayload }
+                : {};
+          if (nodeEl) {
+            const nodeId = nodeEl.getAttribute('data-node-id')!;
+            if (field === 'label' || field === 'edit-label') {
+              const trimmed = val.trim();
+              if (!trimmed || trimmed === initialValue) return;
+              this.engine?.dispatchIntent({ type: 'editNodeLabel', nodeId, newValue: trimmed });
+            } else {
+              this.engine?.dispatchIntent({
+                type: 'nodeAction',
+                nodeId,
+                action: field,
+                payload: { ...payloadObj, value: val },
+                trigger: 'action',
+              });
+            }
+          } else if (edgeEl) {
+            const edgeId = edgeEl.getAttribute('data-edge-id')!;
+            this.engine?.dispatchIntent({
+              type: 'edgeAction',
+              edgeId,
+              action: field,
+              payload: { ...payloadObj, value: val },
+              trigger: 'action',
+            });
+          }
+        });
+        return;
+      }
+
+      // 2. Boundary port pin double-click -> inline rename via `edit-port-label` nodeAction
+      const portEl = targetEl?.closest('[data-port-id]');
+      if (portEl && !this.engine.readOnly) {
+        const nodeId = portEl.getAttribute('data-node-id');
+        const portId = portEl.getAttribute('data-port-id');
+        const port = nodeId && portId
+          ? this.engine.getNode(nodeId)?.ports.find((p) => p.id === portId)
+          : undefined;
+        if (nodeId && portId && port && !port.unused) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          void this.openInlineEditor({
+            rect: portEl.getBoundingClientRect(),
+            value: port.name,
+            placeholder: 'Port name',
+            fontSize: 10.5,
+            fontWeight: '600',
+          }).then((val) => {
+            if (val === null) return;
+            const trimmed = val.trim();
+            if (!trimmed || trimmed === port.name) return;
+            this.engine?.dispatchIntent({
+              type: 'nodeAction',
+              nodeId,
+              action: 'edit-port-label',
+              payload: { portId, value: trimmed },
+              trigger: 'action',
+            });
+          });
+          return;
+        }
+      }
+
       const nodeEl = targetEl?.closest('[data-node-id]');
       if (nodeEl) {
         const nodeId = nodeEl.getAttribute('data-node-id')!;
@@ -2257,6 +2492,7 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
       (ev) => {
         if (!this.engine) return;
         ev.preventDefault();
+        this.hideInlineEditor(false);
         const factor = ev.deltaY < 0 ? 1.1 : 1 / 1.1;
         this.engine.zoomAt(this.getScreenPoint(ev), factor);
       },
@@ -2325,8 +2561,39 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
 
       if (ev.key === 'Escape') {
         this.hideActionMenu();
+        this.hideInlineEditor(false);
         this.engine.cancelConnectionDraft();
         this.engine.clearSelection();
+        return;
+      }
+
+      if (ev.key === 'F2' && !this.engine.readOnly) {
+        const sel = this.engine.getSelection();
+        if (sel.nodeIds.length === 1) {
+          const nodeId = sel.nodeIds[0]!;
+          const node = this.engine.getNode(nodeId);
+          const groupEl = this.nodeDomCache.get(nodeId)?.group;
+          const labelEditEl = groupEl?.querySelector('[data-gme-inline-edit="label"]') ?? null;
+          const rectEl = labelEditEl?.querySelector('rect.inline-edit-hit') ?? labelEditEl ?? groupEl;
+          const anchorRect = rectEl?.getBoundingClientRect();
+          if (node && anchorRect) {
+            ev.preventDefault();
+            const initialValue = labelEditEl?.getAttribute('data-gme-inline-value') ?? node.name;
+            void this.openInlineEditor({
+              rect: anchorRect,
+              value: initialValue,
+              placeholder: labelEditEl?.getAttribute('data-gme-inline-placeholder') ?? 'Element name',
+              fontSize: 12,
+              fontWeight: '700',
+              textAlign: 'center',
+            }).then((val) => {
+              if (val === null) return;
+              const trimmed = val.trim();
+              if (!trimmed || trimmed === initialValue) return;
+              this.engine?.dispatchIntent({ type: 'editNodeLabel', nodeId, newValue: trimmed });
+            });
+          }
+        }
         return;
       }
 

@@ -12,7 +12,7 @@ Site builders can pick and choose only the packages they need—with **zero hard
 | Package | Custom Element | Wiring / Context | Modes |
 | --- | --- | --- | --- |
 | `@webgme-viz/app` | `<gme-app>` | W3C `context-request` provider (`GmeWorkspaceStore`), `createStaticClientConnector()`, `createWebGmeBrowserConnector()` | Transparent `display: contents` host (multi-app safe) |
-| `@webgme-viz/diagram-canvas` | `<gme-diagram-canvas>` | Auto-wires to `<gme-app>`, or imperative `attachVisualizer()` / `registerModalHandler()` | Inplace SVG editor (multi-instance safe; `SceneEdge.tooltip`, `ScenePort.hideLabel`/`tooltip`) |
+| `@webgme-viz/diagram-canvas` | `<gme-diagram-canvas>` | Auto-wires to `<gme-app>`, or imperative `attachVisualizer()` / `registerModalHandler()` | Inplace SVG editor (multi-instance safe; `openInlineEditor()`, `data-gme-inline-edit`, `SceneEdge.tooltip`, `ScenePort.hideLabel`/`tooltip`) |
 | `@webgme-viz/property-editor` | `<gme-property-editor>` | Auto-wires to `<gme-app>`, or imperative `wirePropertyEditor()` (embeds `<gme-tree flavor="pointer-target">` for pointer target selection) | `panel` \| `popup` |
 | `@webgme-viz/part-browser` | `<gme-part-browser>` | Auto-wires to `<gme-app>`, or imperative `wirePartBrowser()` | `panel` \| `popup` |
 | `@webgme-viz/tree` | `<gme-tree>`, `<gme-inheritance-browser>` | Auto-wires to `<gme-app>` (incl. flavor toolbar button), or imperative `wireTree()` | `panel` \| `popup` |
@@ -53,6 +53,11 @@ app.connector = createWebGmeBrowserConnector();
 - **Zero boilerplate**: Descendants auto-discover the nearest ancestor `<gme-app>` (even if ES modules upgrade in arbitrary order), subscribe to active-editor switches, propagate modal handlers across all canvases, and auto-register toolbar buttons.
 - **Multi-editor & multi-app safe**: Clicking between multiple `<gme-diagram-canvas>` editors inside `<gme-app>` automatically switches the active editor for Toolbar, Part Browser, and Property Editor; placing two `<gme-app>` trees on the same page keeps each subtree's client, editors, and toolbar completely isolated.
 - **Opt-out**: Set `auto-wire="false"` on any child element (or use outside `<gme-app>`) to control wiring manually with `wire*()`.
+
+### Diagram Canvas Generic In-Place Editing (`@webgme-viz/diagram-canvas`)
+`<gme-diagram-canvas>` provides a floating Shadow DOM `<input>` overlay (`openInlineEditor(options)`) for domain-agnostic in-place SVG editing when the canvas is writable (`!engine.readOnly`):
+- **`data-gme-inline-edit="<action>"`**: Place on any SVG sub-element (paired with optional `data-gme-inline-value`, `data-gme-inline-placeholder`, and JSON `data-gme-inline-payload`). Double-clicking opens the overlay without triggering `openNode`; pressing `Enter` or blurring commits (`'label'` / `'edit-label'` dispatches `{ type: 'editNodeLabel', nodeId, newValue }`; custom actions dispatch `{ type: 'nodeAction' | 'edgeAction', action, payload: { ...payload, value } }`), and `Escape` cancels.
+- **`F2` & Boundary Ports**: Pressing `F2` with a single selected node opens the inline label editor (`editNodeLabel`); double-clicking a non-unused boundary port pin (`[data-port-id]`) dispatches `nodeAction` (`edit-port-label`) with `{ portId, value }`.
 
 ---
 
