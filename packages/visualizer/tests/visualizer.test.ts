@@ -1036,4 +1036,95 @@ describe('@webgme-viz/visualizer: TerritoryController & Pluggable INodeScope', (
     viz.destroy();
     ws.dispose();
   });
+
+  it('commits reprojected scene cleanly on await reproject() and preserves pending scene if applyLayout() runs immediately', async () => {
+    let expanded = false;
+    const client = {
+      addUI: (_ui: unknown, onEvents: (ev: Array<{ eid: string; etype: string }>) => void) => {
+        queueMicrotask(() => onEvents([{ eid: '/root', etype: 'load' }]));
+        return 'u1';
+      },
+      removeUI: () => {},
+      updateTerritory: () => {},
+      getNode: (id: string) =>
+        id === '/root'
+          ? {
+              getId: () => '/root',
+              getAttribute: () => 'Root',
+              getParentId: () => null,
+              getChildrenIds: () => ['/s1'],
+              getPointerId: () => null,
+              getPointerNames: () => [],
+              getSetNames: () => [],
+              getMemberIds: () => [],
+              getRegistry: () => undefined,
+              isMetaNode: () => false,
+            }
+          : null,
+      isProjectReadOnly: () => false,
+      isCommitReadOnly: () => false,
+    };
+
+    const scope = {
+      id: 'stv-race-scope',
+      resolvePatterns: () => ({ '/root': { children: 1 } }),
+      project: () => ({
+        nodes: expanded
+          ? [
+              { id: '/s1', name: 'InFlight', x: 0, y: 0, w: 200, h: 120, isContainer: true, ports: [] },
+              { id: '/s1/takeoff', parentId: '/s1', name: 'Takeoff', x: 10, y: 30, w: 90, h: 50, ports: [] },
+            ]
+          : [{ id: '/s1', name: 'InFlight', x: 0, y: 0, w: 120, h: 60, ports: [] }],
+        edges: [],
+      }),
+      filterValidConnectionTargets: () => [],
+      getPossibleConnectionTypes: () => [],
+      applyIntent: () => {},
+    };
+
+    const asyncLayout = {
+      id: 'async-mock',
+      capabilities: { supportsDirections: true, supportsPinnedNodes: false, producesRoutes: false },
+      layout: async (snap: { epoch: number; nodes: ReadonlyArray<{ id: string }> }) => {
+        await new Promise((r) => setTimeout(r, 10));
+        const positions: Record<string, { x: number; y: number }> = {};
+        snap.nodes.forEach((n, i) => {
+          positions[n.id] = { x: 40 + i * 20, y: 40 };
+        });
+        return { epoch: snap.epoch, positions, durationMs: 10 };
+      },
+    };
+
+    const viz = new WebGMEVisualizer({
+      client,
+      flavor: {
+        id: 'stv-race-flavor',
+        scope,
+        capabilities: {
+          allowRotation: false,
+          connectToConnection: false,
+          allowDragCopy: false,
+          editableTabs: false,
+          nodeDragMode: 'disabled',
+        },
+        defaultLayout: asyncLayout,
+        autoLayout: true,
+        persistLayout: false,
+      },
+      initialContext: { activeObjectId: '/root' },
+    });
+
+    viz.start();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(viz.engine.getNodes().map((n) => n.id)).toEqual(['/s1']);
+
+    // Simulate clicking [+]: toggle expanded, reproject(), AND call applyLayout() immediately afterwards
+    expanded = true;
+    const pReproject = viz.reproject();
+    const pApply = viz.applyLayout();
+    await Promise.all([pReproject, pApply]);
+
+    expect(viz.engine.getNodes().map((n) => n.id)).toEqual(['/s1', '/s1/takeoff']);
+    viz.destroy();
+  });
 });

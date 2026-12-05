@@ -544,4 +544,109 @@ describe('diagram-canvas generic inline editor', () => {
       },
     ]);
   });
+
+  it('dispatches nodeAction on pointerdown for [data-gme-action] button and blocks dblclick from firing openNode', async () => {
+    const { canvas, intents } = await setupCanvas();
+    const nodeGroup = (canvas as unknown as { nodesLayer: MockDOMElement }).nodesLayer.querySelector('[data-node-id="n1"]')!;
+
+    const expandBtn = new MockDOMElement('g');
+    expandBtn.setAttribute('data-gme-action', 'sylvii:toggle-state-expand');
+    const expandRect = new MockDOMElement('rect');
+    expandBtn.appendChild(expandRect);
+    nodeGroup.appendChild(expandBtn);
+
+    // pointerdown dispatches nodeAction
+    canvas.svg.dispatchEvent({ type: 'pointerdown', button: 0, target: expandRect });
+    expect(intents).toEqual([
+      { type: 'nodeAction', nodeId: 'n1', action: 'sylvii:toggle-state-expand', payload: undefined, trigger: 'action' },
+    ]);
+
+    // dblclick on the same button must NOT fall through to openNode
+    canvas.svg.dispatchEvent({ type: 'dblclick', target: expandRect });
+    await Promise.resolve();
+    expect(intents).toHaveLength(1);
+  });
+
+  it('renders clickable edge.badges with 7.5px text and supports hover/pinned/hidden zoomHudMode', async () => {
+    (globalThis as Record<string, unknown>)['HTMLElement'] = MockDOMElement;
+    (globalThis as Record<string, unknown>)['Element'] = MockDOMElement;
+    (globalThis as Record<string, unknown>)['customElements'] = {
+      get: () => undefined,
+      define: () => {},
+    };
+    (globalThis as Record<string, unknown>)['document'] = {
+      createElement: (tag: string) => new MockDOMElement(tag),
+      createElementNS: (_ns: string, tag: string) => new MockDOMElement(tag),
+      createTextNode: (txt: string) => {
+        const el = new MockDOMElement('#text');
+        el.textContent = txt;
+        return el;
+      },
+    };
+
+    vi.resetModules();
+    const { GmeDiagramCanvasElement } = await import('../src/canvas-element.js');
+    const canvas = new GmeDiagramCanvasElement() as unknown as {
+      attachEngine(e: DiagramEngine): void;
+      zoomHudMode: 'hover' | 'pinned' | 'hidden';
+      zoomHudEl: MockDOMElement & { hidden: boolean };
+      zoomTriggerBtn: MockDOMElement;
+      svg: MockDOMElement;
+      edgesLayer: MockDOMElement;
+    };
+    const engine = new DiagramEngine({ gridSize: 10, snapToGrid: true, nodeDragMode: 'disabled' });
+    const intents: DiagramIntent[] = [];
+    engine.on('intent', (intent) => intents.push(intent));
+    engine.setScene(
+      [
+        { id: 's1', name: 'Disarmed', x: 20, y: 40, w: 120, h: 60, ports: [] },
+        { id: 's2', name: 'Armed', x: 300, y: 40, w: 120, h: 60, ports: [] },
+      ],
+      [
+        {
+          id: 'tr1',
+          src: { nodeId: 's1' },
+          dst: { nodeId: 's2' },
+          routedPoints: [
+            { x: 140, y: 70 },
+            { x: 300, y: 70 },
+          ],
+          labels: { name: 'ArmCmd' },
+          badges: [{ text: '⋯', tone: 'info', title: 'ArmCmd [preflightOk]' }],
+        },
+      ],
+    );
+    canvas.attachEngine(engine);
+
+    const edgeGroup = canvas.edgesLayer.querySelector('[data-edge-id="tr1"]')!;
+    const metaBadge = edgeGroup.querySelector('[data-gme-action="inspect-edge"]')!;
+    expect(metaBadge).toBeTruthy();
+    const badgeText = metaBadge.querySelector('text')!;
+    expect(badgeText.getAttribute('font-size')).toBe('7.5');
+    expect(badgeText.textContent).toBe('⋯');
+
+    canvas.svg.dispatchEvent({ type: 'pointerdown', button: 0, target: metaBadge.querySelector('rect')! });
+    expect(intents).toEqual([
+      {
+        type: 'edgeAction',
+        edgeId: 'tr1',
+        action: 'inspect-edge',
+        payload: { badgeText: '⋯' },
+        trigger: 'action',
+      },
+    ]);
+
+    // Zoom HUD defaults to 'hover', toggle pin button pins/unpins, 'hidden' hides HUD
+    expect(canvas.zoomHudMode).toBe('hover');
+    expect(canvas.zoomHudEl.classList.contains('is-pinned')).toBe(false);
+    canvas.zoomTriggerBtn.dispatchEvent({ type: 'click' });
+    expect(canvas.zoomHudEl.classList.contains('is-pinned')).toBe(true);
+    canvas.zoomTriggerBtn.dispatchEvent({ type: 'click' });
+    expect(canvas.zoomHudEl.classList.contains('is-pinned')).toBe(false);
+
+    canvas.zoomHudMode = 'pinned';
+    expect(canvas.zoomHudEl.classList.contains('is-pinned')).toBe(true);
+    canvas.zoomHudMode = 'hidden';
+    expect(canvas.zoomHudEl.hidden).toBe(true);
+  });
 });

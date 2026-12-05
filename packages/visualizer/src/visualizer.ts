@@ -86,6 +86,7 @@ export class WebGMEVisualizer {
   private routeAbort: AbortController | null = null;
   private layoutEpoch = 0;
   private layoutAbort: AbortController | null = null;
+  private pendingScene: { nodes: SceneNode[]; edges: SceneEdge[] } | null = null;
   private readonly unsubIntent: () => void;
   private readonly onRouteMetrics?: WebGMEVisualizerOptions['onRouteMetrics'];
   private readonly onLayoutMetrics?: WebGMEVisualizerOptions['onLayoutMetrics'];
@@ -111,7 +112,7 @@ export class WebGMEVisualizer {
       shapeContributor: this.flavor.shapeContributor,
       onStatusChange: options.onStatusChange,
       onBatchReady: (batch) => {
-        this.projectAndRoute(batch.loadedIds);
+        void this.projectAndRoute(batch.loadedIds);
       },
     });
 
@@ -194,8 +195,8 @@ export class WebGMEVisualizer {
     this.engine.setTransientHighlights(highlights);
   }
 
-  reproject(): void {
-    this.projectAndRoute(this.territory.getLoadedIds());
+  reproject(): Promise<void> {
+    return this.projectAndRoute(this.territory.getLoadedIds());
   }
 
   focusNode(nodeId: string, viewportSize: Size = { w: 800, h: 600 }, padding = 64): boolean {
@@ -407,7 +408,7 @@ export class WebGMEVisualizer {
     }
   }
 
-  private projectAndRoute(loadedIds: ReadonlySet<string>): void {
+  private async projectAndRoute(loadedIds: ReadonlySet<string>): Promise<void> {
     const projected = this.flavor.scope.project(this.context, this.options.client, loadedIds);
     const clientReadOnly =
       Boolean(this.options.client.isProjectReadOnly?.()) ||
@@ -422,14 +423,16 @@ export class WebGMEVisualizer {
     }
 
     if (this.flavor.autoLayout && this.layoutEngine && projected.nodes.length > 0) {
-      // Run auto-layout before committing the scene so nodes never flash at (0,0).
-      void this.runLayoutOnScene(projected.nodes, projected.edges, {
+      // Hold uncommitted scene so an immediate applyLayout() uses the fresh projection instead of stale engine nodes.
+      this.pendingScene = { nodes: projected.nodes, edges: projected.edges };
+      await this.runLayoutOnScene(projected.nodes, projected.edges, {
         persist: this.flavor.persistLayout ?? false,
         commitBeforeReturn: true,
       });
     } else {
+      this.pendingScene = null;
       this.engine.setScene(projected.nodes, projected.edges);
-      void this.rerouteCurrentScene();
+      await this.rerouteCurrentScene();
     }
   }
 
@@ -441,6 +444,13 @@ export class WebGMEVisualizer {
   async applyLayout(
     opts?: LayoutOptions & { engine?: ILayoutEngine; persist?: boolean },
   ): Promise<boolean> {
+    if (this.pendingScene) {
+      const pending = this.pendingScene;
+      return this.runLayoutOnScene(pending.nodes, pending.edges, {
+        ...opts,
+        commitBeforeReturn: true,
+      });
+    }
     return this.runLayoutOnScene(this.engine.getNodes(), this.engine.getEdges(), opts);
   }
 
@@ -496,6 +506,7 @@ export class WebGMEVisualizer {
       }
 
       // Notify canvas listeners of updated positions (or commit initial scene after layout)
+      this.pendingScene = null;
       this.engine.setScene(nodes, edges);
 
       const shouldPersist = opts?.persist ?? this.flavor.persistLayout ?? false;
@@ -518,6 +529,7 @@ export class WebGMEVisualizer {
       return true;
     } catch {
       if (opts?.commitBeforeReturn && !abort.signal.aborted && epoch === this.layoutEpoch) {
+        this.pendingScene = null;
         this.engine.setScene(nodes, edges);
         await this.rerouteCurrentScene();
       }

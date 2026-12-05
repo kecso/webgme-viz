@@ -212,6 +212,8 @@ export interface InlineEditOptions {
   readonly selectAll?: boolean;
 }
 
+export type ZoomHudMode = 'hover' | 'pinned' | 'hidden';
+
 export interface CanvasOverlayContext {
   readonly overlayLayer: SVGGElement;
   readonly engine: DiagramEngine;
@@ -268,13 +270,15 @@ const ICON_ZOOM_OUT =
   '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>';
 const ICON_ZOOM_IN =
   '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>';
+const ICON_ZOOM_SEARCH =
+  '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.3" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.4 10.4L13.5 13.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
 
 /**
  * Pure-SVG Web Component `<gme-diagram-canvas>` with zero UI framework dependencies.
  * Works identically inside React, Vue, Svelte, Angular, Vanilla JS, and classic WebGME.
  */
 export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHostLike {
-  static observedAttributes = ['zoom-controls'];
+  static observedAttributes = ['zoom-controls', 'zoom-hud-mode'];
 
   private svg!: SVGSVGElement;
   private gridPattern!: SVGPatternElement;
@@ -285,6 +289,9 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
   private overlayLayer!: SVGGElement;
   private menuContainer!: HTMLDivElement;
   private zoomHudEl!: HTMLDivElement;
+  private zoomDrawerEl!: HTMLDivElement;
+  private zoomTriggerBtn!: HTMLButtonElement;
+  private zoomTriggerPctEl!: HTMLSpanElement;
   private zoomOutBtn!: HTMLButtonElement;
   private zoomInBtn!: HTMLButtonElement;
   private zoomSliderEl!: HTMLInputElement;
@@ -306,6 +313,8 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
   private _showHiddenInternals: boolean | null = null;
   private _autoFocusOnHover: boolean | null = null;
   private _showZoomControls: boolean | null = null;
+  private _zoomHudMode: ZoomHudMode = 'hover';
+  private zoomHudPinned = false;
   private lastReadableScale: number | null = null;
   private _overlayContributor: ((ctx: CanvasOverlayContext) => void) | null = null;
   private readonly modalHandlers = new Map<string, RegisteredModalHandler>();
@@ -349,6 +358,17 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
     this.syncZoomHud();
   }
 
+  get zoomHudMode(): ZoomHudMode {
+    return this._zoomHudMode;
+  }
+
+  set zoomHudMode(mode: ZoomHudMode) {
+    const normalized: ZoomHudMode =
+      mode === 'pinned' || mode === 'hidden' ? mode : 'hover';
+    this._zoomHudMode = normalized;
+    this.syncZoomHud();
+  }
+
   get zoomLocked(): boolean {
     return Boolean(this.engine?.isZoomLocked());
   }
@@ -360,6 +380,9 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
   attributeChangedCallback(name: string, _oldVal: string | null, newVal: string | null): void {
     if (name === 'zoom-controls') {
       this._showZoomControls = newVal === null ? null : newVal !== 'false';
+      this.syncZoomHud();
+    } else if (name === 'zoom-hud-mode') {
+      this._zoomHudMode = newVal === 'pinned' || newVal === 'hidden' ? newVal : 'hover';
       this.syncZoomHud();
     }
   }
@@ -597,7 +620,7 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
         .port-pin { cursor: crosshair; transition: r 0.1s ease; }
         .port-pin.valid-target { stroke: var(--gme-valid-target, #16a34a) !important; fill: #bbf7d0 !important; stroke-width: 2.5 !important; }
         .port-pin.dimmed { opacity: 0.25; }
-        .conn-side-hit { stroke: transparent; stroke-width: 10; fill: none; cursor: crosshair; pointer-events: none; }
+        .conn-side-hit { stroke: transparent; stroke-width: 7; fill: none; cursor: crosshair; pointer-events: none; }
         .node-group:hover .conn-side-hit { pointer-events: stroke; }
         .conn-handle { fill: #eff6ff; stroke: #2563eb; stroke-width: 1.5; cursor: crosshair; opacity: 0; pointer-events: none; transition: opacity 0.12s ease; }
         .node-group:hover .conn-handle { opacity: 0.92; pointer-events: auto; }
@@ -628,6 +651,11 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
         svg.canvas-root:not(.is-readonly) .edge-cardinality-badge[data-gme-inline-edit] { cursor: text; }
         svg.canvas-root:not(.is-readonly) .edge-cardinality-badge[data-gme-inline-edit]:hover rect.edge-badge-bg { fill: #eff6ff; stroke: #2563eb; }
         svg.canvas-root:not(.is-readonly) .edge-cardinality-badge[data-gme-inline-edit]:hover text.edge-cardinality { fill: #1d4ed8; text-decoration: none; }
+        .edge-meta-badge { cursor: pointer; }
+        .edge-meta-badge rect.edge-badge-bg { stroke-width: 0.85; }
+        .edge-meta-badge text { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 7.5px; font-weight: 700; stroke: none; pointer-events: none; }
+        .edge-meta-badge:hover rect.edge-badge-bg { stroke: #2563eb; fill: #eff6ff; }
+        .edge-meta-badge:hover text { fill: #1d4ed8; }
         .canvas-drop-accept { outline: 2px dashed var(--gme-valid-target, #16a34a); outline-offset: -4px; }
         .canvas-drop-reject { outline: 2px dashed var(--gme-invalid-target, #dc2626); outline-offset: -4px; }
         .popover-menu {
@@ -832,8 +860,8 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
           z-index: 15;
           display: inline-flex;
           align-items: center;
-          gap: 3px;
-          padding: 4px 6px;
+          gap: 2px;
+          padding: 3px 4px;
           background: rgba(255, 255, 255, 0.94);
           backdrop-filter: blur(6px);
           border: 1px solid #cbd5e1;
@@ -844,6 +872,50 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
           user-select: none;
         }
         .gme-zoom-hud[hidden] { display: none; }
+        .gme-zoom-drawer {
+          display: inline-flex;
+          align-items: center;
+          gap: 3px;
+          max-width: 0;
+          opacity: 0;
+          overflow: hidden;
+          pointer-events: none;
+          transition: max-width 0.18s ease, opacity 0.14s ease;
+        }
+        .gme-zoom-hud:hover .gme-zoom-drawer,
+        .gme-zoom-hud:focus-within .gme-zoom-drawer,
+        .gme-zoom-hud.is-pinned .gme-zoom-drawer {
+          max-width: 340px;
+          opacity: 1;
+          pointer-events: auto;
+          margin-right: 2px;
+        }
+        .gme-zoom-trigger {
+          display: inline-flex;
+          align-items: center;
+          gap: 4px;
+          height: 24px;
+          padding: 0 7px;
+          border: 1px solid transparent;
+          border-radius: 6px;
+          background: transparent;
+          color: #334155;
+          font-size: 10.5px;
+          font-weight: 600;
+          cursor: pointer;
+          line-height: 1;
+        }
+        .gme-zoom-trigger svg { width: 12px; height: 12px; display: block; }
+        .gme-zoom-trigger:hover { background: #f1f5f9; color: #0f172a; }
+        .gme-zoom-trigger.active {
+          background: #eff6ff;
+          border-color: #2563eb;
+          color: #1d4ed8;
+        }
+        .gme-zoom-trigger-pct {
+          font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+          font-variant-numeric: tabular-nums;
+        }
         .gme-zoom-btn {
           display: inline-flex;
           align-items: center;
@@ -943,6 +1015,9 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
     this.zoomHudEl.setAttribute('role', 'toolbar');
     this.zoomHudEl.setAttribute('aria-label', 'Canvas Zoom Controls');
 
+    this.zoomDrawerEl = document.createElement('div');
+    this.zoomDrawerEl.className = 'gme-zoom-drawer';
+
     const makeHudBtn = (
       action: string,
       opts: { title: string; ariaLabel: string; className?: string; html?: string; text?: string },
@@ -1006,7 +1081,7 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
       text: 'Aa',
     });
 
-    this.zoomHudEl.append(
+    this.zoomDrawerEl.append(
       this.zoomOutBtn,
       this.zoomSliderEl,
       this.zoomPctBtn,
@@ -1016,6 +1091,24 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
       this.zoomFitBtn,
       this.zoomReadBtn,
     );
+
+    this.zoomTriggerBtn = document.createElement('button');
+    this.zoomTriggerBtn.type = 'button';
+    this.zoomTriggerBtn.className = 'gme-zoom-trigger';
+    this.zoomTriggerBtn.setAttribute('data-zoom-action', 'toggle-hud-pin');
+    this.zoomTriggerBtn.title = 'Zoom controls (hover to expand, click to pin/unpin)';
+    this.zoomTriggerBtn.setAttribute('aria-label', 'Toggle zoom controls');
+    this.zoomTriggerBtn.innerHTML = ICON_ZOOM_SEARCH;
+    this.zoomTriggerPctEl = document.createElement('span');
+    this.zoomTriggerPctEl.className = 'gme-zoom-trigger-pct';
+    this.zoomTriggerPctEl.textContent = '100%';
+    this.zoomTriggerBtn.appendChild(this.zoomTriggerPctEl);
+    this.zoomTriggerBtn.addEventListener('click', () => {
+      this.zoomHudPinned = !this.zoomHudPinned;
+      this.syncZoomHud();
+    });
+
+    this.zoomHudEl.append(this.zoomDrawerEl, this.zoomTriggerBtn);
 
     for (const evtName of ['pointerdown', 'wheel', 'dblclick', 'contextmenu']) {
       this.zoomHudEl.addEventListener(evtName, (ev) => ev.stopPropagation());
@@ -1455,12 +1548,14 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
 
   private syncZoomHud(): void {
     if (!this.zoomHudEl) return;
-    const show = this.showZoomControls && Boolean(this.engine);
+    const show = this.showZoomControls && this._zoomHudMode !== 'hidden' && Boolean(this.engine);
     this.zoomHudEl.hidden = !show;
     if (!show || !this.engine) return;
 
     const vp = this.engine.getViewport();
     const locked = this.engine.isZoomLocked();
+    const pinned = this._zoomHudMode === 'pinned' || this.zoomHudPinned;
+    this.zoomHudEl.classList.toggle('is-pinned', pinned);
     const minPct = Math.max(5, Math.round(this.engine.minZoom * 100));
     const maxPct = Math.max(minPct + 10, Math.round(this.engine.maxZoom * 100));
     const curPct = Math.round(vp.scale * 100);
@@ -1473,6 +1568,8 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
     this.zoomInBtn.disabled = locked;
     this.zoomPctBtn.disabled = locked;
     this.zoomPctBtn.textContent = `${curPct}%`;
+    this.zoomTriggerPctEl.textContent = `${curPct}%`;
+    this.zoomTriggerBtn.classList.toggle('active', locked || pinned);
 
     this.zoomLockBtn.innerHTML = locked ? ICON_LOCK_CLOSED : ICON_LOCK_OPEN;
     this.zoomLockBtn.classList.toggle('active', locked);
@@ -1590,24 +1687,75 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
       g.appendChild(svgEl('path', pathAttrs));
 
       // Labels (wired as declarative SVG action links so clicking e.g. '0..*' opens cardinality form)
-      if (edge.labels?.name) {
-        const anchor = computeLabelAnchor(
-          pts,
-          edge.labels.placement ?? 'mid',
-          edge.labels.offsetX ?? 0,
-          edge.labels.offsetY ?? -8,
-        );
+      const labelAnchor =
+        edge.labels?.name || (edge.badges && edge.badges.length > 0)
+          ? computeLabelAnchor(
+              pts,
+              edge.labels?.placement ?? 'mid',
+              edge.labels?.offsetX ?? 0,
+              edge.labels?.offsetY ?? -8,
+            )
+          : null;
+      if (edge.labels?.name && labelAnchor) {
         const text = svgEl('text', {
           class: 'edge-label',
           'data-gme-action': 'edit-edge-label',
-          x: anchor.x,
-          y: anchor.y,
+          x: labelAnchor.x,
+          y: labelAnchor.y,
           'text-anchor': 'middle',
           'font-size': 11,
           fill: edge.style?.color ?? '#1f2937',
         });
         text.textContent = edge.labels.name;
         g.appendChild(text);
+      }
+      if (edge.badges && edge.badges.length > 0 && labelAnchor) {
+        const badgeH = 11.5;
+        const badgeWidths = edge.badges.map((b) => Math.max(14, b.text.length * 4.8 + 7));
+        const totalBadgesW =
+          badgeWidths.reduce((acc, w) => acc + w, 0) + Math.max(0, edge.badges.length - 1) * 3;
+        let badgeCursorX = edge.labels?.name
+          ? labelAnchor.x + Math.round(edge.labels.name.length * 3.1) + 6
+          : labelAnchor.x - totalBadgesW / 2;
+        const badgeY = labelAnchor.y - 9.5;
+        edge.badges.forEach((badge, bIdx) => {
+          const w = badgeWidths[bIdx]!;
+          const tone = BADGE_TONE_STYLES[badge.tone ?? 'neutral'];
+          const bg = svgEl('g', {
+            class: 'edge-badge edge-meta-badge',
+            'data-gme-action': 'inspect-edge',
+            'data-gme-action-payload': JSON.stringify({ badgeText: badge.text }),
+            'pointer-events': 'all',
+          });
+          if (badge.title) {
+            const titleEl = svgEl('title');
+            titleEl.textContent = badge.title;
+            bg.appendChild(titleEl);
+          }
+          bg.appendChild(
+            svgEl('rect', {
+              class: 'edge-badge-bg',
+              x: badgeCursorX,
+              y: badgeY,
+              width: w,
+              height: badgeH,
+              rx: badgeH / 2,
+              fill: tone.fill,
+              stroke: tone.stroke,
+            }),
+          );
+          const bTxt = svgEl('text', {
+            x: badgeCursorX + w / 2,
+            y: badgeY + badgeH * 0.72,
+            'text-anchor': 'middle',
+            'font-size': 7.5,
+            fill: tone.text,
+          });
+          bTxt.textContent = badge.text;
+          bg.appendChild(bTxt);
+          g.appendChild(bg);
+          badgeCursorX += w + 3;
+        });
       }
       for (const side of ['src', 'dst'] as const) {
         const textStr = side === 'dst' ? edge.labels?.dstText : edge.labels?.srcText;
@@ -1825,11 +1973,13 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
         entry.portsContainer.replaceChildren();
         if (node.ports.length === 0) {
           if (this.isConnectAllowed() && node.data?.['nonConnectable'] !== true) {
+            const hInset = Math.min(28, Math.max(6, Math.floor(boxW * 0.2)));
+            const vInset = Math.min(24, Math.max(6, Math.floor(boxH * 0.2)));
             const sides: Array<{ x1: number; y1: number; x2: number; y2: number; mx: number; my: number }> = [
-              { x1: 6, y1: 0, x2: boxW - 6, y2: 0, mx: boxW / 2, my: 0 },
-              { x1: 6, y1: boxH, x2: boxW - 6, y2: boxH, mx: boxW / 2, my: boxH },
-              { x1: 0, y1: 6, x2: 0, y2: boxH - 6, mx: 0, my: boxH / 2 },
-              { x1: boxW, y1: 6, x2: boxW, y2: boxH - 6, mx: boxW, my: boxH / 2 },
+              { x1: hInset, y1: 0, x2: boxW - hInset, y2: 0, mx: boxW / 2, my: 0 },
+              { x1: hInset, y1: boxH, x2: boxW - hInset, y2: boxH, mx: boxW / 2, my: boxH },
+              { x1: 0, y1: vInset, x2: 0, y2: boxH - vInset, mx: 0, my: boxH / 2 },
+              { x1: boxW, y1: vInset, x2: boxW, y2: boxH - vInset, mx: boxW, my: boxH / 2 },
             ];
             for (const s of sides) {
               entry.portsContainer.appendChild(
@@ -2757,6 +2907,13 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
       }
 
       // 3. Node click -> select & begin drag move (live or ghost) unless disabled
+      // Action/click buttons handle single-click on pointerdown; double-clicking them must not drill into the node
+      if (targetEl?.closest('[data-gme-action], [data-gme-click]')) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        return;
+      }
+
       const nodeEl = targetEl?.closest('[data-node-id]');
       if (nodeEl && ev.button === 0) {
         const nodeId = nodeEl.getAttribute('data-node-id')!;
@@ -3223,6 +3380,13 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
         }
       }
 
+      // Action/click buttons handle single-click on pointerdown; double-clicking them must not drill into the node
+      if (targetEl?.closest('[data-gme-action], [data-gme-click]')) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        return;
+      }
+
       const nodeEl = targetEl?.closest('[data-node-id]');
       if (nodeEl) {
         const nodeId = nodeEl.getAttribute('data-node-id')!;
@@ -3252,6 +3416,13 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
         rawTarget;
       const screenPt = this.getScreenPoint(ev);
       this.lastContextWorldPt = this.engine.screenToWorld(screenPt);
+
+      // Action/click buttons handle single-click on pointerdown; double-clicking them must not drill into the node
+      if (targetEl?.closest('[data-gme-action], [data-gme-click]')) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        return;
+      }
 
       const nodeEl = targetEl?.closest('[data-node-id]');
       if (nodeEl) {
