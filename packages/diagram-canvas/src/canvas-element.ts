@@ -13,6 +13,7 @@ import {
   type HighlightChannel,
   type NodeDragMode,
   type Point,
+  type Rect,
   type SceneBadge,
   type SceneEdge,
   type SceneNode,
@@ -92,6 +93,112 @@ function escapeXml(str: string): string {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
+}
+
+function rectsOverlapArea(a: Rect, b: Rect, pad: number): number {
+  const ox = Math.max(0, Math.min(a.x + a.w + pad, b.x + b.w) - Math.max(a.x - pad, b.x));
+  const oy = Math.max(0, Math.min(a.y + a.h + pad, b.y + b.h) - Math.max(a.y - pad, b.y));
+  return ox * oy;
+}
+
+/**
+ * Computes a collision-free world-coordinate bounding box for an edge endpoint
+ * pill badge (`dstText` / `srcText`) along an edge polyline, avoiding nodes and
+ * already-placed sibling badges.
+ */
+export function placeEndpointBadgeRect(
+  points: readonly Point[],
+  side: 'src' | 'dst',
+  w: number,
+  h: number,
+  occupiedRects: readonly Rect[],
+): Rect {
+  if (points.length === 0) {
+    return { x: -w / 2, y: -h / 2, w, h };
+  }
+  if (points.length === 1) {
+    return { x: points[0]!.x - w / 2, y: points[0]!.y - h - 4, w, h };
+  }
+
+  let total = 0;
+  const segLens: number[] = [];
+  for (let i = 0; i < points.length - 1; i++) {
+    const l = Math.hypot(points[i + 1]!.x - points[i]!.x, points[i + 1]!.y - points[i]!.y);
+    segLens.push(l);
+    total += l;
+  }
+  if (total === 0) {
+    return { x: points[0]!.x - w / 2, y: points[0]!.y - h - 4, w, h };
+  }
+
+  const endSegLen = side === 'dst' ? segLens[segLens.length - 1]! : segLens[0]!;
+  const baseDist = Math.min(26, Math.max(14, endSegLen * 0.45));
+  const distSteps = [baseDist, baseDist + 16, baseDist + 32, baseDist + 48];
+
+  const sampleAtArc = (arcDist: number): { px: number; py: number; tx: number; ty: number } => {
+    let remaining = Math.max(0, Math.min(total, arcDist));
+    for (let i = 0; i < segLens.length; i++) {
+      const l = segLens[i]!;
+      if (remaining <= l || i === segLens.length - 1) {
+        const t = l > 0 ? Math.min(1, remaining / l) : 0;
+        const a = points[i]!;
+        const b = points[i + 1]!;
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const len = Math.hypot(dx, dy) || 1;
+        return {
+          px: a.x + dx * t,
+          py: a.y + dy * t,
+          tx: dx / len,
+          ty: dy / len,
+        };
+      }
+      remaining -= l;
+    }
+    const p = points[0]!;
+    return { px: p.x, py: p.y, tx: 1, ty: 0 };
+  };
+
+  let bestRect: Rect | null = null;
+  let bestOverlap = Infinity;
+
+  for (const rawDist of distSteps) {
+    const dist = Math.max(6, Math.min(total - 6, rawDist));
+    const arcDist = side === 'dst' ? total - dist : dist;
+    const { px, py, tx, ty } = sampleAtArc(arcDist);
+    const offsets: Array<[number, number]> =
+      Math.abs(tx) >= Math.abs(ty)
+        ? [
+            [0, -(h / 2 + 6)],
+            [0, h / 2 + 6],
+          ]
+        : [
+            [w / 2 + 7, 0],
+            [-(w / 2 + 7), 0],
+          ];
+
+    for (const [ox, oy] of offsets) {
+      const cand: Rect = {
+        x: Math.round((px + ox - w / 2) * 10) / 10,
+        y: Math.round((py + oy - h / 2) * 10) / 10,
+        w,
+        h,
+      };
+      let overlap = 0;
+      for (const occ of occupiedRects) {
+        overlap += rectsOverlapArea(cand, occ, 3);
+      }
+      if (overlap === 0) {
+        return cand;
+      }
+      if (overlap < bestOverlap) {
+        bestOverlap = overlap;
+        bestRect = cand;
+      }
+    }
+  }
+
+  return bestRect ?? { x: points[0]!.x - w / 2, y: points[0]!.y - h - 4, w, h };
 }
 
 export interface InlineEditOptions {
@@ -476,7 +583,7 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
         .node-group.drop-reject .selection-ring { stroke: var(--gme-invalid-target, #dc2626); stroke-width: 2; stroke-dasharray: 4,2; fill: rgba(220,38,38,0.06); }
         .node-group.valid-conn-target .selection-ring { stroke: var(--gme-valid-target, #16a34a); stroke-width: 2.25; stroke-dasharray: 4,2; fill: rgba(22,163,74,0.06); }
         .node-diff-badge rect { stroke-width: 1; }
-        .node-diff-badge text { font-size: 9px; font-weight: 700; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; pointer-events: none; }
+        .node-diff-badge text { font-size: 7.5px; font-weight: 700; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; pointer-events: none; }
         .edge-group.status-added .edge-path, .edge-group.hl-added .edge-path { stroke: var(--gme-diff-added, #16a34a); stroke-width: 2; }
         .edge-group.status-modified .edge-path, .edge-group.hl-modified .edge-path { stroke: var(--gme-diff-modified, #0284c7); stroke-width: 2; }
         .edge-group.status-moved .edge-path, .edge-group.hl-moved .edge-path { stroke: var(--gme-diff-moved, #0891b2); stroke-dasharray: 6,2; stroke-width: 2; }
@@ -510,6 +617,17 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
           stroke-linejoin: round;
         }
         .edge-label:hover { text-decoration: underline; }
+        .edge-cardinality-badge rect.edge-badge-bg { fill: #f8fafc; stroke: #94a3b8; stroke-width: 0.85; }
+        .edge-cardinality-badge text.edge-cardinality {
+          font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+          font-size: 7.5px;
+          font-weight: 600;
+          fill: #334155;
+          stroke: none;
+        }
+        svg.canvas-root:not(.is-readonly) .edge-cardinality-badge[data-gme-inline-edit] { cursor: text; }
+        svg.canvas-root:not(.is-readonly) .edge-cardinality-badge[data-gme-inline-edit]:hover rect.edge-badge-bg { fill: #eff6ff; stroke: #2563eb; }
+        svg.canvas-root:not(.is-readonly) .edge-cardinality-badge[data-gme-inline-edit]:hover text.edge-cardinality { fill: #1d4ed8; text-decoration: none; }
         .canvas-drop-accept { outline: 2px dashed var(--gme-valid-target, #16a34a); outline-offset: -4px; }
         .canvas-drop-reject { outline: 2px dashed var(--gme-invalid-target, #dc2626); outline-offset: -4px; }
         .popover-menu {
@@ -1414,6 +1532,9 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
       }
     }
     const crossings = computeSegmentCrossings(routeMap);
+    const occupiedEdgeBadgeRects: Rect[] = nodes
+      .filter((n) => n.data?.['isDiagramFrame'] !== true && n.isContainer !== true)
+      .map((n) => ({ x: n.x, y: n.y, w: n.w, h: n.h }));
 
     for (const edge of edges) {
       const pts = edge.routedPoints;
@@ -1488,20 +1609,43 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
         text.textContent = edge.labels.name;
         g.appendChild(text);
       }
-      if (edge.labels?.dstText) {
-        const anchor = computeLabelAnchor(pts, 'dst', 0, -8);
-        const text = svgEl('text', {
-          class: 'edge-label edge-cardinality',
+      for (const side of ['src', 'dst'] as const) {
+        const textStr = side === 'dst' ? edge.labels?.dstText : edge.labels?.srcText;
+        if (!textStr) continue;
+        const badgeW = Math.max(18, textStr.length * 4.8 + 8);
+        const badgeH = 12;
+        const rect = placeEndpointBadgeRect(pts, side, badgeW, badgeH, occupiedEdgeBadgeRects);
+        occupiedEdgeBadgeRects.push(rect);
+        const badgeG = svgEl('g', {
+          class: 'edge-badge edge-cardinality-badge',
           'data-gme-action': 'edit-cardinality',
-          x: anchor.x,
-          y: anchor.y,
-          'text-anchor': 'middle',
-          'font-size': 10,
-          'font-weight': 600,
-          fill: '#475569',
+          'data-gme-inline-edit': 'edit-cardinality',
+          'data-gme-inline-value': textStr,
+          'data-gme-inline-placeholder': '0..*',
+          'data-gme-inline-payload': JSON.stringify({ field: side === 'dst' ? 'dstText' : 'srcText' }),
         });
-        text.textContent = edge.labels.dstText;
-        g.appendChild(text);
+        badgeG.appendChild(
+          svgEl('rect', {
+            class: 'edge-badge-bg inline-edit-hit',
+            x: rect.x,
+            y: rect.y,
+            width: rect.w,
+            height: rect.h,
+            rx: rect.h / 2,
+          }),
+        );
+        const txt = svgEl('text', {
+          class: 'edge-label edge-cardinality',
+          x: rect.x + rect.w / 2,
+          y: rect.y + rect.h * 0.72,
+          'text-anchor': 'middle',
+          'font-size': 7.5,
+          'font-weight': 600,
+          fill: '#334155',
+        });
+        txt.textContent = textStr;
+        badgeG.appendChild(txt);
+        g.appendChild(badgeG);
       }
 
       this.edgesLayer.appendChild(g);
@@ -1782,11 +1926,11 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
         for (let bIdx = node.badges.length - 1; bIdx >= 0; bIdx--) {
           const badge = node.badges[bIdx]!;
           const tone = BADGE_TONE_STYLES[badge.tone ?? 'neutral'];
-          const w = Math.max(16, badge.text.length * 6.5 + 8);
+          const w = Math.max(15, badge.text.length * 4.9 + 8);
           rightCursor -= w;
           const bg = svgEl('g', {
             class: 'node-diff-badge',
-            transform: `translate(${rightCursor} -9)`,
+            transform: `translate(${rightCursor} -7)`,
           });
           if (badge.title) {
             const titleEl = svgEl('title');
@@ -1798,16 +1942,17 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
               x: 0,
               y: 0,
               width: w,
-              height: 15,
-              rx: 7.5,
+              height: 12.5,
+              rx: 6.25,
               fill: tone.fill,
               stroke: tone.stroke,
             }),
           );
           const txt = svgEl('text', {
             x: w / 2,
-            y: 10.5,
+            y: 8.8,
             'text-anchor': 'middle',
+            'font-size': 7.5,
             fill: tone.text,
           });
           txt.textContent = badge.text;
@@ -2174,7 +2319,7 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
       inp.style.height = `${height}px`;
       inp.style.fontFamily =
         options.fontFamily || 'var(--gme-font-family, system-ui, -apple-system, sans-serif)';
-      inp.style.fontSize = `${options.fontSize ?? 11}px`;
+      inp.style.fontSize = `${Math.max(10, Math.round(options.fontSize ?? 11))}px`;
       inp.style.fontWeight = options.fontWeight ?? '600';
       inp.style.textAlign = options.textAlign ?? 'left';
       inp.placeholder = options.placeholder ?? '';

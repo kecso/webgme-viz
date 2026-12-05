@@ -410,4 +410,138 @@ describe('diagram-canvas generic inline editor', () => {
 
     expect(intents).toEqual([{ type: 'editNodeLabel', nodeId: 'n1', newValue: 'packV2' }]);
   });
+
+  it('places endpoint cardinality badges without overlap and renders editable 7.5px pills', async () => {
+    (globalThis as Record<string, unknown>)['HTMLElement'] = MockDOMElement;
+    (globalThis as Record<string, unknown>)['Element'] = MockDOMElement;
+    (globalThis as Record<string, unknown>)['customElements'] = {
+      get: () => undefined,
+      define: () => {},
+    };
+    (globalThis as Record<string, unknown>)['document'] = {
+      createElement: (tag: string) => new MockDOMElement(tag),
+      createElementNS: (_ns: string, tag: string) => new MockDOMElement(tag),
+      createTextNode: (txt: string) => {
+        const el = new MockDOMElement('#text');
+        el.textContent = txt;
+        return el;
+      },
+    };
+
+    vi.resetModules();
+    const { GmeDiagramCanvasElement, placeEndpointBadgeRect } = await import('../src/canvas-element.js');
+
+    // Pure placement collision check
+    const r1 = placeEndpointBadgeRect(
+      [
+        { x: 0, y: 100 },
+        { x: 200, y: 100 },
+      ],
+      'dst',
+      28,
+      12,
+      [],
+    );
+    const r2 = placeEndpointBadgeRect(
+      [
+        { x: 0, y: 100 },
+        { x: 200, y: 100 },
+      ],
+      'dst',
+      28,
+      12,
+      [r1],
+    );
+    const overlapX = Math.max(0, Math.min(r1.x + r1.w, r2.x + r2.w) - Math.max(r1.x, r2.x));
+    const overlapY = Math.max(0, Math.min(r1.y + r1.h, r2.y + r2.h) - Math.max(r1.y, r2.y));
+    expect(overlapX * overlapY).toBe(0);
+
+    const canvas = new GmeDiagramCanvasElement() as unknown as {
+      attachEngine(e: DiagramEngine): void;
+      inlineEditorEl: MockDOMElement;
+      svg: MockDOMElement;
+      edgesLayer: MockDOMElement;
+    };
+    const engine = new DiagramEngine({ gridSize: 10, snapToGrid: true, nodeDragMode: 'disabled' });
+    const intents: DiagramIntent[] = [];
+    engine.on('intent', (intent) => intents.push(intent));
+    engine.setScene(
+      [
+        { id: 'src1', name: 'Quadrotor', x: 20, y: 40, w: 140, h: 60, ports: [] },
+        { id: 'dst1', name: 'Rotor', x: 340, y: 40, w: 140, h: 60, ports: [] },
+      ],
+      [
+        {
+          id: 'e1',
+          src: { nodeId: 'src1' },
+          dst: { nodeId: 'dst1' },
+          routedPoints: [
+            { x: 160, y: 70 },
+            { x: 340, y: 70 },
+          ],
+          labels: { dstText: '0..4' },
+        },
+        {
+          id: 'e2',
+          src: { nodeId: 'src1' },
+          dst: { nodeId: 'dst1' },
+          routedPoints: [
+            { x: 160, y: 74 },
+            { x: 340, y: 74 },
+          ],
+          labels: { dstText: '0..*' },
+        },
+      ],
+    );
+    canvas.attachEngine(engine);
+
+    const e1Group = canvas.edgesLayer.querySelector('[data-edge-id="e1"]')!;
+    const e2Group = canvas.edgesLayer.querySelector('[data-edge-id="e2"]')!;
+    const badge1 = e1Group.querySelector('[data-gme-inline-edit="edit-cardinality"]')!;
+    const badge2 = e2Group.querySelector('[data-gme-inline-edit="edit-cardinality"]')!;
+    expect(badge1).toBeTruthy();
+    expect(badge2).toBeTruthy();
+
+    const text1 = badge1.querySelector('text.edge-cardinality')!;
+    expect(text1.getAttribute('font-size')).toBe('7.5');
+    expect(text1.textContent).toBe('0..4');
+
+    const hit1 = badge1.querySelector('rect.inline-edit-hit')!;
+    const hit2 = badge2.querySelector('rect.inline-edit-hit')!;
+    const b1 = {
+      x: Number(hit1.getAttribute('x')),
+      y: Number(hit1.getAttribute('y')),
+      w: Number(hit1.getAttribute('width')),
+      h: Number(hit1.getAttribute('height')),
+    };
+    const b2 = {
+      x: Number(hit2.getAttribute('x')),
+      y: Number(hit2.getAttribute('y')),
+      w: Number(hit2.getAttribute('width')),
+      h: Number(hit2.getAttribute('height')),
+    };
+    const domOverlapX = Math.max(0, Math.min(b1.x + b1.w, b2.x + b2.w) - Math.max(b1.x, b2.x));
+    const domOverlapY = Math.max(0, Math.min(b1.y + b1.h, b2.y + b2.h) - Math.max(b1.y, b2.y));
+    expect(domOverlapX * domOverlapY).toBe(0);
+
+    // Double-click edge badge commits edit-cardinality edgeAction
+    canvas.svg.dispatchEvent({ type: 'dblclick', target: text1 });
+    expect(canvas.inlineEditorEl.style['display']).toBe('block');
+    expect(canvas.inlineEditorEl.value).toBe('0..4');
+    expect(Number(canvas.inlineEditorEl.style['fontSize']?.replace('px', ''))).toBeGreaterThanOrEqual(10);
+
+    canvas.inlineEditorEl.value = '2..4';
+    canvas.inlineEditorEl.dispatchEvent({ type: 'keydown', key: 'Enter' });
+    await Promise.resolve();
+
+    expect(intents).toEqual([
+      {
+        type: 'edgeAction',
+        edgeId: 'e1',
+        action: 'edit-cardinality',
+        payload: { field: 'dstText', value: '2..4' },
+        trigger: 'action',
+      },
+    ]);
+  });
 });

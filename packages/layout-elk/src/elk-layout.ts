@@ -260,13 +260,18 @@ export class ElkLayoutEngine implements ILayoutEngine {
 
       const children: ElkNode[] = topLevelFlowNodes.map(buildElkNode);
 
+      const edgeNodeSpacing = Math.max(28, Math.round(nodeSpacing * 0.42));
+      const edgeEdgeSpacing = Math.max(16, Math.round(nodeSpacing * 0.28));
+
       const graphOptions: Record<string, string> = {
         'org.eclipse.elk.algorithm': this.algorithm,
         'org.eclipse.elk.direction': direction,
         'org.eclipse.elk.spacing.nodeNode': String(nodeSpacing),
-        'org.eclipse.elk.spacing.edgeNode': '28',
+        'org.eclipse.elk.spacing.edgeNode': String(edgeNodeSpacing),
+        'org.eclipse.elk.spacing.edgeEdge': String(edgeEdgeSpacing),
         'org.eclipse.elk.layered.spacing.nodeNodeBetweenLayers': String(layerSpacing),
-        'org.eclipse.elk.layered.spacing.edgeNodeBetweenLayers': '28',
+        'org.eclipse.elk.layered.spacing.edgeNodeBetweenLayers': String(edgeNodeSpacing),
+        'org.eclipse.elk.layered.spacing.edgeEdgeBetweenLayers': String(edgeEdgeSpacing),
         'org.eclipse.elk.padding': `[top=${pad},left=${pad},bottom=${pad},right=${pad}]`,
         'org.eclipse.elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
         ...(hasCompound ? { 'org.eclipse.elk.hierarchyHandling': 'INCLUDE_CHILDREN' } : {}),
