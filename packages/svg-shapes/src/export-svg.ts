@@ -1,4 +1,4 @@
-import type { Point, SceneEdge, SceneNode } from '@webgme-viz/diagram-core';
+import type { Point, SceneEdge, SceneNode, ScenePort } from '@webgme-viz/diagram-core';
 import { createDefaultShapeResolver, renderDefaultModelBoxSvg } from './presets.js';
 import type { ShapeResolver } from './providers.js';
 import { applyFixedPortsToSvgTree, extractSvgPorts } from './svg-geometry.js';
@@ -26,6 +26,57 @@ export interface ExportSvgOptions {
   buildEdgePath?: (edge: SceneEdge, points: Point[]) => string;
   /** Optional SVG title metadata */
   title?: string;
+}
+
+export interface PortLabelLayout {
+  readonly x: number;
+  readonly y: number;
+  readonly textAnchor: 'start' | 'end' | 'middle';
+  readonly fontSize: number;
+  readonly fontWeight?: number;
+  readonly fill: string;
+  readonly haloStroke?: string;
+}
+
+/**
+ * Computes consistent local coordinates and typography attributes for a port label,
+ * supporting both `'auto'` (inward/outward orientation) and `'above'` (elevated
+ * above boundary pins on diagram frames).
+ */
+export function resolvePortLabelLayout(port: ScenePort, nodeW: number, nodeH: number): PortLabelLayout {
+  const placement =
+    port.labelPlacement ?? (port.data?.['labelPlacement'] as string | undefined) ?? 'auto';
+  if (placement === 'above') {
+    const rawSide = port.data?.['frameSide'] as string | undefined;
+    const frameSide =
+      rawSide === 'N' || rawSide === 'E' || rawSide === 'S' || rawSide === 'W'
+        ? rawSide
+        : port.localX <= 1
+          ? 'W'
+          : port.localX >= nodeW - 1
+            ? 'E'
+            : port.localY <= 1
+              ? 'N'
+              : 'S';
+    return {
+      x: frameSide === 'W' ? 6 : frameSide === 'E' ? -6 : 0,
+      y: frameSide === 'W' || frameSide === 'E' ? -9 : -10,
+      textAnchor: frameSide === 'W' ? 'start' : frameSide === 'E' ? 'end' : 'middle',
+      fontSize: 10,
+      fontWeight: 600,
+      fill: '#0f172a',
+      haloStroke: '#ffffff',
+    };
+  }
+  const isRight = port.angleDeg < 45 || port.angleDeg >= 315;
+  const isLeft = port.angleDeg >= 135 && port.angleDeg < 225;
+  return {
+    x: isRight ? -8 : isLeft ? 8 : 0,
+    y: isRight || isLeft ? 3 : port.angleDeg < 180 ? -8 : 13,
+    textAnchor: isRight ? 'end' : isLeft ? 'start' : 'middle',
+    fontSize: 9,
+    fill: '#334155',
+  };
 }
 
 function defaultEdgePoints(edge: SceneEdge, nodeMap: Map<string, SceneNode>): Point[] {
@@ -250,15 +301,26 @@ export function exportSceneToSvg(
             }),
       ];
       if (!port.hideLabel && !hasEmbedded) {
+        const lbl = resolvePortLabelLayout(port, node.w, node.h);
         children.push(
           h(
             'text',
             {
-              x: isRight ? -8 : isLeft ? 8 : 0,
-              y: isRight || isLeft ? 3 : port.angleDeg < 180 ? -8 : 13,
-              'text-anchor': isRight ? 'end' : isLeft ? 'start' : 'middle',
-              'font-size': 9,
-              fill: '#334155',
+              class: 'port-label',
+              x: lbl.x,
+              y: lbl.y,
+              'text-anchor': lbl.textAnchor,
+              'font-size': lbl.fontSize,
+              ...(lbl.fontWeight !== undefined ? { 'font-weight': lbl.fontWeight } : {}),
+              fill: lbl.fill,
+              ...(lbl.haloStroke
+                ? {
+                    'paint-order': 'stroke',
+                    stroke: lbl.haloStroke,
+                    'stroke-width': 3,
+                    'stroke-linejoin': 'round',
+                  }
+                : {}),
             },
             port.displayName ?? port.name,
           ),

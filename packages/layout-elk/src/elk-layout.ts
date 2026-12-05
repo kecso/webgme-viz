@@ -314,15 +314,15 @@ export class ElkLayoutEngine implements ILayoutEngine {
         const southPorts = framePorts.filter((p) => p.side === 'S');
         const northPorts = framePorts.filter((p) => p.side === 'N');
 
-        const westTopSafeY = tlH > 0 ? tlH + 24 : 24;
-        const eastTopSafeY = trH > 0 ? trH + 24 : 24;
-        const westSpan = westPorts.length > 0 ? westTopSafeY + (westPorts.length + 1) * 26 + 16 : 0;
-        const eastSpan = eastPorts.length > 0 ? eastTopSafeY + (eastPorts.length + 1) * 26 + 16 : 0;
+        const westTopSafeY = tlH > 0 ? tlH + 28 : 28;
+        const eastTopSafeY = trH > 0 ? trH + 28 : 28;
+        const westSpan = westPorts.length > 0 ? westTopSafeY + (westPorts.length + 1) * 36 + 16 : 0;
+        const eastSpan = eastPorts.length > 0 ? eastTopSafeY + (eastPorts.length + 1) * 36 + 16 : 0;
         const northStartX = tlW > 0 ? tlW + 24 : 24;
         const northEndPad = trW > 0 ? trW + 24 : 24;
         const northSpan =
-          northPorts.length > 0 ? northStartX + northEndPad + (northPorts.length + 1) * 32 : 0;
-        const southSpan = southPorts.length > 0 ? 24 + (southPorts.length + 1) * 32 + 24 : 0;
+          northPorts.length > 0 ? northStartX + northEndPad + (northPorts.length + 1) * 72 : 0;
+        const southSpan = southPorts.length > 0 ? 24 + (southPorts.length + 1) * 72 + 24 : 0;
 
         const minHForPorts = Math.max(westSpan, eastSpan);
         const minWForPorts = Math.max(northSpan, southSpan);

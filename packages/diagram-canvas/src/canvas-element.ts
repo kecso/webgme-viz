@@ -31,6 +31,7 @@ import {
   extractSvgPorts,
   patchSvgDom,
   renderDefaultModelBoxSvg,
+  resolvePortLabelLayout,
   type ExportSvgOptions,
   type PortOverflowBadge,
   type ShapeResolver,
@@ -1521,16 +1522,25 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
         );
       }
 
-      // Smart inward port label unless hidden by compression or drawn inside an embedded fixed SVG slot
+      // Smart inward/above port label unless hidden by compression or drawn inside an embedded fixed SVG slot
       if (!port.hideLabel && !hasEmbeddedSlot) {
-        const isRight = port.angleDeg < 45 || port.angleDeg >= 315;
-        const isLeft = port.angleDeg >= 135 && port.angleDeg < 225;
+        const lbl = resolvePortLabelLayout(port, node.w, node.h);
         const label = svgEl('text', {
-          x: isRight ? -8 : isLeft ? 8 : 0,
-          y: isRight || isLeft ? 3 : port.angleDeg < 180 ? -8 : 13,
-          'text-anchor': isRight ? 'end' : isLeft ? 'start' : 'middle',
-          'font-size': 9,
-          fill: '#334155',
+          class: 'port-label',
+          x: lbl.x,
+          y: lbl.y,
+          'text-anchor': lbl.textAnchor,
+          'font-size': lbl.fontSize,
+          ...(lbl.fontWeight !== undefined ? { 'font-weight': lbl.fontWeight } : {}),
+          fill: lbl.fill,
+          ...(lbl.haloStroke
+            ? {
+                'paint-order': 'stroke',
+                stroke: lbl.haloStroke,
+                'stroke-width': 3,
+                'stroke-linejoin': 'round',
+              }
+            : {}),
           'pointer-events': 'none',
         });
         label.textContent = port.displayName ?? port.name;

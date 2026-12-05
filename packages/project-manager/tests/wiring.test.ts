@@ -183,11 +183,9 @@ describe('@webgme-viz/project-manager: wiring & workspace session', () => {
       closeButton: true,
     });
 
-    // Initially no project open -> Sync Up & Close disabled
-    expect(batches.at(-1)?.map((i) => i.id)).toEqual(['global:project-manager', 'project:sync-up', 'project:close']);
+    // Initially no project open -> Sync Up & Close omitted
+    expect(batches.at(-1)?.map((i) => i.id)).toEqual(['global:project-manager']);
     expect(batches.at(-1)?.[0]?.displayMode).toBe('icon-text');
-    expect(batches.at(-1)?.[1]).toMatchObject({ displayMode: 'icon-only', disabled: true });
-    expect(batches.at(-1)?.[2]).toMatchObject({ displayMode: 'icon-only', disabled: true });
 
     await controller.openProject('guest+Drone');
     await Promise.resolve();
@@ -206,6 +204,7 @@ describe('@webgme-viz/project-manager: wiring & workspace session', () => {
     await batches.at(-1)![2]!.onClick();
     await Promise.resolve();
     expect(controller.getState().session.projectId).toBeNull();
+    expect(batches.at(-1)?.map((i) => i.id)).toEqual(['global:project-manager']);
     wired.dispose();
   });
 });

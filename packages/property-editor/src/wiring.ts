@@ -4,12 +4,14 @@ import type {
   PropertyEditorConfig,
   PropertyEditorMode,
   PropertyGroup,
+  ToolbarRegistryLike,
   WebGMEVisualizer,
 } from '@webgme-viz/visualizer';
 import {
   definePropertyEditorElement,
   type AttachPropertyEditorOptions,
   type GmePropertyEditorElement,
+  type PropertyEditorToolbarButtonOptions,
 } from './element.js';
 
 export interface PropertyEditorElementLike {
@@ -18,6 +20,10 @@ export interface PropertyEditorElementLike {
   setClient(client: GmeClientLike | null): void;
   attachVisualizer(visualizer: WebGMEVisualizer, options?: AttachPropertyEditorOptions): void;
   detachVisualizer(): void;
+  bindToolbarRegistry?(
+    registry: ToolbarRegistryLike | null,
+    options?: PropertyEditorToolbarButtonOptions,
+  ): () => void;
   setNodeIds(nodeIds: readonly string[]): void;
   openForNodes(
     nodeIds: readonly string[],
@@ -42,6 +48,8 @@ export interface WirePropertyEditorOptions {
   fallbackToActiveObject?: boolean;
   /** Called in `panel` mode when a canvas triggers `Properties...` so the host can reveal/focus the docked panel. */
   onFocusPanel?: (nodeIds: readonly string[]) => void;
+  toolbarRegistry?: ToolbarRegistryLike;
+  toolbarButton?: PropertyEditorToolbarButtonOptions;
 }
 
 export interface WiredPropertyEditor {
@@ -98,6 +106,9 @@ export function wirePropertyEditor(options: WirePropertyEditorOptions = {}): Wir
   }
 
   const canvasUnsubs: Array<() => void> = [];
+  const unbindToolbar = options.toolbarRegistry
+    ? element.bindToolbarRegistry?.(options.toolbarRegistry, options.toolbarButton) ?? null
+    : null;
 
   const attachCanvas = (canvas: ModalHostLike): (() => void) => {
     const unsub = canvas.registerModalHandler('property-editor', async (req, meta) => {
@@ -164,6 +175,7 @@ export function wirePropertyEditor(options: WirePropertyEditorOptions = {}): Wir
       element!.render();
     },
     dispose() {
+      unbindToolbar?.();
       for (const u of [...canvasUnsubs]) u();
       canvasUnsubs.length = 0;
       element!.close();

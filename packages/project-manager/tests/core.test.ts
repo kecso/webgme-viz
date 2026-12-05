@@ -241,24 +241,12 @@ describe('@webgme-viz/project-manager: core helpers', () => {
       onSyncUp: noop,
       onCloseProject: noop,
     });
-    expect(closed.items).toHaveLength(3);
+    expect(closed.items).toHaveLength(1);
     expect(closed.items[0]).toMatchObject({
       id: 'global:project-manager',
       label: 'Projects',
       icon: PM_ICON_PROJECTS,
       displayMode: 'icon-text',
-    });
-    expect(closed.items[1]).toMatchObject({
-      id: 'project:sync-up',
-      icon: PM_ICON_SYNC_UP,
-      displayMode: 'icon-only',
-      disabled: true,
-    });
-    expect(closed.items[2]).toMatchObject({
-      id: 'project:close',
-      icon: PM_ICON_CLOSE,
-      displayMode: 'icon-only',
-      disabled: true,
     });
 
     const open = buildProjectToolbarItems({

@@ -119,6 +119,8 @@ export interface ScenePort {
   unused?: boolean;
   /** True when compressed dynamic spacing drops below readable label threshold (shown on hover tooltip) */
   hideLabel?: boolean;
+  /** Port label anchor placement (`'auto'` uses inward/outward orientation; `'above'` places cleanly above boundary pins) */
+  labelPlacement?: 'auto' | 'above';
   /** Optional SVG <defs> template element ID (e.g. '#pin-tpl') declared via data-gme-port-template */
   templateId?: string;
   /** Optional hover tooltip text */

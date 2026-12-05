@@ -904,11 +904,11 @@ export function buildProjectToolbarItems(
   const sigParts: string[] = [`pm:${label}:${mainIcon ?? ''}:${mainMode ?? ''}`];
   const hasProject = Boolean(input.session.projectId);
   const isBusy = Boolean(input.busy);
+  sigParts.push(`open:${hasProject}`);
 
-  if (input.syncUpButton) {
+  if (hasProject && input.syncUpButton) {
     const cfg = typeof input.syncUpButton === 'object' ? input.syncUpButton : {};
-    const disabled =
-      !hasProject || isBusy || !input.hasSyncProvider || input.syncStatus?.canSyncUp === false;
+    const disabled = isBusy || !input.hasSyncProvider || input.syncStatus?.canSyncUp === false;
     const summary = input.syncStatus?.summary;
     const baseTitle = cfg.title ?? 'Sync Up: commit and push to bound remote';
     const title = summary ? `${baseTitle} (${summary})` : baseTitle;
@@ -930,9 +930,9 @@ export function buildProjectToolbarItems(
     sigParts.push(`sync:${disabled}:${badgeText ?? ''}:${title}`);
   }
 
-  if (input.closeButton) {
+  if (hasProject && input.closeButton) {
     const cfg = typeof input.closeButton === 'object' ? input.closeButton : {};
-    const disabled = !hasProject || isBusy || !input.canCloseProject;
+    const disabled = isBusy || !input.canCloseProject;
     const title = cfg.title ?? 'Close active project';
     items.push({
       id: cfg.id ?? 'project:close',

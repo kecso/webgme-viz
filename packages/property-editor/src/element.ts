@@ -12,6 +12,7 @@ import {
   type PropertyEditorConfig,
   type PropertyEditorMode,
   type PropertyGroup,
+  type ToolbarRegistryLike,
   type WebGMEVisualizer,
 } from '@webgme-viz/visualizer';
 import {
@@ -43,6 +44,21 @@ function formatDiffVal(v: unknown): string {
   } catch {
     return String(v);
   }
+}
+
+export const PE_ICON_PROPERTIES =
+  '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/><circle cx="6" cy="4" r="1.4" fill="#ffffff"/><circle cx="10.5" cy="8" r="1.4" fill="#ffffff"/><circle cx="5.5" cy="12" r="1.4" fill="#ffffff"/></svg>';
+
+export interface PropertyEditorToolbarButtonOptions {
+  readonly id?: string;
+  readonly sourceId?: string;
+  readonly label?: string;
+  readonly icon?: string;
+  readonly title?: string;
+  readonly group?: string;
+  readonly align?: 'start' | 'end';
+  readonly priority?: number;
+  readonly onClick?: () => void | Promise<void>;
 }
 
 export interface AttachPropertyEditorOptions {
@@ -87,6 +103,9 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
   private popupResolve: (() => void) | null = null;
   private inlineErrors = new Map<string, string>();
   private keydownHandler: ((ev: KeyboardEvent) => void) | null = null;
+  private toolbarRegistry: ToolbarRegistryLike | null = null;
+  private toolbarButtonOptions: PropertyEditorToolbarButtonOptions = {};
+  private unsubToolbar: (() => void) | null = null;
 
   private readonly containerEl: HTMLDivElement;
   private readonly panelEl: HTMLDivElement;
@@ -533,9 +552,12 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
       );
     }
     this.render();
+    this.syncToolbarSource();
   }
 
   disconnectedCallback(): void {
+    this.unsubToolbar?.();
+    this.unsubToolbar = null;
     this.unsubWorkspaceContext?.();
     this.unsubWorkspaceContext = null;
     this.unbindWorkspace();
@@ -544,6 +566,87 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
       window.removeEventListener('keydown', this.keydownHandler);
       this.keydownHandler = null;
     }
+  }
+
+  /**
+   * Registers this component's Properties action in a central `ToolbarRegistry`
+   * only while attached to an active `WebGMEVisualizer` or `GmeClientLike`
+   * (omitting it on welcome/empty views). Returns a cleanup disposer.
+   */
+  bindToolbarRegistry(
+    registry: ToolbarRegistryLike | null,
+    options: PropertyEditorToolbarButtonOptions = {},
+  ): () => void {
+    this.unsubToolbar?.();
+    this.unsubToolbar = null;
+    this.toolbarRegistry = registry;
+    this.toolbarButtonOptions = options;
+    this.syncToolbarSource();
+    return () => {
+      if (this.toolbarRegistry === registry) {
+        this.unsubToolbar?.();
+        this.unsubToolbar = null;
+        this.toolbarRegistry = null;
+        this.toolbarButtonOptions = {};
+      }
+    };
+  }
+
+  private syncToolbarSource(): void {
+    const reg = this.toolbarRegistry;
+    const active = Boolean(reg && (this.visualizer || this.client));
+    if (!active) {
+      this.unsubToolbar?.();
+      this.unsubToolbar = null;
+      return;
+    }
+    const opts = this.toolbarButtonOptions;
+    const sourceId = opts.sourceId ?? 'component:property-editor';
+    this.unsubToolbar?.();
+    this.unsubToolbar = reg!.registerSource(
+      sourceId,
+      [
+        {
+          id: opts.id ?? 'component:property-editor',
+          kind: 'button',
+          label: opts.label ?? 'Properties',
+          icon: opts.icon ?? PE_ICON_PROPERTIES,
+          title: opts.title ?? 'Properties (inspect & edit selected element)',
+          group: opts.group ?? 'inspector',
+          align: opts.align ?? 'end',
+          active: this._mode === 'popup' ? this.isOpen : false,
+          onClick: () => {
+            if (opts.onClick) {
+              return opts.onClick();
+            }
+            if (this._mode === 'popup') {
+              const sel = this.visualizer?.engine.getSelection();
+              const ids =
+                this.nodeIds.length > 0
+                  ? this.nodeIds
+                  : sel && (sel.nodeIds.length > 0 || sel.edgeIds.length > 0)
+                    ? [...sel.nodeIds, ...sel.edgeIds]
+                    : this.visualizer?.getContext().activeObjectId !== null &&
+                        this.visualizer?.getContext().activeObjectId !== undefined
+                      ? [this.visualizer.getContext().activeObjectId!]
+                      : [];
+              if (ids.length > 0) {
+                return this.openForNodes(ids);
+              }
+            } else {
+              this.dispatchEvent(
+                new CustomEvent('gme-panel-focus', {
+                  detail: { component: 'property-editor', nodeIds: this.nodeIds },
+                  bubbles: true,
+                  composed: true,
+                }),
+              );
+            }
+          },
+        },
+      ],
+      { priority: opts.priority ?? 40 },
+    );
   }
 
   private bindWorkspace(ws: GmeWorkspaceStore): void {
@@ -759,6 +862,7 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
   setClient(client: GmeClientLike | null): void {
     this.client = client;
     this.render();
+    this.syncToolbarSource();
   }
 
   setNodeIds(nodeIds: readonly string[]): void {
@@ -807,12 +911,14 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
     if (this.followSelection) {
       syncFromSelection();
     }
+    this.syncToolbarSource();
   }
 
   detachVisualizer(): void {
     for (const u of this.unsubs) u();
     this.unsubs = [];
     this.visualizer = null;
+    this.syncToolbarSource();
   }
 
   /**
@@ -842,6 +948,7 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
     this.isOpen = true;
     this.containerEl.classList.add('open');
     this.render();
+    this.syncToolbarSource();
 
     if (this.keydownHandler) window.removeEventListener('keydown', this.keydownHandler);
     this.keydownHandler = (ev: KeyboardEvent) => {
@@ -873,6 +980,7 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
     }
     const resolve = this.popupResolve;
     this.popupResolve = null;
+    this.syncToolbarSource();
     resolve?.();
   }
 

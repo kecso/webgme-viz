@@ -1007,5 +1007,72 @@ describe('@webgme-viz/svg-shapes: Headless Print-Ready SVG Export', () => {
     expect(out).toContain('1..*');
     expect(out).toContain('rotate(90 60 30)');
   });
+
+  it('renders labelPlacement="above" boundary ports above square pins on N/E/S/W sides', () => {
+    const out = exportSceneToSvg(
+      [
+        {
+          id: 'frame:sys',
+          name: 'Sys',
+          displayName: 'Sys',
+          x: 20,
+          y: 20,
+          w: 320,
+          h: 220,
+          data: { isDiagramFrame: true },
+          ports: [
+            {
+              id: 'pW',
+              ownerNodeId: 'frame:sys',
+              name: 'powerIn',
+              displayName: 'powerIn',
+              labelPlacement: 'above',
+              localX: 0,
+              localY: 110,
+              angleDeg: 0,
+              sideMask: SideMask.E,
+              kind: 'fixed',
+              data: { frameSide: 'W', shape: 'square' },
+            },
+            {
+              id: 'pE',
+              ownerNodeId: 'frame:sys',
+              name: 'videoOut',
+              displayName: 'videoOut',
+              labelPlacement: 'above',
+              localX: 320,
+              localY: 110,
+              angleDeg: 180,
+              sideMask: SideMask.W,
+              kind: 'fixed',
+              data: { frameSide: 'E', shape: 'square' },
+            },
+            {
+              id: 'pS',
+              ownerNodeId: 'frame:sys',
+              name: 'telemetry',
+              displayName: 'telemetry',
+              labelPlacement: 'above',
+              localX: 160,
+              localY: 220,
+              angleDeg: 270,
+              sideMask: SideMask.N,
+              kind: 'fixed',
+              data: { frameSide: 'S', shape: 'square' },
+            },
+          ],
+        },
+      ],
+      [],
+    );
+
+    expect(out).toContain('class="port-label"');
+    expect(out).toContain('x="6" y="-9" text-anchor="start"');
+    expect(out).toContain('>powerIn<');
+    expect(out).toContain('x="-6" y="-9" text-anchor="end"');
+    expect(out).toContain('>videoOut<');
+    expect(out).toContain('x="0" y="-10" text-anchor="middle"');
+    expect(out).toContain('>telemetry<');
+  });
 });
 

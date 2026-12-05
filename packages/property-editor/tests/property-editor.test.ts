@@ -712,4 +712,45 @@ describe('@webgme-viz/visualizer: Property Editor Core (Attributes, Pointers, Me
     expect(rawRes.groups.pointers.map((p) => p.name)).toEqual(['src', 't-src', 't-target']);
     expect(rawRes.sets?.map((s) => s.name)).toEqual(['pins', 't-redefines', 't-subsets']);
   });
+
+  it('registers toolbar button only while client/visualizer is attached via bindToolbarRegistry', async () => {
+    const { GmePropertyEditorElement } = await import('../src/element.js');
+    const regCalls: Array<{ op: string; sourceId: string; ids?: string[] }> = [];
+    const mockRegistry = {
+      registerSource(sourceId: string, items: readonly { id: string }[]) {
+        regCalls.push({ op: 'register', sourceId, ids: items.map((i) => i.id) });
+        return () => {
+          regCalls.push({ op: 'unregister', sourceId });
+        };
+      },
+      updateSource() {},
+      unregisterSource() {},
+      setSourceActive() {},
+    };
+
+    const el = Object.assign(Object.create(GmePropertyEditorElement.prototype), {
+      client: null,
+      visualizer: null,
+      unsubs: [],
+      _mode: 'popup',
+      isOpen: false,
+      nodeIds: ['/n1'],
+      toolbarRegistry: null,
+      toolbarButtonOptions: {},
+      unsubToolbar: null,
+      render() {},
+    }) as InstanceType<typeof GmePropertyEditorElement>;
+
+    const disposeBind = el.bindToolbarRegistry(mockRegistry, { id: 'custom:props', sourceId: 'src:pe' });
+    expect(regCalls).toEqual([]); // not registered without active client/visualizer
+
+    const client = new MockPropClient();
+    el.setClient(client);
+    expect(regCalls.at(-1)).toEqual({ op: 'register', sourceId: 'src:pe', ids: ['custom:props'] });
+
+    el.setClient(null);
+    expect(regCalls.at(-1)).toEqual({ op: 'unregister', sourceId: 'src:pe' });
+
+    disposeBind();
+  });
 });
