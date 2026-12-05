@@ -101,23 +101,51 @@ export function packRoutingSnapshot(input: RoutingSceneInput): PackedRoutingScen
   const { epoch, nodes, edges, obstaclePadding = 12, dirtyEdgeIds } = input;
   const nodeMap = new Map<string, { node: SceneNode; idx: number }>();
 
-  const obstacles = new Float32Array(nodes.length * OBSTACLE_STRIDE);
+  const obstacleNums: number[] = [];
   let obstaclePolygons: Array<Point[] | null> | undefined;
+  let nextObsIdx = 0;
   for (let i = 0; i < nodes.length; i++) {
     const n = nodes[i]!;
-    nodeMap.set(n.id, { node: n, idx: i });
-    const off = i * OBSTACLE_STRIDE;
-    obstacles[off] = i;
-    obstacles[off + 1] = n.x;
-    obstacles[off + 2] = n.y;
-    obstacles[off + 3] = n.w;
-    obstacles[off + 4] = n.h;
-    obstacles[off + 5] = obstaclePadding;
+    if (n.data?.['isDiagramFrame'] === true) {
+      nodeMap.set(n.id, { node: n, idx: -1 });
+      const rawInset = n.data?.['frameInset'] as { w?: unknown; h?: unknown } | undefined;
+      if (
+        rawInset &&
+        typeof rawInset.w === 'number' &&
+        typeof rawInset.h === 'number' &&
+        rawInset.w > 0 &&
+        rawInset.h > 0
+      ) {
+        const obsIdx = nextObsIdx++;
+        obstacleNums.push(obsIdx, n.x, n.y, rawInset.w, rawInset.h, obstaclePadding);
+        if (obstaclePolygons) obstaclePolygons.push(null);
+      }
+      const rawTrInset = n.data?.['frameTopRightInset'] as { w?: unknown; h?: unknown } | undefined;
+      if (
+        rawTrInset &&
+        typeof rawTrInset.w === 'number' &&
+        typeof rawTrInset.h === 'number' &&
+        rawTrInset.w > 0 &&
+        rawTrInset.h > 0
+      ) {
+        const obsIdx = nextObsIdx++;
+        obstacleNums.push(obsIdx, n.x + n.w - rawTrInset.w, n.y, rawTrInset.w, rawTrInset.h, obstaclePadding);
+        if (obstaclePolygons) obstaclePolygons.push(null);
+      }
+      continue;
+    }
+
+    const obsIdx = nextObsIdx++;
+    nodeMap.set(n.id, { node: n, idx: obsIdx });
+    obstacleNums.push(obsIdx, n.x, n.y, n.w, n.h, obstaclePadding);
     if (n.obstaclePolygon && n.obstaclePolygon.length >= 3) {
-      if (!obstaclePolygons) obstaclePolygons = new Array<Point[] | null>(nodes.length).fill(null);
-      obstaclePolygons[i] = n.obstaclePolygon.map((p) => ({ x: n.x + p.x, y: n.y + p.y }));
+      if (!obstaclePolygons) obstaclePolygons = new Array<Point[] | null>(obsIdx).fill(null);
+      obstaclePolygons[obsIdx] = n.obstaclePolygon.map((p) => ({ x: n.x + p.x, y: n.y + p.y }));
+    } else if (obstaclePolygons) {
+      obstaclePolygons.push(null);
     }
   }
+  const obstacles = new Float32Array(obstacleNums);
 
   // Pre-resolve endpoints and distribute multiple portless connections evenly across each whole box side
   interface ResolvedEdgeEnds {

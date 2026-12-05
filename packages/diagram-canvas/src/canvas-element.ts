@@ -137,7 +137,9 @@ const BADGE_TONE_STYLES: Record<
 
 interface NodeDomEntry {
   group: SVGGElement;
+  frameBorder?: SVGRectElement;
   bodyContainer: SVGGElement;
+  frameTopRightContainer?: SVGGElement;
   selectionRing: SVGRectElement;
   portsContainer: SVGGElement;
   badgesContainer: SVGGElement;
@@ -320,6 +322,9 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
         }
         .node-group { cursor: grab; }
         .node-group:active { cursor: grabbing; }
+        .node-group.diagram-frame, .node-group.diagram-frame:active { cursor: default; pointer-events: none; }
+        .node-group.diagram-frame .node-body, .node-group.diagram-frame .node-frame-tr, .node-group.diagram-frame .node-ports { pointer-events: auto; }
+        .node-group.diagram-frame .selection-ring { display: none; }
         .node-group.drag-disabled, .node-group.drag-disabled:active { cursor: default; }
         .drag-ghost {
           fill: var(--gme-selection-fill, rgba(59,130,246,0.10));
@@ -1166,10 +1171,12 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
     for (let idx = 0; idx < nodes.length; idx++) {
       const node = nodes[idx]!;
       const entry = this.getOrCreateNodeEntry(node.id);
+      const isFrame = node.data?.['isDiagramFrame'] === true;
       const nodeEpKey = endpointKey({ nodeId: node.id });
       const isValidPortlessTarget = Boolean(draft && node.ports.length === 0 && validTargets.has(nodeEpKey));
       const nodeChannels = this.engine.getEntityHighlightChannels(node.id);
       const classes = ['node-group'];
+      if (isFrame) classes.push('diagram-frame');
       if (selectedNodes.has(node.id)) classes.push('selected');
       if (searchMatches.has(node.id)) classes.push('search-match');
       if (node.status && node.status !== 'unchanged') classes.push(`status-${node.status}`);
@@ -1198,81 +1205,141 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
         `translate(${node.x} ${node.y})${node.rotation ? ` rotate(${node.rotation} ${node.w / 2} ${node.h / 2})` : ''}`,
       );
 
-      // Resolve & render shape through @webgme-viz/svg-shapes (Tier 1 directives, Tier 2 svg``, or async asset)
-      const ctx = createNodeRenderContextFromSceneNode(node);
-      const resolved = this.shapeResolver.resolveSync(ctx, node);
-      const svgTree = resolved ? resolved.template.render(ctx) : renderDefaultModelBoxSvg(ctx);
-
-      // Bind fixed SVG port slots (`data-gme-port`) directly onto the evaluated SVG tree
-      const extracted = extractSvgPorts(svgTree, node.w, node.h);
-      if (extracted.fixedSlots.length > 0) {
-        applyFixedPortsToSvgTree(svgTree, node.ports, extracted.fixedSlots);
+      if (isFrame) {
+        if (!entry.frameBorder) {
+          entry.frameBorder = svgEl('rect', { class: 'frame-border', 'pointer-events': 'none' });
+          entry.group.insertBefore(entry.frameBorder, entry.bodyContainer);
+        }
+        entry.frameBorder.setAttribute('x', '0');
+        entry.frameBorder.setAttribute('y', '0');
+        entry.frameBorder.setAttribute('width', String(node.w));
+        entry.frameBorder.setAttribute('height', String(node.h));
+        entry.frameBorder.setAttribute('rx', '0');
+        entry.frameBorder.setAttribute('fill', 'none');
+        entry.frameBorder.setAttribute('stroke', node.borderColor ?? '#0f172a');
+        entry.frameBorder.setAttribute('stroke-width', '1.5');
+      } else if (entry.frameBorder) {
+        entry.frameBorder.remove();
+        entry.frameBorder = undefined;
       }
-      const embeddedFixedSlots = new Set(extracted.fixedSlots.map((s) => s.slotId));
 
-      // Fine-grained keyed DOM patch on the node's body container
-      const bodyEl = patchSvgDom(entry.bodyContainer, svgTree, document);
-      const renderedH = Number(svgTree.attrs['height']) || node.h;
-      const renderedW = Number(svgTree.attrs['width']) || node.w;
-      const boxW = Math.max(node.w, renderedW);
-      const boxH = Math.max(node.h, renderedH);
+      let bodyEl: SVGElement = entry.bodyContainer;
+      let boxW = node.w;
+      let boxH = node.h;
+      if (isFrame && !node.svgTemplate) {
+        entry.bodyContainer.replaceChildren();
+      } else {
+        // Resolve & render shape through @webgme-viz/svg-shapes (Tier 1 directives, Tier 2 svg``, or async asset)
+        const ctx = createNodeRenderContextFromSceneNode(node);
+        const resolved = this.shapeResolver.resolveSync(ctx, node);
+        const svgTree = resolved ? resolved.template.render(ctx) : renderDefaultModelBoxSvg(ctx);
 
-      // Update selection / search / drop highlight frame
-      entry.selectionRing.setAttribute('width', String(boxW + 6));
-      entry.selectionRing.setAttribute('height', String(boxH + 6));
+        // Bind fixed SVG port slots (`data-gme-port`) directly onto the evaluated SVG tree
+        const extracted = extractSvgPorts(svgTree, node.w, node.h);
+        if (extracted.fixedSlots.length > 0) {
+          applyFixedPortsToSvgTree(svgTree, node.ports, extracted.fixedSlots);
+        }
+        const embeddedFixedSlots = new Set(extracted.fixedSlots.map((s) => s.slotId));
 
-      // Render explicit ports OR transient WebGME whole-side connection areas for portless boxes
-      entry.portsContainer.replaceChildren();
-      if (node.ports.length === 0) {
-        if (this.isConnectAllowed()) {
-          const sides: Array<{ x1: number; y1: number; x2: number; y2: number; mx: number; my: number }> = [
-            { x1: 6, y1: 0, x2: boxW - 6, y2: 0, mx: boxW / 2, my: 0 },
-            { x1: 6, y1: boxH, x2: boxW - 6, y2: boxH, mx: boxW / 2, my: boxH },
-            { x1: 0, y1: 6, x2: 0, y2: boxH - 6, mx: 0, my: boxH / 2 },
-            { x1: boxW, y1: 6, x2: boxW, y2: boxH - 6, mx: boxW, my: boxH / 2 },
-          ];
-          for (const s of sides) {
-            entry.portsContainer.appendChild(
-              svgEl('line', {
-                x1: s.x1,
-                y1: s.y1,
-                x2: s.x2,
-                y2: s.y2,
-                class: 'conn-side-hit',
-                'data-connect-node-id': node.id,
-              }),
-            );
+        // Fine-grained keyed DOM patch on the node's body container
+        bodyEl = patchSvgDom(entry.bodyContainer, svgTree, document);
+        const renderedH = Number(svgTree.attrs['height']) || node.h;
+        const renderedW = Number(svgTree.attrs['width']) || node.w;
+        boxW = isFrame ? node.w : Math.max(node.w, renderedW);
+        boxH = isFrame ? node.h : Math.max(node.h, renderedH);
+
+        // Update selection / search / drop highlight frame
+        entry.selectionRing.setAttribute('width', String(boxW + 6));
+        entry.selectionRing.setAttribute('height', String(boxH + 6));
+
+        // Render explicit ports OR transient WebGME whole-side connection areas for portless boxes
+        entry.portsContainer.replaceChildren();
+        if (node.ports.length === 0) {
+          if (this.isConnectAllowed() && node.data?.['nonConnectable'] !== true) {
+            const sides: Array<{ x1: number; y1: number; x2: number; y2: number; mx: number; my: number }> = [
+              { x1: 6, y1: 0, x2: boxW - 6, y2: 0, mx: boxW / 2, my: 0 },
+              { x1: 6, y1: boxH, x2: boxW - 6, y2: boxH, mx: boxW / 2, my: boxH },
+              { x1: 0, y1: 6, x2: 0, y2: boxH - 6, mx: 0, my: boxH / 2 },
+              { x1: boxW, y1: 6, x2: boxW, y2: boxH - 6, mx: boxW, my: boxH / 2 },
+            ];
+            for (const s of sides) {
+              entry.portsContainer.appendChild(
+                svgEl('line', {
+                  x1: s.x1,
+                  y1: s.y1,
+                  x2: s.x2,
+                  y2: s.y2,
+                  class: 'conn-side-hit',
+                  'data-connect-node-id': node.id,
+                }),
+              );
+              entry.portsContainer.appendChild(
+                svgEl('circle', {
+                  cx: s.mx,
+                  cy: s.my,
+                  r: isValidPortlessTarget ? 5.5 : 4.5,
+                  class: isValidPortlessTarget ? 'conn-handle valid-target' : 'conn-handle',
+                  'data-connect-node-id': node.id,
+                }),
+              );
+            }
+          }
+        } else {
+          if (draft && validTargets.has(nodeEpKey)) {
             entry.portsContainer.appendChild(
               svgEl('circle', {
-                cx: s.mx,
-                cy: s.my,
-                r: isValidPortlessTarget ? 5.5 : 4.5,
-                class: isValidPortlessTarget ? 'conn-handle valid-target' : 'conn-handle',
-                'data-connect-node-id': node.id,
+                cx: boxW / 2,
+                cy: boxH / 2,
+                r: 7,
+                class: 'port-pin valid-target',
+                'data-node-id': node.id,
               }),
             );
           }
-        }
-      } else {
-        if (draft && validTargets.has(nodeEpKey)) {
-          entry.portsContainer.appendChild(
-            svgEl('circle', {
-              cx: boxW / 2,
-              cy: boxH / 2,
-              r: 7,
-              class: 'port-pin valid-target',
-              'data-node-id': node.id,
-            }),
-          );
-        }
 
+          for (const port of node.ports) {
+            const hasEmbeddedSlot =
+              port.kind === 'fixed' && port.slotOrAreaId !== undefined && embeddedFixedSlots.has(port.slotOrAreaId);
+            entry.portsContainer.appendChild(
+              this.renderPort(node, port, draft, validTargets, bodyEl, hasEmbeddedSlot),
+            );
+          }
+        }
+      }
+
+      if (isFrame && !node.svgTemplate) {
+        entry.selectionRing.setAttribute('width', String(boxW + 6));
+        entry.selectionRing.setAttribute('height', String(boxH + 6));
+        entry.portsContainer.replaceChildren();
         for (const port of node.ports) {
-          const hasEmbeddedSlot =
-            port.kind === 'fixed' && port.slotOrAreaId !== undefined && embeddedFixedSlots.has(port.slotOrAreaId);
           entry.portsContainer.appendChild(
-            this.renderPort(node, port, draft, validTargets, bodyEl, hasEmbeddedSlot),
+            this.renderPort(node, port, draft, validTargets, bodyEl, false),
           );
         }
+      }
+
+      const trSvg = isFrame && typeof node.data?.['frameTopRightSvg'] === 'string'
+        ? node.data['frameTopRightSvg']
+        : '';
+      if (trSvg) {
+        if (!entry.frameTopRightContainer) {
+          entry.frameTopRightContainer = svgEl('g', { class: 'node-frame-tr' });
+          entry.group.insertBefore(entry.frameTopRightContainer, entry.selectionRing);
+        }
+        const trFakeNode: SceneNode = { ...node, svgTemplate: trSvg };
+        const trCtx = createNodeRenderContextFromSceneNode(trFakeNode);
+        const trResolved = this.shapeResolver.resolveSync(trCtx, trFakeNode);
+        const trTree = trResolved ? trResolved.template.render(trCtx) : renderDefaultModelBoxSvg(trCtx);
+        patchSvgDom(entry.frameTopRightContainer, trTree, document);
+        const trInset = node.data?.['frameTopRightInset'] as { w?: number; h?: number } | undefined;
+        const trW = Number(trInset?.w) || Number(trTree.attrs['width']) || 0;
+        entry.frameTopRightContainer.setAttribute(
+          'transform',
+          `translate(${Math.max(0, Math.round(boxW - trW))} 0)`,
+        );
+      } else if (entry.frameTopRightContainer) {
+        entry.frameTopRightContainer.remove();
+        entry.frameTopRightContainer = undefined;
       }
 
       // Render '+N' cluster overflow badges if present
@@ -1421,20 +1488,38 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
     }
 
     if (!usedCustomTemplate) {
-      const r = port.kind === 'fixed' ? 5 : 4.5;
-      pg.appendChild(
-        svgEl('circle', {
-          class: pinClasses.join(' '),
-          cx: 0,
-          cy: 0,
-          r,
-          fill: port.kind === 'fixed' ? '#fef08a' : 'var(--gme-port-fill, #fff)',
-          stroke: 'var(--gme-port-stroke, #1f2937)',
-          'stroke-width': 1.5,
-          'data-node-id': node.id,
-          'data-port-id': port.id,
-        }),
-      );
+      if (port.data?.['shape'] === 'square' || node.data?.['isDiagramFrame'] === true) {
+        pg.appendChild(
+          svgEl('rect', {
+            class: pinClasses.join(' '),
+            x: -5.5,
+            y: -5.5,
+            width: 11,
+            height: 11,
+            rx: 1,
+            fill: '#ffffff',
+            stroke: 'var(--gme-port-stroke, #0f172a)',
+            'stroke-width': 1.5,
+            'data-node-id': node.id,
+            'data-port-id': port.id,
+          }),
+        );
+      } else {
+        const r = port.kind === 'fixed' ? 5 : 4.5;
+        pg.appendChild(
+          svgEl('circle', {
+            class: pinClasses.join(' '),
+            cx: 0,
+            cy: 0,
+            r,
+            fill: port.kind === 'fixed' ? '#fef08a' : 'var(--gme-port-fill, #fff)',
+            stroke: 'var(--gme-port-stroke, #1f2937)',
+            'stroke-width': 1.5,
+            'data-node-id': node.id,
+            'data-port-id': port.id,
+          }),
+        );
+      }
 
       // Smart inward port label unless hidden by compression or drawn inside an embedded fixed SVG slot
       if (!port.hideLabel && !hasEmbeddedSlot) {
@@ -2094,6 +2179,9 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
       const nodeEl = targetEl?.closest('[data-node-id]');
       if (nodeEl && ev.button === 0) {
         const nodeId = nodeEl.getAttribute('data-node-id')!;
+        if (this.engine.getNode(nodeId)?.data?.['isDiagramFrame'] === true) {
+          return;
+        }
         const sel = this.engine.getSelection();
         if (!sel.nodeIds.includes(nodeId) || ev.shiftKey) {
           this.engine.toggleNodeSelection(nodeId, ev.shiftKey);
@@ -2241,6 +2329,57 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
           this.render();
         }
         if (moved && moves.length > 0) {
+          // Keep any enclosing diagram frame wrapping moved inner boxes
+          const allNodes = this.engine.getNodes();
+          const frameNodes = allNodes.filter((node) => node.data?.['isDiagramFrame'] === true);
+          let frameResized = false;
+          for (const frame of frameNodes) {
+            const innerNodes = allNodes.filter((node) => node.data?.['isDiagramFrame'] !== true);
+            if (innerNodes.length === 0) continue;
+            const pad = typeof frame.data?.['framePadding'] === 'number' ? frame.data['framePadding'] : 36;
+            const rawInset = frame.data?.['frameInset'] as { w?: number; h?: number } | undefined;
+            const rawTrInset = frame.data?.['frameTopRightInset'] as { w?: number; h?: number } | undefined;
+            const tlW = rawInset && typeof rawInset.w === 'number' ? rawInset.w : 0;
+            const tlH = rawInset && typeof rawInset.h === 'number' ? rawInset.h : 0;
+            const trW = rawTrInset && typeof rawTrInset.w === 'number' ? rawTrInset.w : 0;
+            const trH = rawTrInset && typeof rawTrInset.h === 'number' ? rawTrInset.h : 0;
+            const headerH = Math.max(tlH, trH);
+            const topGap = headerH > 0 ? headerH + Math.max(24, Math.round(pad * 0.75)) : pad;
+            const minHeaderW = tlW > 0 && trW > 0 ? tlW + trW + 32 : Math.max(tlW, trW) + pad * 2;
+            let minX = Infinity;
+            let minY = Infinity;
+            let maxX = -Infinity;
+            let maxY = -Infinity;
+            for (const inner of innerNodes) {
+              if (inner.x < minX) minX = inner.x;
+              if (inner.y < minY) minY = inner.y;
+              if (inner.x + inner.w > maxX) maxX = inner.x + inner.w;
+              if (inner.y + inner.h > maxY) maxY = inner.y + inner.h;
+            }
+            const nextLeft = Math.min(frame.x, Math.round(minX - pad));
+            const nextTop = Math.min(frame.y, Math.round(minY - topGap));
+            const nextRight = Math.max(frame.x + frame.w, nextLeft + minHeaderW, Math.round(maxX + pad));
+            const nextBottom = Math.max(frame.y + frame.h, Math.round(maxY + pad));
+            const nextW = nextRight - nextLeft;
+            const nextH = nextBottom - nextTop;
+            if (nextLeft !== frame.x || nextTop !== frame.y || nextW !== frame.w || nextH !== frame.h) {
+              const oldW = Math.max(1, frame.w);
+              const oldH = Math.max(1, frame.h);
+              frame.x = nextLeft;
+              frame.y = nextTop;
+              frame.w = nextW;
+              frame.h = nextH;
+              for (const port of frame.ports) {
+                const side = port.data?.['frameSide'];
+                if (side === 'E' || port.localX >= oldW - 1) port.localX = nextW;
+                if (side === 'S' || port.localY >= oldH - 1) port.localY = nextH;
+              }
+              frameResized = true;
+            }
+          }
+          if (frameResized) {
+            this.render();
+          }
           this.engine.dispatchIntent({ type: 'moveNodes', moves });
           if (this.visualizer) {
             void this.visualizer.rerouteCurrentScene();

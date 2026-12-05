@@ -5,9 +5,11 @@ import {
   type Rect,
   type SceneEdge,
   type SceneNode,
+  type Size,
 } from '@webgme-viz/diagram-core';
 
 export type LayoutDirection = 'LR' | 'TB' | 'RL' | 'BT';
+export type LayoutCornerPlacement = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
 
 export interface LayoutPortInput {
   id: string;
@@ -23,6 +25,11 @@ export interface LayoutNodeInput {
   x?: number;
   y?: number;
   pinned?: boolean;
+  cornerPlacement?: LayoutCornerPlacement;
+  isFrame?: boolean;
+  framePadding?: number;
+  frameInset?: Size;
+  frameTopRightInset?: Size;
   groupId?: string;
   ports?: LayoutPortInput[];
   partition?: number;
@@ -62,6 +69,13 @@ export interface LayoutResult {
   epoch: number;
   /** Computed top-left world positions for every laid-out box */
   positions: Record<string, Point>;
+  /** Optional computed dimensions (e.g. enclosing diagram frames resized to fit inner content) */
+  sizes?: Record<string, Size>;
+  /** Optional computed local port coordinates & outward routing angles (e.g. frame boundary ports) */
+  portPositions?: Record<
+    string,
+    Record<string, { localX: number; localY: number; angleDeg?: number; sideMask?: SideMask }>
+  >;
   /** Optional pre-computed edge routes (for combined layout+routing engines like ELK/dagre) */
   routes?: Record<string, Point[]>;
   /** Bounding rectangle covering all laid-out nodes */
@@ -97,6 +111,13 @@ function sideMaskToCardinal(mask: number): CardinalSide | undefined {
   return undefined;
 }
 
+function parseLayoutCornerPlacement(raw: unknown): LayoutCornerPlacement | undefined {
+  if (raw === 'top-left' || raw === 'top-right' || raw === 'bottom-left' || raw === 'bottom-right') {
+    return raw;
+  }
+  return undefined;
+}
+
 export function packLayoutSnapshot(
   epoch: number,
   nodes: readonly SceneNode[],
@@ -111,15 +132,34 @@ export function packLayoutSnapshot(
       const orderIndex =
         typeof n.data?.layoutOrderIndex === 'number' ? n.data.layoutOrderIndex : undefined;
       const pinned = typeof n.data?.layoutPinned === 'boolean' ? n.data.layoutPinned : undefined;
+      const cornerPlacement = parseLayoutCornerPlacement(n.data?.layoutCorner);
+      const isFrame = n.data?.isDiagramFrame === true ? true : undefined;
+      const framePadding =
+        typeof n.data?.framePadding === 'number' ? n.data.framePadding : undefined;
+      const rawInset = n.data?.frameInset as Partial<Size> | undefined;
+      const frameInset: Size | undefined =
+        rawInset && typeof rawInset.w === 'number' && typeof rawInset.h === 'number'
+          ? { w: rawInset.w, h: rawInset.h }
+          : undefined;
+      const rawTrInset = n.data?.frameTopRightInset as Partial<Size> | undefined;
+      const frameTopRightInset: Size | undefined =
+        rawTrInset && typeof rawTrInset.w === 'number' && typeof rawTrInset.h === 'number'
+          ? { w: rawTrInset.w, h: rawTrInset.h }
+          : undefined;
       const portsList = n.ports ?? [];
       const ports: LayoutPortInput[] | undefined =
         portsList.length > 0
-          ? portsList.map((p) => ({
-              id: p.id,
-              side: sideMaskToCardinal(p.sideMask),
-              localX: p.localX,
-              localY: p.localY,
-            }))
+          ? portsList.map((p) => {
+              const fs = p.data?.['frameSide'];
+              const frameSide: CardinalSide | undefined =
+                fs === 'N' || fs === 'E' || fs === 'S' || fs === 'W' ? fs : undefined;
+              return {
+                id: p.id,
+                side: frameSide ?? sideMaskToCardinal(p.sideMask),
+                localX: p.localX,
+                localY: p.localY,
+              };
+            })
           : undefined;
       return {
         id: n.id,
@@ -128,6 +168,11 @@ export function packLayoutSnapshot(
         x: n.x,
         y: n.y,
         ...(pinned !== undefined ? { pinned } : {}),
+        ...(cornerPlacement ? { cornerPlacement } : {}),
+        ...(isFrame ? { isFrame } : {}),
+        ...(framePadding !== undefined ? { framePadding } : {}),
+        ...(frameInset ? { frameInset } : {}),
+        ...(frameTopRightInset ? { frameTopRightInset } : {}),
         ...(partition !== undefined ? { partition } : {}),
         ...(orderIndex !== undefined ? { orderIndex } : {}),
         ...(ports ? { ports } : {}),

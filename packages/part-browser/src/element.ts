@@ -15,6 +15,8 @@ import {
 import {
   PART_BROWSER_ALL_NAMESPACES,
   filterItemsByLibrary,
+  groupPartBrowserItemsByCategory,
+  isPartBrowserCategoryExpanded,
   listLibraryNamespaces,
   resolvePartBrowserItems,
 } from './core.js';
@@ -53,6 +55,8 @@ export class GmePartBrowserElement extends BaseHTMLElement {
   private _mode: PartBrowserMode = 'panel';
   private _config: PartBrowserConfig = {};
   private query = '';
+  /** Per-category expand/collapse overrides when `config.collapsibleCategories === true` */
+  private categoryOpenState = new Map<string, boolean>();
   /** User-chosen library filter; `null` falls back to `config.libraryFilter` */
   private libraryFilter: string | null = null;
   /** User-chosen layout; `null` falls back to `config.view` (default `'list'`) */
@@ -191,6 +195,23 @@ export class GmePartBrowserElement extends BaseHTMLElement {
           color: #64748b;
           margin-top: 4px;
         }
+        .pb-cat-toggle {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          width: 100%;
+          background: #f1f5f9;
+          border: 1px solid #e2e8f0;
+          border-radius: 4px;
+          padding: 5px 8px;
+          cursor: pointer;
+          text-align: left;
+          color: #334155;
+        }
+        .pb-cat-toggle:hover { background: #e2e8f0; color: #0f172a; }
+        .pb-cat-left { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+        .pb-cat-chevron { font-size: 10px; width: 10px; text-align: center; color: #475569; }
+        .pb-cat-count { font-size: 10px; font-weight: 600; color: #64748b; }
         .pb-item {
           display: flex;
           align-items: center;
@@ -461,6 +482,7 @@ export class GmePartBrowserElement extends BaseHTMLElement {
 
   set config(value: PartBrowserConfig) {
     this._config = { ...value };
+    this.categoryOpenState.clear();
     this.maybeWarmPreviews();
     this.render();
   }
@@ -500,6 +522,7 @@ export class GmePartBrowserElement extends BaseHTMLElement {
   openPopup(opts?: { worldPos?: Point }): Promise<PartBrowserItem | null> {
     this.pendingWorldPos = opts?.worldPos;
     this.query = '';
+    this.categoryOpenState.clear();
     this.isOpen = true;
     this.backdropEl.classList.add('open');
     this.render();
@@ -802,20 +825,14 @@ export class GmePartBrowserElement extends BaseHTMLElement {
         this.client.isDiffMergeActive?.(),
     );
     const previews = this.previewsEnabled();
+    const swatches = config.showSwatches !== false;
+    const collapsible = Boolean(config.collapsibleCategories);
+    const defaultCollapsed = Boolean(config.defaultCollapsedCategories);
     const resolver = previews ? resolvePreviewShapeResolver(config) : null;
     if (resolver) this.watchShapeResolver(resolver);
     listEl.classList.toggle('pb-grid', previews && this.currentView() === 'grid');
 
-    let lastCat: string | undefined;
-    for (const item of visible) {
-      if (item.category && item.category !== lastCat) {
-        const catEl = document.createElement('div');
-        catEl.className = 'pb-cat';
-        catEl.textContent = item.category;
-        listEl.appendChild(catEl);
-        lastCat = item.category;
-      }
-
+    const appendItemRow = (item: PartBrowserItem) => {
       const itemDisabled = item.disabled || protectedMode;
       const row = document.createElement('div');
       row.className = 'pb-item';
@@ -837,7 +854,7 @@ export class GmePartBrowserElement extends BaseHTMLElement {
         .join('\n');
 
       const preview = previews ? this.createPreviewElement(item, config, resolver!) : null;
-      const leading = preview ?? this.createSwatch(item);
+      const leading = preview ?? (swatches ? this.createSwatch(item) : null);
 
       const textWrap = document.createElement('div');
       textWrap.className = 'pb-item-text';
@@ -851,7 +868,11 @@ export class GmePartBrowserElement extends BaseHTMLElement {
         descEl.textContent = item.description;
         textWrap.appendChild(descEl);
       }
-      row.append(leading, textWrap);
+      if (leading) {
+        row.append(leading, textWrap);
+      } else {
+        row.append(textWrap);
+      }
 
       row.addEventListener('keydown', (ev) => {
         if ((ev.key === 'Enter' || ev.key === ' ') && !itemDisabled) {
@@ -883,6 +904,55 @@ export class GmePartBrowserElement extends BaseHTMLElement {
       });
 
       listEl.appendChild(row);
+    };
+
+    if (collapsible) {
+      const groups = groupPartBrowserItemsByCategory(visible);
+      for (const { category: cat, items: bucket } of groups) {
+        const expanded = isPartBrowserCategoryExpanded(cat, q, this.categoryOpenState, config);
+        const catBtn = document.createElement('button');
+        catBtn.type = 'button';
+        catBtn.className = 'pb-cat pb-cat-toggle';
+        catBtn.dataset['pbCat'] = cat;
+        catBtn.setAttribute('aria-expanded', String(expanded));
+
+        const leftSpan = document.createElement('span');
+        leftSpan.className = 'pb-cat-left';
+        const chev = document.createElement('span');
+        chev.className = 'pb-cat-chevron';
+        chev.textContent = expanded ? '▾' : '▸';
+        const lbl = document.createElement('span');
+        lbl.textContent = cat;
+        leftSpan.append(chev, lbl);
+
+        const countSpan = document.createElement('span');
+        countSpan.className = 'pb-cat-count';
+        countSpan.textContent = String(bucket.length);
+
+        catBtn.append(leftSpan, countSpan);
+        catBtn.addEventListener('click', () => {
+          this.categoryOpenState.set(cat, !expanded);
+          this.renderList(listEl);
+        });
+        listEl.appendChild(catBtn);
+
+        if (expanded) {
+          for (const item of bucket) appendItemRow(item);
+        }
+      }
+      return;
+    }
+
+    let lastCat: string | undefined;
+    for (const item of visible) {
+      if (item.category && item.category !== lastCat) {
+        const catEl = document.createElement('div');
+        catEl.className = 'pb-cat';
+        catEl.textContent = item.category;
+        listEl.appendChild(catEl);
+        lastCat = item.category;
+      }
+      appendItemRow(item);
     }
   }
 }

@@ -226,6 +226,12 @@ export interface PartBrowserConfig {
   readonly showLibrarySelector?: boolean;
   /** Show each part with its SVG rendering (default `true`); `false` lists names only */
   readonly showPreviews?: boolean;
+  /** Show small square color swatches when `showPreviews: false` (default `true`) */
+  readonly showSwatches?: boolean;
+  /** Group items under clickable collapsible category headers (default `false`) */
+  readonly collapsibleCategories?: boolean;
+  /** When `collapsibleCategories: true`, start categories collapsed until clicked or filtered (default `false`) */
+  readonly defaultCollapsedCategories?: boolean;
   /** Initial layout: one part per row with its preview (`'list'`, default) or a tile grid (`'grid'`) */
   readonly view?: PartBrowserView;
   /** Size the parts are rendered at before being scaled into the thumbnail (default `{ w: 140, h: 72 }`) */

@@ -4,7 +4,7 @@ import ELK, {
   type ElkNode,
   type ElkPort,
 } from 'elkjs/lib/elk.bundled.js';
-import type { CardinalSide, Point, Rect } from '@webgme-viz/diagram-core';
+import { SideMask, type CardinalSide, type Point, type Rect, type Size } from '@webgme-viz/diagram-core';
 import type {
   ILayoutEngine,
   LayoutCapabilities,
@@ -103,8 +103,6 @@ export class ElkLayoutEngine implements ILayoutEngine {
     const nodeSpacing = options?.nodeSpacing ?? 48;
     const layerSpacing = options?.layerSpacing ?? 72;
     const pad = options?.padding ?? 40;
-    const hasPartition = nodes.some((n) => n.partition !== undefined);
-
     // Deterministic input order so mental-map stability holds across perspective toggles
     const sortedNodes = [...nodes].sort((a, b) => {
       const oa = a.orderIndex ?? Number.MAX_SAFE_INTEGER;
@@ -113,104 +111,293 @@ export class ElkLayoutEngine implements ILayoutEngine {
       return a.id.localeCompare(b.id);
     });
 
-    const nodePortIds = new Map<string, Set<string>>();
-    const children: ElkNode[] = sortedNodes.map((n) => {
-      const portIds = new Set<string>();
-      const ports: ElkPort[] | undefined = n.ports?.map((p) => {
-        const eid = portKey(n.id, p.id);
-        portIds.add(p.id);
-        const portSide = p.side ? SIDE_MAP[p.side] : undefined;
+    const frameNodes = sortedNodes.filter((n) => n.isFrame === true);
+    const cornerNodes = sortedNodes.filter((n) => !n.isFrame && n.cornerPlacement !== undefined);
+    const flowNodes = sortedNodes.filter((n) => !n.isFrame && n.cornerPlacement === undefined);
+    const hasPartition = flowNodes.some((n) => n.partition !== undefined);
+
+    if (flowNodes.length > 0) {
+      const nodePortIds = new Map<string, Set<string>>();
+      const children: ElkNode[] = flowNodes.map((n) => {
+        const portIds = new Set<string>();
+        const ports: ElkPort[] | undefined = n.ports?.map((p) => {
+          const eid = portKey(n.id, p.id);
+          portIds.add(p.id);
+          const portSide = p.side ? SIDE_MAP[p.side] : undefined;
+          return {
+            id: eid,
+            x: p.localX,
+            y: p.localY,
+            width: 8,
+            height: 8,
+            ...(portSide ? { layoutOptions: { 'org.eclipse.elk.port.side': portSide } } : {}),
+          };
+        });
+        nodePortIds.set(n.id, portIds);
+
+        const nodeOpts: Record<string, string> = {};
+        if (ports && ports.length > 0) {
+          nodeOpts['org.eclipse.elk.portConstraints'] = 'FIXED_SIDE';
+        }
+        if (n.partition !== undefined) {
+          nodeOpts['org.eclipse.elk.partitioning.partition'] = String(n.partition);
+        }
+
         return {
-          id: eid,
-          x: p.localX,
-          y: p.localY,
-          width: 8,
-          height: 8,
-          ...(portSide ? { layoutOptions: { 'org.eclipse.elk.port.side': portSide } } : {}),
+          id: n.id,
+          width: n.w,
+          height: n.h,
+          ...(ports ? { ports } : {}),
+          ...(Object.keys(nodeOpts).length > 0 ? { layoutOptions: nodeOpts } : {}),
         };
       });
-      nodePortIds.set(n.id, portIds);
 
-      const nodeOpts: Record<string, string> = {};
-      if (ports && ports.length > 0) {
-        nodeOpts['org.eclipse.elk.portConstraints'] = 'FIXED_SIDE';
-      }
-      if (n.partition !== undefined) {
-        nodeOpts['org.eclipse.elk.partitioning.partition'] = String(n.partition);
+      const flowNodeIds = new Set(flowNodes.map((n) => n.id));
+      const elkEdges: ElkExtendedEdge[] = [];
+      for (const e of edges) {
+        if (!flowNodeIds.has(e.srcNodeId) || !flowNodeIds.has(e.dstNodeId)) continue;
+        const srcPorts = nodePortIds.get(e.srcNodeId);
+        const dstPorts = nodePortIds.get(e.dstNodeId);
+        const srcRef =
+          e.srcPortId && srcPorts?.has(e.srcPortId)
+            ? portKey(e.srcNodeId, e.srcPortId)
+            : e.srcNodeId;
+        const dstRef =
+          e.dstPortId && dstPorts?.has(e.dstPortId)
+            ? portKey(e.dstNodeId, e.dstPortId)
+            : e.dstNodeId;
+        elkEdges.push({
+          id: e.id,
+          sources: [srcRef],
+          targets: [dstRef],
+        });
       }
 
-      return {
-        id: n.id,
-        width: n.w,
-        height: n.h,
-        ...(ports ? { ports } : {}),
-        ...(Object.keys(nodeOpts).length > 0 ? { layoutOptions: nodeOpts } : {}),
+      const graphOptions: Record<string, string> = {
+        'org.eclipse.elk.algorithm': this.algorithm,
+        'org.eclipse.elk.direction': direction,
+        'org.eclipse.elk.spacing.nodeNode': String(nodeSpacing),
+        'org.eclipse.elk.spacing.edgeNode': '28',
+        'org.eclipse.elk.layered.spacing.nodeNodeBetweenLayers': String(layerSpacing),
+        'org.eclipse.elk.layered.spacing.edgeNodeBetweenLayers': '28',
+        'org.eclipse.elk.padding': `[top=${pad},left=${pad},bottom=${pad},right=${pad}]`,
+        'org.eclipse.elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
+        ...(hasPartition ? { 'org.eclipse.elk.partitioning.activate': 'true' } : {}),
+        ...this.extraElkOptions,
       };
-    });
 
-    const nodeIds = new Set(nodes.map((n) => n.id));
-    const elkEdges: ElkExtendedEdge[] = [];
-    for (const e of edges) {
-      if (!nodeIds.has(e.srcNodeId) || !nodeIds.has(e.dstNodeId)) continue;
-      const srcPorts = nodePortIds.get(e.srcNodeId);
-      const dstPorts = nodePortIds.get(e.dstNodeId);
-      const srcRef =
-        e.srcPortId && srcPorts?.has(e.srcPortId)
-          ? portKey(e.srcNodeId, e.srcPortId)
-          : e.srcNodeId;
-      const dstRef =
-        e.dstPortId && dstPorts?.has(e.dstPortId)
-          ? portKey(e.dstNodeId, e.dstPortId)
-          : e.dstNodeId;
-      elkEdges.push({
-        id: e.id,
-        sources: [srcRef],
-        targets: [dstRef],
+      const laidOut = await this.getElk().layout({
+        id: 'root',
+        layoutOptions: graphOptions,
+        children,
+        edges: elkEdges,
       });
-    }
 
-    const graphOptions: Record<string, string> = {
-      'org.eclipse.elk.algorithm': this.algorithm,
-      'org.eclipse.elk.direction': direction,
-      'org.eclipse.elk.spacing.nodeNode': String(nodeSpacing),
-      'org.eclipse.elk.spacing.edgeNode': '28',
-      'org.eclipse.elk.layered.spacing.nodeNodeBetweenLayers': String(layerSpacing),
-      'org.eclipse.elk.layered.spacing.edgeNodeBetweenLayers': '28',
-      'org.eclipse.elk.padding': `[top=${pad},left=${pad},bottom=${pad},right=${pad}]`,
-      'org.eclipse.elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
-      ...(hasPartition ? { 'org.eclipse.elk.partitioning.activate': 'true' } : {}),
-      ...this.extraElkOptions,
-    };
+      if (signal?.aborted) {
+        throw new Error('Layout aborted');
+      }
 
-    const laidOut = await this.getElk().layout({
-      id: 'root',
-      layoutOptions: graphOptions,
-      children,
-      edges: elkEdges,
-    });
+      for (const child of laidOut.children ?? []) {
+        positions[child.id] = {
+          x: Math.round(child.x ?? pad),
+          y: Math.round(child.y ?? pad),
+        };
+      }
 
-    if (signal?.aborted) {
-      throw new Error('Layout aborted');
-    }
-
-    for (const child of laidOut.children ?? []) {
-      positions[child.id] = {
-        x: Math.round(child.x ?? pad),
-        y: Math.round(child.y ?? pad),
-      };
-    }
-
-    // Preserve pinned coordinates when provided
-    for (const n of nodes) {
-      if (n.pinned && n.x !== undefined && n.y !== undefined) {
-        positions[n.id] = { x: n.x, y: n.y };
+      // Preserve pinned coordinates when provided on flow nodes
+      for (const n of flowNodes) {
+        if (n.pinned && n.x !== undefined && n.y !== undefined) {
+          positions[n.id] = { x: n.x, y: n.y };
+        }
       }
     }
+
+    if (cornerNodes.length > 0) {
+      const cornerGap = Math.max(24, Math.round(nodeSpacing * 0.6));
+      const topLeftNodes = cornerNodes.filter((n) => n.cornerPlacement === 'top-left');
+      const topRightNodes = cornerNodes.filter((n) => n.cornerPlacement === 'top-right');
+      const bottomLeftNodes = cornerNodes.filter((n) => n.cornerPlacement === 'bottom-left');
+      const bottomRightNodes = cornerNodes.filter((n) => n.cornerPlacement === 'bottom-right');
+
+      let topLeftBottom = pad;
+      let tlY = pad;
+      for (const cn of topLeftNodes) {
+        positions[cn.id] = { x: pad, y: tlY };
+        tlY += cn.h + 16;
+        topLeftBottom = tlY - 16;
+      }
+
+      const flowBounds = computeBounds(flowNodes, positions);
+      if (flowBounds) {
+        const minFlowY = topLeftNodes.length > 0 ? topLeftBottom + cornerGap : pad;
+        const dy = flowBounds.y < minFlowY ? minFlowY - flowBounds.y : 0;
+        const dx = flowBounds.x < pad ? pad - flowBounds.x : 0;
+        if (dx !== 0 || dy !== 0) {
+          for (const n of flowNodes) {
+            if (n.pinned) continue;
+            const cur = positions[n.id];
+            if (cur) {
+              positions[n.id] = { x: Math.round(cur.x + dx), y: Math.round(cur.y + dy) };
+            }
+          }
+        }
+      }
+
+      const shiftedBounds = computeBounds(flowNodes, positions) ?? { x: pad, y: pad, w: 220, h: 120 };
+      let trY = pad;
+      for (const cn of topRightNodes) {
+        positions[cn.id] = { x: Math.round(shiftedBounds.x + shiftedBounds.w + cornerGap), y: trY };
+        trY += cn.h + 16;
+      }
+      let blY = Math.round(shiftedBounds.y + shiftedBounds.h + cornerGap);
+      for (const cn of bottomLeftNodes) {
+        positions[cn.id] = { x: pad, y: blY };
+        blY += cn.h + 16;
+      }
+      let brY = Math.round(shiftedBounds.y + shiftedBounds.h + cornerGap);
+      for (const cn of bottomRightNodes) {
+        positions[cn.id] = { x: Math.round(shiftedBounds.x + shiftedBounds.w + cornerGap), y: brY };
+        brY += cn.h + 16;
+      }
+    }
+
+    let sizes: Record<string, Size> | undefined;
+    let portPositions: LayoutResult['portPositions'];
+
+    if (frameNodes.length > 0) {
+      sizes = {};
+      portPositions = {};
+      const innerNodes = [...flowNodes, ...cornerNodes];
+
+      for (const frame of frameNodes) {
+        const framePad = frame.framePadding ?? 36;
+        const tlW = frame.frameInset?.w ?? 0;
+        const tlH = frame.frameInset?.h ?? 0;
+        const trW = frame.frameTopRightInset?.w ?? 0;
+        const trH = frame.frameTopRightInset?.h ?? 0;
+        const headerH = Math.max(tlH, trH);
+        const topContentGap = headerH > 0 ? headerH + Math.max(24, Math.round(framePad * 0.75)) : framePad;
+        const minHeaderW = tlW > 0 && trW > 0 ? tlW + trW + 32 : Math.max(tlW, trW) + framePad * 2;
+
+        const contentBounds = computeBounds(innerNodes, positions);
+        if (contentBounds) {
+          const minInnerX = pad + framePad;
+          const minInnerY = pad + topContentGap;
+          const dx = contentBounds.x < minInnerX ? minInnerX - contentBounds.x : 0;
+          const dy = contentBounds.y < minInnerY ? minInnerY - contentBounds.y : 0;
+          if (dx !== 0 || dy !== 0) {
+            for (const n of innerNodes) {
+              if (n.pinned) continue;
+              const cur = positions[n.id];
+              if (cur) {
+                positions[n.id] = { x: Math.round(cur.x + dx), y: Math.round(cur.y + dy) };
+              }
+            }
+          }
+        }
+
+        const finalBounds = computeBounds(innerNodes, positions);
+        let frameX = pad;
+        let frameY = pad;
+        if (finalBounds) {
+          if (finalBounds.x - framePad < frameX) {
+            frameX = Math.round(finalBounds.x - framePad);
+          }
+          if (finalBounds.y - topContentGap < frameY) {
+            frameY = Math.round(finalBounds.y - topContentGap);
+          }
+        }
+
+        const framePorts = frame.ports ?? [];
+        const westPorts = framePorts.filter((p) => p.side === 'W');
+        const eastPorts = framePorts.filter((p) => p.side === 'E');
+        const southPorts = framePorts.filter((p) => p.side === 'S');
+        const northPorts = framePorts.filter((p) => p.side === 'N');
+
+        const westTopSafeY = tlH > 0 ? tlH + 24 : 24;
+        const eastTopSafeY = trH > 0 ? trH + 24 : 24;
+        const westSpan = westPorts.length > 0 ? westTopSafeY + (westPorts.length + 1) * 26 + 16 : 0;
+        const eastSpan = eastPorts.length > 0 ? eastTopSafeY + (eastPorts.length + 1) * 26 + 16 : 0;
+        const northStartX = tlW > 0 ? tlW + 24 : 24;
+        const northEndPad = trW > 0 ? trW + 24 : 24;
+        const northSpan =
+          northPorts.length > 0 ? northStartX + northEndPad + (northPorts.length + 1) * 32 : 0;
+        const southSpan = southPorts.length > 0 ? 24 + (southPorts.length + 1) * 32 + 24 : 0;
+
+        const minHForPorts = Math.max(westSpan, eastSpan);
+        const minWForPorts = Math.max(northSpan, southSpan);
+
+        const contentRightSpan = finalBounds ? finalBounds.x + finalBounds.w + framePad - frameX : 0;
+        const contentBottomSpan = finalBounds ? finalBounds.y + finalBounds.h + framePad - frameY : 0;
+
+        const frameW = Math.round(
+          Math.max(frame.w || 280, minHeaderW, minWForPorts, contentRightSpan),
+        );
+        const frameH = Math.round(
+          Math.max(frame.h || 180, topContentGap + framePad + 60, minHForPorts, contentBottomSpan),
+        );
+
+        positions[frame.id] = { x: Math.round(frameX), y: Math.round(frameY) };
+        sizes[frame.id] = { w: frameW, h: frameH };
+
+        if (framePorts.length > 0) {
+          const pMap: Record<string, { localX: number; localY: number; angleDeg?: number; sideMask?: SideMask }> = {};
+          const distributeRange = (start: number, end: number, idx: number, count: number): number => {
+            const lo = Math.min(start, end);
+            const hi = Math.max(start, end);
+            return Math.round(lo + ((hi - lo) * (idx + 1)) / (count + 1));
+          };
+
+          westPorts.forEach((p, idx) => {
+            pMap[p.id] = {
+              localX: 0,
+              localY: distributeRange(westTopSafeY, Math.max(westTopSafeY + 20, frameH - 20), idx, westPorts.length),
+              angleDeg: 0,
+              sideMask: SideMask.E,
+            };
+          });
+          eastPorts.forEach((p, idx) => {
+            pMap[p.id] = {
+              localX: frameW,
+              localY: distributeRange(eastTopSafeY, Math.max(eastTopSafeY + 20, frameH - 20), idx, eastPorts.length),
+              angleDeg: 180,
+              sideMask: SideMask.W,
+            };
+          });
+          southPorts.forEach((p, idx) => {
+            pMap[p.id] = {
+              localX: distributeRange(24, Math.max(44, frameW - 24), idx, southPorts.length),
+              localY: frameH,
+              angleDeg: 270,
+              sideMask: SideMask.N,
+            };
+          });
+          northPorts.forEach((p, idx) => {
+            pMap[p.id] = {
+              localX: distributeRange(
+                northStartX,
+                Math.max(northStartX + 20, frameW - northEndPad),
+                idx,
+                northPorts.length,
+              ),
+              localY: 0,
+              angleDeg: 90,
+              sideMask: SideMask.S,
+            };
+          });
+          portPositions[frame.id] = pMap;
+        }
+      }
+    }
+
+    const effectiveNodes = nodes.map((n) => (sizes?.[n.id] ? { ...n, ...sizes[n.id] } : n));
 
     return {
       epoch: snapshot.epoch,
       positions,
-      bounds: computeBounds(nodes, positions),
+      ...(sizes && Object.keys(sizes).length > 0 ? { sizes } : {}),
+      ...(portPositions && Object.keys(portPositions).length > 0 ? { portPositions } : {}),
+      bounds: computeBounds(effectiveNodes, positions),
       durationMs: performance.now() - t0,
     };
   }

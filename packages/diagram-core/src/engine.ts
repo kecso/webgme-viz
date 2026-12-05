@@ -318,6 +318,7 @@ export class DiagramEngine {
       this.selectedEdges.clear();
     }
     for (const node of this.nodes.values()) {
+      if (node.data?.['isDiagramFrame'] === true) continue;
       const overlaps =
         node.x + node.w >= x1 && node.x <= x2 && node.y + node.h >= y1 && node.y <= y2;
       if (overlaps) this.selectedNodes.add(node.id);

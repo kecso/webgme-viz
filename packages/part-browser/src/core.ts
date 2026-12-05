@@ -154,3 +154,38 @@ export function listLibraryNamespaces(
   for (const item of items) if (item.namespace) names.add(item.namespace);
   return Array.from(names).sort((a, b) => a.localeCompare(b));
 }
+
+export interface PartBrowserCategoryGroup {
+  readonly category: string;
+  readonly items: readonly PartBrowserItem[];
+}
+
+/** Groups items by category in order of first appearance. */
+export function groupPartBrowserItemsByCategory(
+  items: readonly PartBrowserItem[],
+  fallbackCategory = 'Elements',
+): PartBrowserCategoryGroup[] {
+  const grouped = new Map<string, PartBrowserItem[]>();
+  for (const item of items) {
+    const cat = item.category || fallbackCategory;
+    let bucket = grouped.get(cat);
+    if (!bucket) {
+      bucket = [];
+      grouped.set(cat, bucket);
+    }
+    bucket.push(item);
+  }
+  return Array.from(grouped.entries(), ([category, list]) => ({ category, items: list }));
+}
+
+/** Resolves whether a collapsible PartBrowser category should be expanded. */
+export function isPartBrowserCategoryExpanded(
+  category: string,
+  query: string,
+  openState: ReadonlyMap<string, boolean>,
+  config: Pick<PartBrowserConfig, 'collapsibleCategories' | 'defaultCollapsedCategories'>,
+): boolean {
+  if (!config.collapsibleCategories) return true;
+  if (query.trim().length > 0) return true;
+  return openState.get(category) ?? !config.defaultCollapsedCategories;
+}

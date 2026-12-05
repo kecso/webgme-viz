@@ -90,6 +90,7 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
 
   private readonly containerEl: HTMLDivElement;
   private readonly panelEl: HTMLDivElement;
+  private readonly topSlotWrap: HTMLDivElement;
   private readonly pointerPickerEl: GmeTreeElement<PointerTargetConfig, any>;
 
   constructor() {
@@ -156,6 +157,9 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
           align-items: flex-start;
           justify-content: space-between;
           gap: 8px;
+        }
+        .pe-top-slot {
+          flex-shrink: 0;
         }
         .pe-title-wrap { min-width: 0; flex: 1; }
         .pe-title {
@@ -490,6 +494,11 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
     defineTreeElement();
     this.containerEl = shadow.querySelector('.pe-backdrop')!;
     this.panelEl = shadow.querySelector('.pe-panel')!;
+    this.topSlotWrap = document.createElement('div');
+    this.topSlotWrap.className = 'pe-top-slot';
+    const topSlot = document.createElement('slot');
+    topSlot.name = 'top';
+    this.topSlotWrap.appendChild(topSlot);
     this.pointerPickerEl = shadow.querySelector('.pe-ptr-picker') as GmeTreeElement<
       PointerTargetConfig,
       any
@@ -974,6 +983,7 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
       header.appendChild(headerActions);
     }
     this.panelEl.appendChild(header);
+    this.panelEl.appendChild(this.topSlotWrap);
 
     // Group Tabs (+ Sets & Mixins when present)
     if (visibleTabs.length > 1) {

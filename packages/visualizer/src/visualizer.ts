@@ -468,7 +468,25 @@ export class WebGMEVisualizer {
         if (pos) {
           node.x = pos.x;
           node.y = pos.y;
-          moves.push({ id: node.id, x: pos.x, y: pos.y });
+          if (node.data?.isDiagramFrame !== true) {
+            moves.push({ id: node.id, x: pos.x, y: pos.y });
+          }
+        }
+        const sz = result.sizes?.[node.id];
+        if (sz) {
+          node.w = sz.w;
+          node.h = sz.h;
+        }
+        const pMap = result.portPositions?.[node.id];
+        if (pMap) {
+          for (const port of node.ports) {
+            const pUpdate = pMap[port.id];
+            if (!pUpdate) continue;
+            port.localX = pUpdate.localX;
+            port.localY = pUpdate.localY;
+            if (pUpdate.angleDeg !== undefined) port.angleDeg = pUpdate.angleDeg;
+            if (pUpdate.sideMask !== undefined) port.sideMask = pUpdate.sideMask;
+          }
         }
       }
 

@@ -208,29 +208,46 @@ export function exportSceneToSvg(
 
   const nodeVNodes: SvgVNode[] = [];
   for (const node of nodes) {
-    const ctx = createNodeRenderContextFromSceneNode(node);
-    const resolved = resolver.resolveSync(ctx, node);
-    const bodyTree = resolved ? resolved.template.render(ctx) : renderDefaultModelBoxSvg(ctx);
-    const extracted = extractSvgPorts(bodyTree, node.w, node.h);
-    if (extracted.fixedSlots.length > 0) {
-      applyFixedPortsToSvgTree(bodyTree, node.ports, extracted.fixedSlots);
+    const isFrame = node.data?.['isDiagramFrame'] === true;
+    let bodyTree: SvgVNode | null = null;
+    let embeddedSlots = new Set<string>();
+    if (!isFrame || node.svgTemplate) {
+      const ctx = createNodeRenderContextFromSceneNode(node);
+      const resolved = resolver.resolveSync(ctx, node);
+      bodyTree = resolved ? resolved.template.render(ctx) : renderDefaultModelBoxSvg(ctx);
+      const extracted = extractSvgPorts(bodyTree, node.w, node.h);
+      if (extracted.fixedSlots.length > 0) {
+        applyFixedPortsToSvgTree(bodyTree, node.ports, extracted.fixedSlots);
+      }
+      embeddedSlots = new Set(extracted.fixedSlots.map((s) => s.slotId));
     }
-    const embeddedSlots = new Set(extracted.fixedSlots.map((s) => s.slotId));
 
     const portNodes: SvgVNode[] = node.ports.map((port) => {
       const hasEmbedded =
         port.kind === 'fixed' && port.slotOrAreaId !== undefined && embeddedSlots.has(port.slotOrAreaId);
       const isRight = port.angleDeg < 45 || port.angleDeg >= 315;
       const isLeft = port.angleDeg >= 135 && port.angleDeg < 225;
+      const isSquare = port.data?.['shape'] === 'square' || isFrame;
       const children: SvgVNode[] = [
-        h('circle', {
-          cx: 0,
-          cy: 0,
-          r: port.kind === 'fixed' ? 5 : 4.5,
-          fill: port.kind === 'fixed' ? '#fef08a' : '#ffffff',
-          stroke: '#1f2937',
-          'stroke-width': 1.5,
-        }),
+        isSquare
+          ? h('rect', {
+              x: -5.5,
+              y: -5.5,
+              width: 11,
+              height: 11,
+              rx: 1,
+              fill: '#ffffff',
+              stroke: '#0f172a',
+              'stroke-width': 1.5,
+            })
+          : h('circle', {
+              cx: 0,
+              cy: 0,
+              r: port.kind === 'fixed' ? 5 : 4.5,
+              fill: port.kind === 'fixed' ? '#fef08a' : '#ffffff',
+              stroke: '#1f2937',
+              'stroke-width': 1.5,
+            }),
       ];
       if (!port.hideLabel && !hasEmbedded) {
         children.push(
@@ -272,8 +289,37 @@ export function exportSceneToSvg(
     const transform = `translate(${node.x} ${node.y})${
       node.rotation ? ` rotate(${node.rotation} ${node.w / 2} ${node.h / 2})` : ''
     }`;
+    const children: SvgVNode[] = [];
+    if (isFrame) {
+      children.push(
+        h('rect', {
+          x: 0,
+          y: 0,
+          width: node.w,
+          height: node.h,
+          rx: 0,
+          fill: 'none',
+          stroke: node.borderColor ?? '#0f172a',
+          'stroke-width': 1.5,
+        }),
+      );
+    }
+    if (bodyTree) children.push(bodyTree);
+    const trSvg = isFrame && typeof node.data?.['frameTopRightSvg'] === 'string' ? node.data['frameTopRightSvg'] : '';
+    if (trSvg) {
+      const trFakeNode: SceneNode = { ...node, svgTemplate: trSvg };
+      const trCtx = createNodeRenderContextFromSceneNode(trFakeNode);
+      const trResolved = resolver.resolveSync(trCtx, trFakeNode);
+      const trTree = trResolved ? trResolved.template.render(trCtx) : renderDefaultModelBoxSvg(trCtx);
+      const trInset = node.data?.['frameTopRightInset'] as { w?: number; h?: number } | undefined;
+      const trW = Number(trInset?.w) || Number(trTree.attrs['width']) || 0;
+      children.push(
+        h('g', { transform: `translate(${Math.max(0, Math.round(node.w - trW))} 0)` }, trTree),
+      );
+    }
+    children.push(...portNodes);
     nodeVNodes.push(
-      h('g', { class: 'gme-export-node', 'data-node-id': node.id, transform }, bodyTree, ...portNodes),
+      h('g', { class: 'gme-export-node', 'data-node-id': node.id, transform }, ...children),
     );
   }
 

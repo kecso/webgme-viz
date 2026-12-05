@@ -9,6 +9,8 @@ import type {
 } from '@webgme-viz/visualizer';
 import {
   createOpenPartBrowserAction,
+  groupPartBrowserItemsByCategory,
+  isPartBrowserCategoryExpanded,
   resolvePartBrowserItems,
   wirePartBrowser,
   type PartBrowserElementLike,
@@ -252,5 +254,25 @@ describe('@webgme-viz/part-browser: Core & Wiring', () => {
     wired.dispose();
     expect(el.close).toHaveBeenCalledWith(null);
     expect(el.detachVisualizer).toHaveBeenCalled();
+  });
+
+  it('groups collapsible categories with defaultCollapsedCategories and search auto-expand', () => {
+    const groups = groupPartBrowserItemsByCategory([
+      { id: '1', name: 'Rotor', category: 'Parts' },
+      { id: '2', name: 'PowerPort', category: 'Ports' },
+      { id: '3', name: 'ESC', category: 'Parts' },
+    ]);
+    expect(groups.map((g) => [g.category, g.items.map((i) => i.name)])).toEqual([
+      ['Parts', ['Rotor', 'ESC']],
+      ['Ports', ['PowerPort']],
+    ]);
+
+    const openState = new Map<string, boolean>();
+    const cfg = { collapsibleCategories: true, defaultCollapsedCategories: true };
+    expect(isPartBrowserCategoryExpanded('Parts', '', openState, cfg)).toBe(false);
+    expect(isPartBrowserCategoryExpanded('Parts', 'rot', openState, cfg)).toBe(true);
+    openState.set('Parts', true);
+    expect(isPartBrowserCategoryExpanded('Parts', '', openState, cfg)).toBe(true);
+    expect(isPartBrowserCategoryExpanded('Ports', '', openState, cfg)).toBe(false);
   });
 });
