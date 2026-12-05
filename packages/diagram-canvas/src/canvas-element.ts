@@ -1,5 +1,6 @@
 import {
   DiagramEngine,
+  computeReadableScale,
   dragSession,
   endpointKey,
   isWebGmeDragEvent,
@@ -150,11 +151,24 @@ const BaseHTMLElement = (
   typeof HTMLElement !== 'undefined' ? HTMLElement : class {}
 ) as typeof HTMLElement;
 
+const ICON_LOCK_OPEN =
+  '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 4.7-1.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+const ICON_LOCK_CLOSED =
+  '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+const ICON_FIT_VIEW =
+  '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5.5V2.5h3M10.5 2.5h3v3M13.5 10.5v3h-3M5.5 13.5h-3v-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const ICON_ZOOM_OUT =
+  '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8h9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>';
+const ICON_ZOOM_IN =
+  '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>';
+
 /**
  * Pure-SVG Web Component `<gme-diagram-canvas>` with zero UI framework dependencies.
  * Works identically inside React, Vue, Svelte, Angular, Vanilla JS, and classic WebGME.
  */
 export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHostLike {
+  static observedAttributes = ['zoom-controls'];
+
   private svg!: SVGSVGElement;
   private gridPattern!: SVGPatternElement;
   private viewportGroup!: SVGGElement;
@@ -162,6 +176,14 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
   private nodesLayer!: SVGGElement;
   private overlayLayer!: SVGGElement;
   private menuContainer!: HTMLDivElement;
+  private zoomHudEl!: HTMLDivElement;
+  private zoomOutBtn!: HTMLButtonElement;
+  private zoomInBtn!: HTMLButtonElement;
+  private zoomSliderEl!: HTMLInputElement;
+  private zoomPctBtn!: HTMLButtonElement;
+  private zoomLockBtn!: HTMLButtonElement;
+  private zoomFitBtn!: HTMLButtonElement;
+  private zoomReadBtn!: HTMLButtonElement;
   private inlineEditorEl!: HTMLInputElement;
   private inlineEditCancel: (() => void) | null = null;
   private inlineEditCommit: (() => void) | null = null;
@@ -175,6 +197,8 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
   private _nodeDragMode: NodeDragMode | null = null;
   private _showHiddenInternals: boolean | null = null;
   private _autoFocusOnHover: boolean | null = null;
+  private _showZoomControls: boolean | null = null;
+  private lastReadableScale: number | null = null;
   private _overlayContributor: ((ctx: CanvasOverlayContext) => void) | null = null;
   private readonly modalHandlers = new Map<string, RegisteredModalHandler>();
   private lastContextWorldPt: Point | undefined;
@@ -207,6 +231,31 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
     this.render();
   }
 
+  get showZoomControls(): boolean {
+    if (this._showZoomControls !== null) return this._showZoomControls;
+    return this.getAttribute('zoom-controls') !== 'false';
+  }
+
+  set showZoomControls(value: boolean | null) {
+    this._showZoomControls = value === null ? null : Boolean(value);
+    this.syncZoomHud();
+  }
+
+  get zoomLocked(): boolean {
+    return Boolean(this.engine?.isZoomLocked());
+  }
+
+  set zoomLocked(locked: boolean) {
+    this.engine?.setZoomLocked(Boolean(locked));
+  }
+
+  attributeChangedCallback(name: string, _oldVal: string | null, newVal: string | null): void {
+    if (name === 'zoom-controls') {
+      this._showZoomControls = newVal === null ? null : newVal !== 'false';
+      this.syncZoomHud();
+    }
+  }
+
   get overlayContributor(): ((ctx: CanvasOverlayContext) => void) | null {
     return this._overlayContributor;
   }
@@ -228,11 +277,11 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
     return true;
   }
 
-  fitToContent(padding = 40): boolean {
+  fitToContent(padding = 40, options?: { respectZoomLock?: boolean }): boolean {
     const vw = this.svg?.clientWidth || this.clientWidth || 800;
     const vh = this.svg?.clientHeight || this.clientHeight || 600;
     if (this.visualizer) {
-      return this.visualizer.fitToContent({ w: vw, h: vh }, padding);
+      return this.visualizer.fitToContent({ w: vw, h: vh }, padding, options);
     }
     const nodes = this.engine?.getNodes() ?? [];
     if (!this.engine || nodes.length === 0) return false;
@@ -250,7 +299,82 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
       { x: minX, y: minY, w: maxX - minX, h: maxY - minY },
       { w: vw, h: vh },
       padding,
+      options,
     );
+    return true;
+  }
+
+  /**
+   * Scales the canvas so median diagram body text renders at a comfortable
+   * reading size (default `16px` / `12pt`) and optionally locks zoom for
+   * jitter-free touchpad panning.
+   */
+  zoomToReadable(options: { targetFontSizePx?: number; lockZoom?: boolean } = {}): boolean {
+    if (!this.engine) return false;
+    const fontSizes: number[] = [];
+    if (this.nodesLayer) {
+      for (const el of Array.from(this.nodesLayer.querySelectorAll('text'))) {
+        if (!el.textContent?.trim()) continue;
+        const raw = Number.parseFloat(el.getAttribute('font-size') || '');
+        if (Number.isFinite(raw) && raw > 0) fontSizes.push(raw);
+      }
+    }
+    const targetScale = computeReadableScale(fontSizes, {
+      targetFontSizePx: options.targetFontSizePx ?? 16,
+      minZoom: this.engine.minZoom,
+      maxZoom: this.engine.maxZoom,
+    });
+    this.lastReadableScale = targetScale;
+
+    const vw = this.svg?.clientWidth || this.clientWidth || 800;
+    const vh = this.svg?.clientHeight || this.clientHeight || 600;
+    const center = { x: vw / 2, y: vh / 2 };
+
+    const selIds = this.engine.getSelection().nodeIds.filter(
+      (id) => this.engine?.getNode(id)?.data?.['isDiagramFrame'] !== true,
+    );
+    if (selIds.length === 1) {
+      const selNode = this.engine.getNode(selIds[0]!);
+      if (selNode) {
+        this.engine.setViewport({
+          scale: targetScale,
+          tx: vw / 2 - (selNode.x + selNode.w / 2) * targetScale,
+          ty: vh / 2 - (selNode.y + selNode.h / 2) * targetScale,
+        });
+      }
+    } else {
+      const nodes = this.engine.getNodes();
+      this.engine.zoomToScale(targetScale, center, { force: true });
+      if (nodes.length > 0) {
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+        for (const n of nodes) {
+          if (n.x < minX) minX = n.x;
+          if (n.y < minY) minY = n.y;
+          if (n.x + n.w > maxX) maxX = n.x + n.w;
+          if (n.y + n.h > maxY) maxY = n.y + n.h;
+        }
+        const vp = this.engine.getViewport();
+        const sLeft = minX * vp.scale + vp.tx;
+        const sTop = minY * vp.scale + vp.ty;
+        const sRight = maxX * vp.scale + vp.tx;
+        const sBottom = maxY * vp.scale + vp.ty;
+        const intersects = sRight >= 24 && sLeft <= vw - 24 && sBottom >= 24 && sTop <= vh - 24;
+        if (!intersects) {
+          this.engine.centerBoundsAtCurrentScale(
+            { x: minX, y: minY, w: maxX - minX, h: maxY - minY },
+            { w: vw, h: vh },
+          );
+        }
+      }
+    }
+
+    if (options.lockZoom !== false) {
+      this.engine.setZoomLocked(true);
+    }
+    this.syncZoomHud();
     return true;
   }
 
@@ -581,6 +705,70 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
           border-color: #fecaca;
           color: #dc2626;
         }
+        .gme-zoom-hud {
+          position: absolute;
+          right: 12px;
+          bottom: 12px;
+          z-index: 15;
+          display: inline-flex;
+          align-items: center;
+          gap: 3px;
+          padding: 4px 6px;
+          background: rgba(255, 255, 255, 0.94);
+          backdrop-filter: blur(6px);
+          border: 1px solid #cbd5e1;
+          border-radius: 8px;
+          box-shadow: 0 4px 14px rgba(15, 23, 42, 0.12);
+          font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+          color: #1e293b;
+          user-select: none;
+        }
+        .gme-zoom-hud[hidden] { display: none; }
+        .gme-zoom-btn {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          height: 24px;
+          min-width: 24px;
+          padding: 0 5px;
+          border: 1px solid transparent;
+          border-radius: 5px;
+          background: transparent;
+          color: #334155;
+          font-size: 11px;
+          font-weight: 600;
+          cursor: pointer;
+          line-height: 1;
+        }
+        .gme-zoom-btn svg { width: 13px; height: 13px; display: block; }
+        .gme-zoom-btn:hover:not(:disabled) { background: #f1f5f9; color: #0f172a; }
+        .gme-zoom-btn.active {
+          background: #eff6ff;
+          border-color: #2563eb;
+          color: #1d4ed8;
+        }
+        .gme-zoom-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+        .gme-zoom-pct {
+          min-width: 40px;
+          font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+          font-size: 10.5px;
+          font-variant-numeric: tabular-nums;
+          color: #334155;
+        }
+        .gme-zoom-slider {
+          width: 72px;
+          height: 4px;
+          margin: 0 2px;
+          accent-color: #2563eb;
+          cursor: pointer;
+        }
+        .gme-zoom-slider:disabled { opacity: 0.4; cursor: not-allowed; }
+        .gme-zoom-sep {
+          width: 1px;
+          height: 16px;
+          background: #e2e8f0;
+          margin: 0 2px;
+        }
       </style>
     `;
 
@@ -629,14 +817,130 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
     this.modalBackdrop = document.createElement('div');
     this.modalBackdrop.className = 'gme-modal-backdrop';
 
+    this.zoomHudEl = document.createElement('div');
+    this.zoomHudEl.className = 'gme-zoom-hud';
+    this.zoomHudEl.setAttribute('role', 'toolbar');
+    this.zoomHudEl.setAttribute('aria-label', 'Canvas Zoom Controls');
+
+    const makeHudBtn = (
+      action: string,
+      opts: { title: string; ariaLabel: string; className?: string; html?: string; text?: string },
+    ): HTMLButtonElement => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = opts.className ? `gme-zoom-btn ${opts.className}` : 'gme-zoom-btn';
+      btn.setAttribute('data-zoom-action', action);
+      btn.title = opts.title;
+      btn.setAttribute('aria-label', opts.ariaLabel);
+      if (opts.html !== undefined) btn.innerHTML = opts.html;
+      if (opts.text !== undefined) btn.textContent = opts.text;
+      return btn;
+    };
+
+    this.zoomOutBtn = makeHudBtn('zoom-out', {
+      title: 'Zoom out (-)',
+      ariaLabel: 'Zoom out',
+      html: ICON_ZOOM_OUT,
+    });
+    this.zoomSliderEl = document.createElement('input');
+    this.zoomSliderEl.type = 'range';
+    this.zoomSliderEl.className = 'gme-zoom-slider';
+    this.zoomSliderEl.setAttribute('min', '15');
+    this.zoomSliderEl.setAttribute('max', '400');
+    this.zoomSliderEl.setAttribute('step', '1');
+    this.zoomSliderEl.value = '100';
+    this.zoomSliderEl.setAttribute('aria-label', 'Zoom level');
+    this.zoomSliderEl.title = 'Adjust zoom level';
+
+    this.zoomPctBtn = makeHudBtn('reset-100', {
+      className: 'gme-zoom-pct',
+      title: 'Reset zoom to 100% (Cmd/Ctrl+0)',
+      ariaLabel: 'Reset zoom to 100%',
+      text: '100%',
+    });
+    this.zoomInBtn = makeHudBtn('zoom-in', {
+      title: 'Zoom in (+)',
+      ariaLabel: 'Zoom in',
+      html: ICON_ZOOM_IN,
+    });
+    const zoomSep = document.createElement('span');
+    zoomSep.className = 'gme-zoom-sep';
+    zoomSep.setAttribute('aria-hidden', 'true');
+
+    this.zoomLockBtn = makeHudBtn('toggle-lock', {
+      title: 'Lock zoom (touchpad scroll pans canvas)',
+      ariaLabel: 'Lock zoom',
+      html: ICON_LOCK_OPEN,
+    });
+    this.zoomLockBtn.setAttribute('aria-pressed', 'false');
+
+    this.zoomFitBtn = makeHudBtn('fit-view', {
+      title: 'Fit diagram to view (unlocks zoom)',
+      ariaLabel: 'Fit diagram to view',
+      html: ICON_FIT_VIEW,
+    });
+    this.zoomReadBtn = makeHudBtn('reading-zoom', {
+      title: 'Reading Zoom — scale text to legible 12pt and lock zoom',
+      ariaLabel: 'Reading Zoom (12pt)',
+      text: 'Aa',
+    });
+
+    this.zoomHudEl.append(
+      this.zoomOutBtn,
+      this.zoomSliderEl,
+      this.zoomPctBtn,
+      this.zoomInBtn,
+      zoomSep,
+      this.zoomLockBtn,
+      this.zoomFitBtn,
+      this.zoomReadBtn,
+    );
+
+    for (const evtName of ['pointerdown', 'wheel', 'dblclick', 'contextmenu']) {
+      this.zoomHudEl.addEventListener(evtName, (ev) => ev.stopPropagation());
+    }
+    const viewportCenter = (): Point => ({
+      x: (this.svg?.clientWidth || this.clientWidth || 800) / 2,
+      y: (this.svg?.clientHeight || this.clientHeight || 600) / 2,
+    });
+    this.zoomOutBtn.addEventListener('click', () => {
+      this.engine?.zoomAt(viewportCenter(), 1 / 1.2);
+    });
+    this.zoomInBtn.addEventListener('click', () => {
+      this.engine?.zoomAt(viewportCenter(), 1.2);
+    });
+    this.zoomPctBtn.addEventListener('click', () => {
+      this.engine?.zoomToScale(1, viewportCenter());
+    });
+    this.zoomSliderEl.addEventListener('input', () => {
+      const pct = Number(this.zoomSliderEl.value);
+      if (Number.isFinite(pct) && pct > 0) {
+        this.engine?.zoomToScale(pct / 100, viewportCenter());
+      }
+    });
+    this.zoomLockBtn.addEventListener('click', () => {
+      if (!this.engine) return;
+      this.engine.setZoomLocked(!this.engine.isZoomLocked());
+    });
+    this.zoomFitBtn.addEventListener('click', () => {
+      if (!this.engine) return;
+      this.engine.setZoomLocked(false);
+      this.fitToContent(36);
+    });
+    this.zoomReadBtn.addEventListener('click', () => {
+      this.zoomToReadable({ targetFontSizePx: 16, lockZoom: true });
+    });
+
     shadow.append(
       this.svg,
       this.externalDropZone,
+      this.zoomHudEl,
       this.menuContainer,
       this.inlineEditorEl,
       this.modalBackdrop,
     );
     this.attachDomListeners();
+    this.syncZoomHud();
   }
 
   private buildDefs(): void {
@@ -897,8 +1201,10 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
     this.edgesLayer?.replaceChildren();
     this.overlayLayer?.replaceChildren();
     this.hoveringExternalBorder = false;
+    this.lastReadableScale = null;
     this.engine = null;
     this.updateExternalDropZone();
+    this.syncZoomHud();
   }
 
   disconnectedCallback(): void {
@@ -1009,7 +1315,10 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
   }
 
   private applyViewport(): void {
-    if (!this.engine) return;
+    if (!this.engine) {
+      this.syncZoomHud();
+      return;
+    }
     const vp = this.engine.getViewport();
     this.viewportGroup.setAttribute('transform', `translate(${vp.tx} ${vp.ty}) scale(${vp.scale})`);
     const step = Math.max(8, this.engine.gridSize * 2 * vp.scale);
@@ -1019,6 +1328,42 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
       'patternTransform',
       `translate(${vp.tx % step} ${vp.ty % step})`,
     );
+    this.syncZoomHud();
+  }
+
+  private syncZoomHud(): void {
+    if (!this.zoomHudEl) return;
+    const show = this.showZoomControls && Boolean(this.engine);
+    this.zoomHudEl.hidden = !show;
+    if (!show || !this.engine) return;
+
+    const vp = this.engine.getViewport();
+    const locked = this.engine.isZoomLocked();
+    const minPct = Math.max(5, Math.round(this.engine.minZoom * 100));
+    const maxPct = Math.max(minPct + 10, Math.round(this.engine.maxZoom * 100));
+    const curPct = Math.round(vp.scale * 100);
+
+    this.zoomSliderEl.min = String(minPct);
+    this.zoomSliderEl.max = String(maxPct);
+    this.zoomSliderEl.value = String(Math.min(maxPct, Math.max(minPct, curPct)));
+    this.zoomSliderEl.disabled = locked;
+    this.zoomOutBtn.disabled = locked;
+    this.zoomInBtn.disabled = locked;
+    this.zoomPctBtn.disabled = locked;
+    this.zoomPctBtn.textContent = `${curPct}%`;
+
+    this.zoomLockBtn.innerHTML = locked ? ICON_LOCK_CLOSED : ICON_LOCK_OPEN;
+    this.zoomLockBtn.classList.toggle('active', locked);
+    this.zoomLockBtn.setAttribute('aria-pressed', locked ? 'true' : 'false');
+    this.zoomLockBtn.title = locked
+      ? 'Zoom locked — touchpad scroll pans canvas (click to unlock)'
+      : 'Lock zoom (touchpad scroll pans canvas)';
+
+    const atReadable =
+      locked &&
+      this.lastReadableScale !== null &&
+      Math.abs(vp.scale - this.lastReadableScale) <= 0.03;
+    this.zoomReadBtn.classList.toggle('active', atReadable);
   }
 
   private getOrCreateNodeEntry(nodeId: string): NodeDomEntry {
@@ -2642,6 +2987,10 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
         if (!this.engine) return;
         ev.preventDefault();
         this.hideInlineEditor(false);
+        if (this.engine.isZoomLocked()) {
+          this.engine.panBy(-ev.deltaX, -ev.deltaY);
+          return;
+        }
         const factor = ev.deltaY < 0 ? 1.1 : 1 / 1.1;
         this.engine.zoomAt(this.getScreenPoint(ev), factor);
       },
@@ -2770,19 +3119,25 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
 
       if (ev.key === '+' || ev.key === '=') {
         ev.preventDefault();
-        const vp = this.engine.getViewport();
-        this.engine.setViewport({ scale: vp.scale * 1.15 });
+        if (!this.engine.isZoomLocked()) {
+          const vp = this.engine.getViewport();
+          this.engine.setViewport({ scale: vp.scale * 1.15 });
+        }
         return;
       }
       if (ev.key === '-' || ev.key === '_') {
         ev.preventDefault();
-        const vp = this.engine.getViewport();
-        this.engine.setViewport({ scale: vp.scale / 1.15 });
+        if (!this.engine.isZoomLocked()) {
+          const vp = this.engine.getViewport();
+          this.engine.setViewport({ scale: vp.scale / 1.15 });
+        }
         return;
       }
       if (ev.key === '0' && mod) {
         ev.preventDefault();
-        this.engine.setViewport({ tx: 0, ty: 0, scale: 1 });
+        if (!this.engine.isZoomLocked()) {
+          this.engine.setViewport({ tx: 0, ty: 0, scale: 1 });
+        }
         return;
       }
 

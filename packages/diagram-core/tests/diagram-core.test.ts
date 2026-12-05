@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   DiagramEngine,
+  computeReadableScale,
   SideMask,
   WEBGME_DRAG_MIME,
   directionToAngleAndMask,
@@ -487,5 +488,31 @@ describe('@webgme-viz/diagram-core: DiagramEngine (Viewport, Selection, Align/Di
     engine.clearTransientHighlights();
     expect(engine.getEntityHighlightChannels('/n1')).toEqual(['focus']);
     expect(engine.getEntityHighlightChannels('/n2')).toEqual([]);
+  });
+
+  it('computes legible reading scale and enforces zoomLock against accidental zoom', () => {
+    expect(computeReadableScale([10, 10, 11.5, 9.5, 8])).toBeCloseTo(1.6, 5);
+    expect(computeReadableScale([])).toBeCloseTo(1.6, 5);
+    expect(computeReadableScale([3], { minZoom: 0.2, maxZoom: 4 })).toBe(4);
+    expect(computeReadableScale([200], { minZoom: 0.2, maxZoom: 4 })).toBe(0.2);
+
+    const engine = new DiagramEngine();
+    engine.zoomToScale(1.6, { x: 400, y: 300 });
+    expect(engine.getViewport().scale).toBeCloseTo(1.6, 5);
+
+    engine.setZoomLocked(true);
+    expect(engine.isZoomLocked()).toBe(true);
+    engine.zoomAt({ x: 400, y: 300 }, 0.5);
+    expect(engine.getViewport().scale).toBeCloseTo(1.6, 5);
+    engine.zoomToScale(0.8);
+    expect(engine.getViewport().scale).toBeCloseTo(1.6, 5);
+
+    // Panning and force-zoom still work while locked; fitToBounds respects lock when asked
+    engine.panBy(-30, -45);
+    engine.fitToBounds({ x: 0, y: 0, w: 2000, h: 1500 }, { w: 800, h: 600 }, 36, { respectZoomLock: true });
+    expect(engine.getViewport().scale).toBeCloseTo(1.6, 5);
+
+    engine.zoomToScale(1.0, undefined, { force: true });
+    expect(engine.getViewport().scale).toBe(1.0);
   });
 });

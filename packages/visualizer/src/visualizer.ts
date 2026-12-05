@@ -205,7 +205,11 @@ export class WebGMEVisualizer {
     return true;
   }
 
-  fitToContent(viewportSize: Size = { w: 800, h: 600 }, padding = 40): boolean {
+  fitToContent(
+    viewportSize: Size = { w: 800, h: 600 },
+    padding = 40,
+    options?: { respectZoomLock?: boolean },
+  ): boolean {
     const nodes = this.engine.getNodes();
     if (nodes.length === 0) return false;
     let minX = Infinity;
@@ -222,6 +226,7 @@ export class WebGMEVisualizer {
       { x: minX, y: minY, w: maxX - minX, h: maxY - minY },
       viewportSize,
       padding,
+      options,
     );
     return true;
   }

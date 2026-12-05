@@ -63,6 +63,36 @@ export interface DiagramEngineOptions {
  * Headless, zero-dependency diagram state machine & interaction helper engine.
  * Shared identically across ModelEditor, MetaEditor, and custom WebGME flavors.
  */
+/**
+ * Computes the zoom scale at which a diagram's body text renders at a legible
+ * screen font size (defaulting to `16px` / `12pt`), ignoring tiny micro-badge
+ * labels when larger text sizes exist.
+ */
+export function computeReadableScale(
+  worldFontSizes: readonly number[],
+  options: {
+    targetFontSizePx?: number;
+    defaultWorldFontSize?: number;
+    minZoom?: number;
+    maxZoom?: number;
+  } = {},
+): number {
+  const targetPx = options.targetFontSizePx ?? 16;
+  const minZoom = options.minZoom ?? 0.15;
+  const maxZoom = options.maxZoom ?? 4.0;
+  const positive = worldFontSizes.filter((s) => typeof s === 'number' && Number.isFinite(s) && s > 0);
+  const bodySizes = positive.filter((s) => s >= 8.5);
+  const pool = (bodySizes.length > 0 ? bodySizes : positive).slice().sort((a, b) => a - b);
+  let medianWorldSize = options.defaultWorldFontSize ?? 10;
+  if (pool.length > 0) {
+    const mid = Math.floor(pool.length / 2);
+    medianWorldSize =
+      pool.length % 2 === 1 ? pool[mid]! : (pool[mid - 1]! + pool[mid]!) / 2;
+  }
+  const rawScale = targetPx / Math.max(1, medianWorldSize);
+  return Math.min(maxZoom, Math.max(minZoom, rawScale));
+}
+
 export class DiagramEngine {
   private nodes = new Map<string, SceneNode>();
   private edges = new Map<string, SceneEdge>();
@@ -71,6 +101,7 @@ export class DiagramEngine {
   private highlights = new Map<HighlightChannel, Set<string>>();
   private transientHighlights = new Map<HighlightChannel, Set<string>>();
   private viewport: ViewportState = { tx: 0, ty: 0, scale: 1 };
+  private zoomLocked = false;
   private connectionDraft: ConnectionDraftState | null = null;
   private dropFeedback: ActiveDropFeedback | null = null;
   private tabs: TabDescriptor[] = [];
@@ -193,6 +224,17 @@ export class DiagramEngine {
     return { ...this.viewport };
   }
 
+  isZoomLocked(): boolean {
+    return this.zoomLocked;
+  }
+
+  setZoomLocked(locked: boolean): void {
+    const next = Boolean(locked);
+    if (this.zoomLocked === next) return;
+    this.zoomLocked = next;
+    this.emit('viewportChange', this.getViewport());
+  }
+
   setViewport(next: Partial<ViewportState>): void {
     const scale =
       next.scale !== undefined
@@ -206,12 +248,47 @@ export class DiagramEngine {
     this.emit('viewportChange', this.getViewport());
   }
 
-  zoomAt(screenPt: Point, factor: number): void {
+  zoomAt(screenPt: Point, factor: number, options?: { force?: boolean }): void {
+    if (this.zoomLocked && !options?.force) return;
     const worldBefore = this.screenToWorld(screenPt);
     const nextScale = Math.min(this.maxZoom, Math.max(this.minZoom, this.viewport.scale * factor));
     const tx = screenPt.x - worldBefore.x * nextScale;
     const ty = screenPt.y - worldBefore.y * nextScale;
     this.setViewport({ tx, ty, scale: nextScale });
+  }
+
+  zoomToScale(
+    nextScale: number,
+    screenAnchor?: Point,
+    options?: { force?: boolean },
+  ): ViewportState {
+    if (this.zoomLocked && !options?.force) return this.getViewport();
+    const clamped = Math.min(this.maxZoom, Math.max(this.minZoom, nextScale));
+    if (screenAnchor) {
+      const worldBefore = this.screenToWorld(screenAnchor);
+      this.setViewport({
+        tx: screenAnchor.x - worldBefore.x * clamped,
+        ty: screenAnchor.y - worldBefore.y * clamped,
+        scale: clamped,
+      });
+    } else {
+      this.setViewport({ scale: clamped });
+    }
+    return this.getViewport();
+  }
+
+  centerBoundsAtCurrentScale(bounds: Rect, viewportSize: Size): ViewportState {
+    const vw = Math.max(1, viewportSize.w);
+    const vh = Math.max(1, viewportSize.h);
+    const scale = this.viewport.scale;
+    const cx = bounds.x + bounds.w / 2;
+    const cy = bounds.y + bounds.h / 2;
+    this.setViewport({
+      scale,
+      tx: vw / 2 - cx * scale,
+      ty: vh / 2 - cy * scale,
+    });
+    return this.getViewport();
   }
 
   panBy(dxScreen: number, dyScreen: number): void {
@@ -221,7 +298,15 @@ export class DiagramEngine {
     });
   }
 
-  fitToBounds(bounds: Rect, viewportSize: Size, padding = 40): ViewportState {
+  fitToBounds(
+    bounds: Rect,
+    viewportSize: Size,
+    padding = 40,
+    options?: { respectZoomLock?: boolean },
+  ): ViewportState {
+    if (options?.respectZoomLock && this.zoomLocked) {
+      return this.centerBoundsAtCurrentScale(bounds, viewportSize);
+    }
     const vw = Math.max(1, viewportSize.w);
     const vh = Math.max(1, viewportSize.h);
     const pad = Math.max(0, padding);
