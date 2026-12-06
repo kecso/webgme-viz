@@ -17,6 +17,13 @@ import type {
 export interface ElkLayoutOptions {
   /** Override default ELK algorithm (defaults to `'layered'`). */
   algorithm?: string;
+  /**
+   * Compound container layout mode:
+   * - `'separate'` (default): lays out each compound container independently (`SEPARATE_CHILDREN`)
+   *   and lifts cross-boundary edges to LCA containers so expanding/collapsing preserves outer node ordering.
+   * - `'include'`: passes `'INCLUDE_CHILDREN'` globally across all nested graphs.
+   */
+  hierarchyHandling?: 'separate' | 'include';
   /** Additional raw ELK layout options merged onto the root graph. */
   elkOptions?: Record<string, string>;
 }
@@ -72,10 +79,12 @@ export class ElkLayoutEngine implements ILayoutEngine {
 
   private elk: ElkInstance | null = null;
   private readonly algorithm: string;
+  private readonly hierarchyHandling: 'separate' | 'include';
   private readonly extraElkOptions: Record<string, string>;
 
   constructor(options: ElkLayoutOptions = {}) {
     this.algorithm = options.algorithm ?? 'layered';
+    this.hierarchyHandling = options.hierarchyHandling ?? 'separate';
     this.extraElkOptions = options.elkOptions ?? {};
   }
 
@@ -166,10 +175,12 @@ export class ElkLayoutEngine implements ILayoutEngine {
 
       const edgesByContainer = new Map<string, ElkExtendedEdge[]>();
       const rootEdges: ElkExtendedEdge[] = [];
-      const strictAncestors = (nodeId: string): string[] => {
-        const list: string[] = [];
+      const ancestorChain = (nodeId: string): string[] => {
+        const list = [nodeId];
+        const seen = new Set<string>([nodeId]);
         let cur = effectiveParent.get(nodeId);
-        while (cur) {
+        while (cur && !seen.has(cur)) {
+          seen.add(cur);
           list.push(cur);
           cur = effectiveParent.get(cur);
         }
@@ -181,23 +192,57 @@ export class ElkLayoutEngine implements ILayoutEngine {
         if (!flowNodeIds.has(e.srcNodeId) || !flowNodeIds.has(e.dstNodeId)) continue;
         const srcPorts = nodePortIds.get(e.srcNodeId);
         const dstPorts = nodePortIds.get(e.dstNodeId);
+        const srcChain = ancestorChain(e.srcNodeId);
+        const dstChain = ancestorChain(e.dstNodeId);
+
+        if (this.hierarchyHandling === 'include') {
+          const srcRef =
+            e.srcPortId && srcPorts?.has(e.srcPortId)
+              ? portKey(e.srcNodeId, e.srcPortId)
+              : e.srcNodeId;
+          const dstRef =
+            e.dstPortId && dstPorts?.has(e.dstPortId)
+              ? portKey(e.dstNodeId, e.dstPortId)
+              : e.dstNodeId;
+          const elkEdge: ElkExtendedEdge = {
+            id: e.id,
+            sources: [srcRef],
+            targets: [dstRef],
+          };
+          const dstAncSet = new Set(dstChain.slice(1));
+          const lca = srcChain.slice(1).find((a) => dstAncSet.has(a));
+          if (lca) {
+            const list = edgesByContainer.get(lca) ?? [];
+            list.push(elkEdge);
+            edgesByContainer.set(lca, list);
+          } else {
+            rootEdges.push(elkEdge);
+          }
+          continue;
+        }
+
+        // Default `'separate'` hierarchy handling: skip parent-descendant edges and lift
+        // cross-boundary edges to LCA children so inner expansion preserves outer topology.
+        if (e.srcNodeId !== e.dstNodeId && (srcChain.includes(e.dstNodeId) || dstChain.includes(e.srcNodeId))) {
+          continue;
+        }
+        const dstAncSet = new Set(dstChain.slice(1));
+        const lca = srcChain.slice(1).find((a) => dstAncSet.has(a));
+        const liftedSrcNode = lca ? srcChain[srcChain.indexOf(lca) - 1]! : srcChain[srcChain.length - 1]!;
+        const liftedDstNode = lca ? dstChain[dstChain.indexOf(lca) - 1]! : dstChain[dstChain.length - 1]!;
         const srcRef =
-          e.srcPortId && srcPorts?.has(e.srcPortId)
+          liftedSrcNode === e.srcNodeId && e.srcPortId && srcPorts?.has(e.srcPortId)
             ? portKey(e.srcNodeId, e.srcPortId)
-            : e.srcNodeId;
+            : liftedSrcNode;
         const dstRef =
-          e.dstPortId && dstPorts?.has(e.dstPortId)
+          liftedDstNode === e.dstNodeId && e.dstPortId && dstPorts?.has(e.dstPortId)
             ? portKey(e.dstNodeId, e.dstPortId)
-            : e.dstNodeId;
+            : liftedDstNode;
         const elkEdge: ElkExtendedEdge = {
           id: e.id,
           sources: [srcRef],
           targets: [dstRef],
         };
-
-        const srcAnc = strictAncestors(e.srcNodeId);
-        const dstAncSet = new Set(strictAncestors(e.dstNodeId));
-        const lca = srcAnc.find((a) => dstAncSet.has(a) && a !== e.srcNodeId && a !== e.dstNodeId);
         if (lca) {
           const list = edgesByContainer.get(lca) ?? [];
           list.push(elkEdge);
@@ -241,7 +286,10 @@ export class ElkLayoutEngine implements ILayoutEngine {
           nodeOpts['org.eclipse.elk.layered.spacing.nodeNodeBetweenLayers'] = String(
             Math.max(40, Math.round(layerSpacing * 0.75)),
           );
-          if (n.containerDirection) {
+          if (this.hierarchyHandling === 'separate') {
+            nodeOpts['org.eclipse.elk.layered.considerModelOrder.strategy'] = 'NODES_AND_EDGES';
+            nodeOpts['org.eclipse.elk.direction'] = DIRECTION_MAP[n.containerDirection ?? options?.direction ?? 'LR'];
+          } else if (n.containerDirection) {
             nodeOpts['org.eclipse.elk.direction'] = DIRECTION_MAP[n.containerDirection];
           }
         }
@@ -274,7 +322,12 @@ export class ElkLayoutEngine implements ILayoutEngine {
         'org.eclipse.elk.layered.spacing.edgeEdgeBetweenLayers': String(edgeEdgeSpacing),
         'org.eclipse.elk.padding': `[top=${pad},left=${pad},bottom=${pad},right=${pad}]`,
         'org.eclipse.elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
-        ...(hasCompound ? { 'org.eclipse.elk.hierarchyHandling': 'INCLUDE_CHILDREN' } : {}),
+        ...(hasCompound
+          ? {
+              'org.eclipse.elk.hierarchyHandling':
+                this.hierarchyHandling === 'include' ? 'INCLUDE_CHILDREN' : 'SEPARATE_CHILDREN',
+            }
+          : {}),
         ...(hasPartition ? { 'org.eclipse.elk.partitioning.activate': 'true' } : {}),
         ...this.extraElkOptions,
       };

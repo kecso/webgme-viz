@@ -401,7 +401,7 @@ describe('ElkLayoutEngine', () => {
     expect(outerPos.y + outerSz.h).toBeLessThanOrEqual(framePos.y + frameSz.h);
   });
 
-  it('lays out sibling compound containers with cross-boundary edges without overlap', async () => {
+  it('lays out sibling compound containers separately by default and preserves outer node order across expand/collapse', async () => {
     const engine = new ElkLayoutEngine();
     const nodes: SceneNode[] = [
       makeNode('c1', {
@@ -434,18 +434,52 @@ describe('ElkLayoutEngine', () => {
     const p2 = resLR.positions['c2']!;
     const s2 = resLR.sizes!['c2']!;
 
-    // Under INCLUDE_CHILDREN with root direction 'LR', inner flow c1_a -> c1_b flows left-to-right
-    expect(resLR.positions['c1_a']!.x).toBeLessThan(resLR.positions['c1_b']!.x);
-    expect(resLR.positions['c1_b']!.x).toBeLessThan(resLR.positions['c2_a']!.x);
-    // Sibling containers do not overlap each other
+    // Default 'separate' mode respects c1's containerDirection: 'TB' while c1 -> c2 flows LR
+    expect(resLR.positions['c1_a']!.y).toBeLessThan(resLR.positions['c1_b']!.y);
+    expect(p1.x).toBeLessThan(p2.x);
     const disjointX = p1.x + s1.w <= p2.x || p2.x + s2.w <= p1.x;
     const disjointY = p1.y + s1.h <= p2.y || p2.y + s2.h <= p1.y;
     expect(disjointX || disjointY).toBe(true);
 
-    // Under root direction 'TB', hierarchy flows top-to-bottom cleanly
-    const snapTB = packLayoutSnapshot(10, nodes, edges, { direction: 'TB' });
-    const resTB = await engine.layout(snapTB);
-    expect(resTB.positions['c1_a']!.y).toBeLessThan(resTB.positions['c1_b']!.y);
-    expect(resTB.positions['c1_b']!.y).toBeLessThan(resTB.positions['c2_a']!.y);
+    // Explicit hierarchyHandling: 'include' flattens compound directions into root LR flow
+    const includeEngine = new ElkLayoutEngine({ hierarchyHandling: 'include' });
+    const resInclude = await includeEngine.layout(snapLR);
+    expect(resInclude.positions['c1_a']!.x).toBeLessThan(resInclude.positions['c1_b']!.x);
+
+    // Mental-map stability: expanding a compound state keeps outer node relative order invariant
+    const collapsedNodes: SceneNode[] = [
+      makeNode('s0', { w: 120, h: 60 }),
+      makeNode('s1', { w: 160, h: 80 }),
+      makeNode('s2', { w: 120, h: 60 }),
+      makeNode('fault', { w: 120, h: 60 }),
+    ];
+    const collapsedEdges: SceneEdge[] = [
+      { id: 'o0', kind: 't', src: { nodeId: 's0' }, dst: { nodeId: 's1' } },
+      { id: 'o1', kind: 't', src: { nodeId: 's1' }, dst: { nodeId: 's2' } },
+      { id: 'o2', kind: 't', src: { nodeId: 's1' }, dst: { nodeId: 'fault' } },
+      { id: 'o3', kind: 't', src: { nodeId: 'fault' }, dst: { nodeId: 's2' } },
+    ];
+    const expandedNodes: SceneNode[] = [
+      makeNode('s0', { w: 120, h: 60 }),
+      makeNode('s1', { w: 160, h: 80, isContainer: true, containerHeaderHeight: 36 }),
+      makeNode('s1_a', { parentId: 's1', w: 100, h: 48 }),
+      makeNode('s1_b', { parentId: 's1', w: 100, h: 48 }),
+      makeNode('s2', { w: 120, h: 60 }),
+      makeNode('fault', { w: 120, h: 60 }),
+    ];
+    const expandedEdges: SceneEdge[] = [
+      { id: 'o0', kind: 't', src: { nodeId: 's0' }, dst: { nodeId: 's1' } },
+      { id: 'i1', kind: 't', src: { nodeId: 's1_a' }, dst: { nodeId: 's1_b' } },
+      { id: 'o1', kind: 't', src: { nodeId: 's1_b' }, dst: { nodeId: 's2' } },
+      { id: 'o2', kind: 't', src: { nodeId: 's1_b' }, dst: { nodeId: 'fault' } },
+      { id: 'o3', kind: 't', src: { nodeId: 'fault' }, dst: { nodeId: 's2' } },
+    ];
+    const resCollapsed = await engine.layout(packLayoutSnapshot(11, collapsedNodes, collapsedEdges, { direction: 'LR' }));
+    const resExpanded = await engine.layout(packLayoutSnapshot(12, expandedNodes, expandedEdges, { direction: 'LR' }));
+    expect(resExpanded.positions['s0']!.x).toBeLessThan(resExpanded.positions['s1']!.x);
+    expect(resExpanded.positions['s1']!.x).toBeLessThan(resExpanded.positions['s2']!.x);
+    expect(
+      Math.sign(resCollapsed.positions['fault']!.y - resCollapsed.positions['s1']!.y),
+    ).toBe(Math.sign(resExpanded.positions['fault']!.y - resExpanded.positions['s1']!.y));
   });
 });

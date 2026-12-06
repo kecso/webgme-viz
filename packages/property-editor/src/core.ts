@@ -155,6 +155,8 @@ export interface PropertySetEntry {
 export interface PropertyItem {
   readonly key: string;
   readonly name: string;
+  /** Optional UI display label (e.g., mapped via `pointerLabels`); mutations always use `name`. */
+  readonly label?: string;
   readonly group: PropertyGroup;
   readonly subGroup?: string;
   readonly value: unknown;
@@ -368,7 +370,12 @@ export function inspectNodeProperties(
   const hiddenPointerPrefixes = showHiddenInternals ? [] : (options.hiddenPointerPrefixes ?? []);
   const hiddenSetPrefixes = showHiddenInternals ? [] : (options.hiddenSetPrefixes ?? []);
   const activeGroups = new Set<PropertyGroup>(resolveEffectivePropertyGroups(options));
-  const hiddenKeys = new Set(options.hiddenKeys ?? []);
+  const hiddenKeys = new Set([
+    ...(options.hiddenKeys ?? []),
+    ...(showHiddenInternals ? [] : (options.internalKeys ?? [])),
+  ]);
+  const visiblePointers = new Set(options.visiblePointers ?? []);
+  const pointerLabels = showHiddenInternals ? {} : (options.pointerLabels ?? {});
   const hiddenSubGroups = new Set(options.hiddenSubGroups ?? []);
   const readOnlyKeys = new Set(options.readOnlyKeys ?? []);
   const nodes: GmeNodeLike[] = [];
@@ -493,27 +500,56 @@ export function inspectNodeProperties(
   // 2. Pointers (intersection across selected nodes)
   if (activeGroups.has('pointers')) {
     const ptrSets = nodes.map((n) => getPointerNamesForNode(n));
-    const firstPtrs = Array.from(ptrSets[0] ?? []).sort((a, b) =>
-      a === 'base' ? -1 : b === 'base' ? 1 : a.localeCompare(b),
+    const resolvePtrLabel = (ptrName: string): string | undefined => {
+      if (showHiddenInternals) return undefined;
+      const custom = nodes[0]
+        ? options.formatPointerLabel?.({ name: ptrName, node: singleNode ?? nodes[0], client })
+        : undefined;
+      return custom || pointerLabels[ptrName];
+    };
+    const ptrLabelByName = new Map<string, string | undefined>();
+    const allPtrCandidates = Array.from(ptrSets[0] ?? []);
+    for (const p of allPtrCandidates) {
+      ptrLabelByName.set(p, resolvePtrLabel(p));
+    }
+    const firstPtrs = allPtrCandidates.sort((a, b) =>
+      a === 'base'
+        ? -1
+        : b === 'base'
+          ? 1
+          : (ptrLabelByName.get(a) ?? a).localeCompare(ptrLabelByName.get(b) ?? b),
     );
     const commonPtrs = firstPtrs.filter((p) => ptrSets.every((s) => s.has(p)));
 
     for (const ptrName of commonPtrs) {
       if (isKeyListed(hiddenKeys, 'pointers', ptrName)) continue;
-      if (matchesAnyPrefix(ptrName, hiddenPointerPrefixes)) continue;
+      if (!visiblePointers.has(ptrName) && matchesAnyPrefix(ptrName, hiddenPointerPrefixes)) continue;
       const targets = nodes.map(
         (n) => n.getPointerId?.(ptrName) ?? (ptrName === 'base' ? (n.getBaseId?.() ?? null) : null),
       );
       const isCommon = targets.every((t) => t === targets[0]);
       const targetId = isCommon ? targets[0] : undefined;
       const targetNode = typeof targetId === 'string' ? client.getNode(targetId) : null;
-      const targetName = targetNode ? String(targetNode.getAttribute('name') ?? targetId) : undefined;
+      const formattedTarget =
+        !showHiddenInternals && typeof targetId === 'string'
+          ? options.formatPointerTarget?.({
+              pointerName: ptrName,
+              targetId,
+              targetNode,
+              sourceNodes: nodes,
+              client,
+            })
+          : undefined;
+      const rawTargetName = targetNode ? String(targetNode.getAttribute('name') ?? '') : '';
+      const targetName = formattedTarget || rawTargetName || (typeof targetId === 'string' && !targetNode ? undefined : undefined);
       const anyOwn = nodes.some((n) => isOwnPointer(n, ptrName));
       const diff = diffActive && singleNode ? toPropertyDiffMeta(singleNode.getPointerDiff?.(ptrName)) : undefined;
+      const mappedLabel = ptrLabelByName.get(ptrName);
 
       groups.pointers.push({
         key: `pointers.${ptrName}`,
         name: ptrName,
+        ...(mappedLabel ? { label: mappedLabel } : {}),
         group: 'pointers',
         value: targetId ?? null,
         valueType: 'pointer',

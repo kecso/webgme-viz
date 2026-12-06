@@ -808,6 +808,11 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
         ...(this._config.hiddenKeys ?? []),
         ...(this.popupConfigOverride?.hiddenKeys ?? []),
       ],
+      internalKeys: [
+        ...(flavorCfg.internalKeys ?? []),
+        ...(this._config.internalKeys ?? []),
+        ...(this.popupConfigOverride?.internalKeys ?? []),
+      ],
       readOnlyKeys: [
         ...(flavorCfg.readOnlyKeys ?? []),
         ...(this._config.readOnlyKeys ?? []),
@@ -823,6 +828,28 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
         ...(this._config.hiddenPointerPrefixes ?? []),
         ...(this.popupConfigOverride?.hiddenPointerPrefixes ?? []),
       ],
+      visiblePointers: [
+        ...(flavorCfg.visiblePointers ?? []),
+        ...(this._config.visiblePointers ?? []),
+        ...(this.popupConfigOverride?.visiblePointers ?? []),
+      ],
+      pointerLabels: {
+        ...(flavorCfg.pointerLabels ?? {}),
+        ...(this._config.pointerLabels ?? {}),
+        ...(this.popupConfigOverride?.pointerLabels ?? {}),
+      },
+      formatPointerLabel:
+        this.popupConfigOverride?.formatPointerLabel ??
+        this._config.formatPointerLabel ??
+        flavorCfg.formatPointerLabel,
+      formatPointerTarget:
+        this.popupConfigOverride?.formatPointerTarget ??
+        this._config.formatPointerTarget ??
+        flavorCfg.formatPointerTarget,
+      hidePointerTargetPath:
+        this.popupConfigOverride?.hidePointerTargetPath ??
+        this._config.hidePointerTargetPath ??
+        flavorCfg.hidePointerTargetPath,
       hiddenSetPrefixes: [
         ...(flavorCfg.hiddenSetPrefixes ?? []),
         ...(this._config.hiddenSetPrefixes ?? []),
@@ -1185,7 +1212,7 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
     try {
       result = await this.pointerPickerEl.openPicker({
         flavor: POINTER_TARGET_FLAVOR_ID,
-        title: `Select target for '${item.name}'`,
+        title: `Select target for '${item.label ?? item.name}'`,
         initialSelectedId: currentTargetId,
         allowClear: true,
         confirmLabel: 'Set Pointer',
@@ -1319,7 +1346,7 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
     const keyEl = document.createElement('div');
     keyEl.className = item.isInherited ? 'pe-key inherited' : 'pe-key';
     if (item.desc) keyEl.title = item.desc;
-    keyEl.textContent = item.name;
+    keyEl.textContent = item.label ?? item.name;
     if (item.multiline && item.multilineType) {
       const badge = document.createElement('span');
       badge.className = 'pe-lang-badge';
@@ -1387,12 +1414,17 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
       ptrRow.className = 'pe-ptr-row';
       const label = document.createElement('span');
       label.className = 'pe-ptr-target';
+      const hidePath = Boolean(effectiveCfg.hidePointerTargetPath) && !effectiveCfg.showHiddenInternals;
       if (mixed) {
         label.textContent = '<multiple targets>';
         label.style.color = '#f89406';
       } else if (typeof item.value === 'string' && item.value) {
-        label.textContent = item.targetName ? `${item.targetName} (${item.value})` : item.value;
-        label.title = item.value;
+        label.textContent = item.targetName
+          ? hidePath
+            ? item.targetName
+            : `${item.targetName} (${item.value})`
+          : item.value;
+        label.title = hidePath ? (item.targetName ?? item.value) : item.value;
       } else {
         label.textContent = '(null)';
         label.style.color = '#94a3b8';
@@ -1400,6 +1432,7 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
       ptrRow.appendChild(label);
 
       const pickerEnabled = effectiveCfg.pointerPicker?.enabled !== false;
+      const dispName = item.label ?? item.name;
       if (!item.readOnly && (pickerEnabled || Boolean(item.value))) {
         const ptrActions = document.createElement('div');
         ptrActions.className = 'pe-ptr-actions';
@@ -1407,7 +1440,7 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
           const pickBtn = document.createElement('button');
           pickBtn.type = 'button';
           pickBtn.className = 'pe-ptr-pick';
-          pickBtn.title = `Select target node for pointer '${item.name}'`;
+          pickBtn.title = `Select target node for pointer '${dispName}'`;
           pickBtn.textContent = 'Select...';
           pickBtn.addEventListener('click', () => {
             void this.openPointerPicker(item, nodeIds, effectiveCfg);
@@ -1418,7 +1451,7 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
           const clearBtn = document.createElement('button');
           clearBtn.type = 'button';
           clearBtn.className = 'pe-ptr-clear';
-          clearBtn.title = `Clear pointer '${item.name}'`;
+          clearBtn.title = `Clear pointer '${dispName}'`;
           clearBtn.textContent = '×';
           clearBtn.addEventListener('click', () => this.commitChange(item, nodeIds, null));
           ptrActions.appendChild(clearBtn);

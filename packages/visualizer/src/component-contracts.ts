@@ -64,10 +64,32 @@ export interface PropertyEditorConfig {
   readonly hiddenSubGroups?: readonly string[];
   /** Blacklist specific property names or qualified `group.name` keys (e.g. `'DisplayFormat'`, `'preferences.boxDecoration'`) */
   readonly hiddenKeys?: readonly string[];
+  /** Property/pointer keys (e.g. `'pointers.base'`, `'attributes.srcPath'`) hidden unless `showHiddenInternals` is `true`. */
+  readonly internalKeys?: readonly string[];
   /** Force specific property names or qualified `group.name` keys read-only */
   readonly readOnlyKeys?: readonly string[];
   /** Hide pointers whose name starts with any of these prefixes (e.g. `['t-']`) unless `showHiddenInternals` is true. */
   readonly hiddenPointerPrefixes?: readonly string[];
+  /** Pointer names explicitly exempted from `hiddenPointerPrefixes` (so domain pointers remain visible). */
+  readonly visiblePointers?: readonly string[];
+  /** Optional display label overrides per pointer name when `showHiddenInternals` is false (e.g. `{ 't-src': 'source' }`). */
+  readonly pointerLabels?: Readonly<Record<string, string>>;
+  /** Optional context-aware pointer label resolver when `showHiddenInternals` is false (e.g. by meta type). */
+  readonly formatPointerLabel?: (info: {
+    readonly name: string;
+    readonly node: GmeNodeLike;
+    readonly client: GmeClientLike;
+  }) => string | undefined;
+  /** Optional display formatter for pointer target names when `showHiddenInternals` is false (e.g. qualified SysML names). */
+  readonly formatPointerTarget?: (info: {
+    readonly pointerName: string;
+    readonly targetId: string;
+    readonly targetNode: GmeNodeLike | null;
+    readonly sourceNodes: readonly GmeNodeLike[];
+    readonly client: GmeClientLike;
+  }) => string | undefined;
+  /** When `true` and `showHiddenInternals` is false, omit raw `(<path>)` suffixes on named pointer targets. */
+  readonly hidePointerTargetPath?: boolean;
   /** Hide sets whose name starts with any of these prefixes (e.g. `['t-']`) unless `showHiddenInternals` is true. */
   readonly hiddenSetPrefixes?: readonly string[];
   /** Raw-debug override revealing pointers/sets otherwise matched by prefix filters (default `false`). */

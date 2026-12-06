@@ -713,6 +713,79 @@ describe('@webgme-viz/visualizer: Property Editor Core (Attributes, Pointers, Me
     expect(rawRes.sets?.map((s) => s.name)).toEqual(['pins', 't-redefines', 't-subsets']);
   });
 
+  it('supports internalKeys, visiblePointers exemptions, and pointerLabels', () => {
+    const client = new MockPropClient();
+    client.put({
+      id: '/s1',
+      attrs: { name: 'S1' },
+      registry: {},
+    });
+    client.put({
+      id: '/s2',
+      attrs: { name: 'S2' },
+      registry: {},
+    });
+    client.put({
+      id: '/tr',
+      attrs: { name: 'Go', srcPath: 'S1', dstPath: 'S2', triggerExpr: 'Go' },
+      ownAttrs: { name: 'Go', srcPath: 'S1', dstPath: 'S2', triggerExpr: 'Go' },
+      registry: {},
+      pointers: { base: '/meta/TransitionUsage', 't-src': '/s1', 't-dst': '/s2', 't-internal': '/s1' },
+    });
+
+    const cfg = {
+      internalKeys: ['pointers.base', 'attributes.srcPath', 'attributes.dstPath'],
+      hiddenPointerPrefixes: ['t-'],
+      visiblePointers: ['t-src', 't-dst'],
+      pointerLabels: { 't-src': 'src', 't-dst': 'dst' },
+    };
+
+    const userInsp = inspectNodeProperties(client, ['/tr'], cfg);
+    expect(userInsp.groups.attributes.map((a) => a.name)).toEqual(['name', 'triggerExpr']);
+    expect(userInsp.groups.pointers.map((p) => [p.name, p.label, p.targetName])).toEqual([
+      ['t-dst', 'dst', 'S2'],
+      ['t-src', 'src', 'S1'],
+    ]);
+
+    const rawInsp = inspectNodeProperties(client, ['/tr'], { ...cfg, showHiddenInternals: true });
+    expect(rawInsp.groups.attributes.map((a) => a.name)).toEqual(['name', 'dstPath', 'srcPath', 'triggerExpr']);
+    expect(rawInsp.groups.pointers.map((p) => [p.name, p.label])).toEqual([
+      ['base', undefined],
+      ['t-dst', undefined],
+      ['t-internal', undefined],
+      ['t-src', undefined],
+    ]);
+
+    // Context-aware formatPointerLabel + formatPointerTarget (with qualified names) + hidePointerTargetPath
+    client.put({ id: '/unnamed', attrs: {}, registry: {} });
+    client.put({
+      id: '/tr2',
+      attrs: { name: 'Go2' },
+      registry: {},
+      pointers: { base: '/meta/TransitionUsage', 't-src': '/s1', 't-dst': '/unnamed', 't-other': '/unloaded' },
+    });
+    const qualCfg = {
+      ...cfg,
+      visiblePointers: ['t-src', 't-dst', 't-other'],
+      hidePointerTargetPath: true,
+      formatPointerLabel: ({ name }: { name: string }) =>
+        name === 't-src' ? 'source' : name === 't-dst' ? 'target' : undefined,
+      formatPointerTarget: ({ targetId, targetNode }: { targetId: string; targetNode: GmeNodeLike | null }) =>
+        targetNode?.getAttribute('name') ? `Pkg::${String(targetNode.getAttribute('name'))}` : undefined,
+    };
+    const qualInsp = inspectNodeProperties(client, ['/tr2'], qualCfg);
+    expect(qualInsp.groups.pointers.map((p) => [p.name, p.label, p.targetName, p.value])).toEqual([
+      ['t-src', 'source', 'Pkg::S1', '/s1'],
+      ['t-other', undefined, undefined, '/unloaded'],
+      ['t-dst', 'target', undefined, '/unnamed'],
+    ]);
+
+    // Show raw target labels and WebGME pointer names again when showHiddenInternals: true
+    const rawQual = inspectNodeProperties(client, ['/tr2'], { ...qualCfg, showHiddenInternals: true });
+    expect(rawQual.groups.pointers.find((p) => p.name === 't-src')?.label).toBeUndefined();
+    expect(rawQual.groups.pointers.find((p) => p.name === 't-src')?.targetName).toBe('S1');
+  });
+
   it('registers toolbar button only while client/visualizer is attached via bindToolbarRegistry', async () => {
     const { GmePropertyEditorElement } = await import('../src/element.js');
     const regCalls: Array<{ op: string; sourceId: string; ids?: string[] }> = [];
