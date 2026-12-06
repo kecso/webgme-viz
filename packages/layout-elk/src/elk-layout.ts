@@ -19,9 +19,10 @@ export interface ElkLayoutOptions {
   algorithm?: string;
   /**
    * Compound container layout mode:
-   * - `'separate'` (default): lays out each compound container independently (`SEPARATE_CHILDREN`)
-   *   and lifts cross-boundary edges to LCA containers so expanding/collapsing preserves outer node ordering.
-   * - `'include'`: passes `'INCLUDE_CHILDREN'` globally across all nested graphs.
+   * - `'include'` (default): passes `'INCLUDE_CHILDREN'` globally across all nested graphs
+   *   so ELK aligns cross-boundary transitions cleanly with external nodes.
+   * - `'separate'`: lays out each compound container independently (`SEPARATE_CHILDREN`)
+   *   and lifts cross-boundary edges to LCA containers (preserves outer order, opt-in).
    */
   hierarchyHandling?: 'separate' | 'include';
   /** Additional raw ELK layout options merged onto the root graph. */
@@ -84,7 +85,7 @@ export class ElkLayoutEngine implements ILayoutEngine {
 
   constructor(options: ElkLayoutOptions = {}) {
     this.algorithm = options.algorithm ?? 'layered';
-    this.hierarchyHandling = options.hierarchyHandling ?? 'separate';
+    this.hierarchyHandling = options.hierarchyHandling ?? 'include';
     this.extraElkOptions = options.elkOptions ?? {};
   }
 
@@ -221,7 +222,7 @@ export class ElkLayoutEngine implements ILayoutEngine {
           continue;
         }
 
-        // Default `'separate'` hierarchy handling: skip parent-descendant edges and lift
+        // Opt-in `'separate'` hierarchy handling: skip parent-descendant edges and lift
         // cross-boundary edges to LCA children so inner expansion preserves outer topology.
         if (e.srcNodeId !== e.dstNodeId && (srcChain.includes(e.dstNodeId) || dstChain.includes(e.srcNodeId))) {
           continue;

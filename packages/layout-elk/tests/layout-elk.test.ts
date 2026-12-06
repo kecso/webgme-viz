@@ -401,7 +401,7 @@ describe('ElkLayoutEngine', () => {
     expect(outerPos.y + outerSz.h).toBeLessThanOrEqual(framePos.y + frameSz.h);
   });
 
-  it('lays out sibling compound containers separately by default and preserves outer node order across expand/collapse', async () => {
+  it('lays out sibling compound containers with INCLUDE_CHILDREN by default and supports opt-in SEPARATE_CHILDREN', async () => {
     const engine = new ElkLayoutEngine();
     const nodes: SceneNode[] = [
       makeNode('c1', {
@@ -427,6 +427,7 @@ describe('ElkLayoutEngine', () => {
       { id: 'e2', kind: 't', src: { nodeId: 'c1_b' }, dst: { nodeId: 'c2_a' } },
     ];
 
+    // Default 'include' aligns cross-boundary flow globally under root direction ('LR' / 'TB')
     const snapLR = packLayoutSnapshot(9, nodes, edges, { direction: 'LR' });
     const resLR = await engine.layout(snapLR);
     const p1 = resLR.positions['c1']!;
@@ -434,19 +435,23 @@ describe('ElkLayoutEngine', () => {
     const p2 = resLR.positions['c2']!;
     const s2 = resLR.sizes!['c2']!;
 
-    // Default 'separate' mode respects c1's containerDirection: 'TB' while c1 -> c2 flows LR
-    expect(resLR.positions['c1_a']!.y).toBeLessThan(resLR.positions['c1_b']!.y);
-    expect(p1.x).toBeLessThan(p2.x);
+    expect(resLR.positions['c1_a']!.x).toBeLessThan(resLR.positions['c1_b']!.x);
+    expect(resLR.positions['c1_b']!.x).toBeLessThan(resLR.positions['c2_a']!.x);
     const disjointX = p1.x + s1.w <= p2.x || p2.x + s2.w <= p1.x;
     const disjointY = p1.y + s1.h <= p2.y || p2.y + s2.h <= p1.y;
     expect(disjointX || disjointY).toBe(true);
 
-    // Explicit hierarchyHandling: 'include' flattens compound directions into root LR flow
-    const includeEngine = new ElkLayoutEngine({ hierarchyHandling: 'include' });
-    const resInclude = await includeEngine.layout(snapLR);
-    expect(resInclude.positions['c1_a']!.x).toBeLessThan(resInclude.positions['c1_b']!.x);
+    const snapTB = packLayoutSnapshot(10, nodes, edges, { direction: 'TB' });
+    const resTB = await engine.layout(snapTB);
+    expect(resTB.positions['c1_a']!.y).toBeLessThan(resTB.positions['c1_b']!.y);
+    expect(resTB.positions['c1_b']!.y).toBeLessThan(resTB.positions['c2_a']!.y);
 
-    // Mental-map stability: expanding a compound state keeps outer node relative order invariant
+    // Opt-in hierarchyHandling: 'separate' honors per-container direction and keeps outer order
+    const separateEngine = new ElkLayoutEngine({ hierarchyHandling: 'separate' });
+    const resSep = await separateEngine.layout(snapLR);
+    expect(resSep.positions['c1_a']!.y).toBeLessThan(resSep.positions['c1_b']!.y);
+    expect(resSep.positions['c1']!.x).toBeLessThan(resSep.positions['c2']!.x);
+
     const collapsedNodes: SceneNode[] = [
       makeNode('s0', { w: 120, h: 60 }),
       makeNode('s1', { w: 160, h: 80 }),
@@ -474,8 +479,8 @@ describe('ElkLayoutEngine', () => {
       { id: 'o2', kind: 't', src: { nodeId: 's1_b' }, dst: { nodeId: 'fault' } },
       { id: 'o3', kind: 't', src: { nodeId: 'fault' }, dst: { nodeId: 's2' } },
     ];
-    const resCollapsed = await engine.layout(packLayoutSnapshot(11, collapsedNodes, collapsedEdges, { direction: 'LR' }));
-    const resExpanded = await engine.layout(packLayoutSnapshot(12, expandedNodes, expandedEdges, { direction: 'LR' }));
+    const resCollapsed = await separateEngine.layout(packLayoutSnapshot(11, collapsedNodes, collapsedEdges, { direction: 'LR' }));
+    const resExpanded = await separateEngine.layout(packLayoutSnapshot(12, expandedNodes, expandedEdges, { direction: 'LR' }));
     expect(resExpanded.positions['s0']!.x).toBeLessThan(resExpanded.positions['s1']!.x);
     expect(resExpanded.positions['s1']!.x).toBeLessThan(resExpanded.positions['s2']!.x);
     expect(
