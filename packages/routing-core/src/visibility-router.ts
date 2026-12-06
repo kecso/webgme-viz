@@ -138,6 +138,36 @@ function inferUnitDir(from: Point, to: Point): Point | null {
   return { x: 0, y: dy > 0 ? 1 : -1 };
 }
 
+function isOnFrameBorder(pt: Point, fb: RoutingSnapshot['frameBounds']): boolean {
+  if (!fb) return false;
+  return (
+    Math.abs(pt.x - fb.x) <= 1.5 ||
+    Math.abs(pt.x - (fb.x + fb.w)) <= 1.5 ||
+    Math.abs(pt.y - fb.y) <= 1.5 ||
+    Math.abs(pt.y - (fb.y + fb.h)) <= 1.5
+  );
+}
+
+function routeClearsFrameBounds(
+  pts: readonly Point[],
+  fb: RoutingSnapshot['frameBounds'],
+  borderMargin: number,
+): boolean {
+  if (!fb || borderMargin <= 0 || pts.length <= 2) return true;
+  const x1 = fb.x + borderMargin;
+  const x2 = fb.x + fb.w - borderMargin;
+  const y1 = fb.y + borderMargin;
+  const y2 = fb.y + fb.h - borderMargin;
+  if (x1 >= x2 || y1 >= y2) return true;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const p = pts[i]!;
+    if (p.x < x1 - 0.5 || p.x > x2 + 0.5 || p.y < y1 - 0.5 || p.y > y2 + 0.5) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * Verifies that a route leaves `pts[0]` strictly along `srcDir` and enters
  * `pts[n-1]` strictly along `-dstDir` with at least `minStub` outward length
@@ -563,7 +593,7 @@ export class OrthogonalVisibilityRouter implements IRouteEngine {
       };
     }
 
-    const routes = this.routeAll(obstacles, edges);
+    const routes = this.routeAll(obstacles, edges, snapshot.frameBounds);
 
     const edgeIndex: number[] = [];
     const points: number[] = [];
@@ -636,8 +666,25 @@ export class OrthogonalVisibilityRouter implements IRouteEngine {
     return out;
   }
 
-  private routeAll(obstacles: ObstacleBox[], edges: TargetEdge[]): Point[][] {
+  private routeAll(
+    obstacles: ObstacleBox[],
+    edges: TargetEdge[],
+    frameBounds?: RoutingSnapshot['frameBounds'],
+  ): Point[][] {
     const padDefault = this.padding;
+    const effBorderMargin = frameBounds
+      ? Math.min(
+          Math.floor(Math.min(frameBounds.w, frameBounds.h) / 3),
+          Math.max(frameBounds.margin, Math.min(22, padDefault)),
+        )
+      : 0;
+    const innerX1 = frameBounds ? Math.round(frameBounds.x + effBorderMargin) : -Infinity;
+    const innerX2 = frameBounds ? Math.round(frameBounds.x + frameBounds.w - effBorderMargin) : Infinity;
+    const innerY1 = frameBounds ? Math.round(frameBounds.y + effBorderMargin) : -Infinity;
+    const innerY2 = frameBounds ? Math.round(frameBounds.y + frameBounds.h - effBorderMargin) : Infinity;
+    const clampX = (x: number) => (frameBounds && innerX1 < innerX2 ? Math.max(innerX1, Math.min(innerX2, x)) : x);
+    const clampY = (y: number) => (frameBounds && innerY1 < innerY2 ? Math.max(innerY1, Math.min(innerY2, y)) : y);
+
     const rawXs: number[] = [];
     const rawYs: number[] = [];
     let minX = Infinity;
@@ -648,18 +695,18 @@ export class OrthogonalVisibilityRouter implements IRouteEngine {
     for (const o of obstacles) {
       const p = Math.max(o.pad, padDefault);
       const pSouth = Math.max(p, this.labelClearance);
-      const x1 = o.x - p;
-      const y1 = o.y - p;
-      const x2 = o.x + o.w + p;
-      const y2 = o.y + o.h + pSouth;
+      const x1 = clampX(o.x - p);
+      const y1 = clampY(o.y - p);
+      const x2 = clampX(o.x + o.w + p);
+      const y2 = clampY(o.y + o.h + pSouth);
       if (x1 < minX) minX = x1;
       if (x2 > maxX) maxX = x2;
       if (y1 < minY) minY = y1;
       if (y2 > maxY) maxY = y2;
       if (o.poly) {
         for (const pt of o.poly) {
-          rawXs.push(pt.x - p, pt.x, pt.x + p);
-          rawYs.push(pt.y - p, pt.y, pt.y + p);
+          rawXs.push(clampX(pt.x - p), clampX(pt.x), clampX(pt.x + p));
+          rawYs.push(clampY(pt.y - p), clampY(pt.y), clampY(pt.y + p));
         }
         if (pSouth > p) rawYs.push(y2);
       } else {
@@ -670,8 +717,14 @@ export class OrthogonalVisibilityRouter implements IRouteEngine {
 
     const southStubLen = Math.max(this.stubLength, this.labelClearance);
     const stubs = edges.map((e) => {
-      const s1Len = angleToCardinalUnit(e.srcAngle).y > 0 ? southStubLen : this.stubLength;
-      const s2Len = angleToCardinalUnit(e.dstAngle).y > 0 ? southStubLen : this.stubLength;
+      let s1Len = angleToCardinalUnit(e.srcAngle).y > 0 ? southStubLen : this.stubLength;
+      let s2Len = angleToCardinalUnit(e.dstAngle).y > 0 ? southStubLen : this.stubLength;
+      if (effBorderMargin > 0 && isOnFrameBorder(e.src, frameBounds)) {
+        s1Len = Math.max(s1Len, effBorderMargin + 4);
+      }
+      if (effBorderMargin > 0 && isOnFrameBorder(e.dst, frameBounds)) {
+        s2Len = Math.max(s2Len, effBorderMargin + 4);
+      }
       const s1 = stubFrom(e.src, e.srcAngle, s1Len);
       const s2 = stubFrom(e.dst, e.dstAngle, s2Len);
       rawXs.push(s1.x, s2.x);
@@ -680,7 +733,7 @@ export class OrthogonalVisibilityRouter implements IRouteEngine {
         rawXs.push(wp.x);
         rawYs.push(wp.y);
       }
-      return { s1, s2 };
+      return { s1, s2, s1Len, s2Len };
     });
 
     if (!Number.isFinite(minX)) {
@@ -689,8 +742,13 @@ export class OrthogonalVisibilityRouter implements IRouteEngine {
       minY = 0;
       maxY = 400;
     }
-    rawXs.push(minX - 36, maxX + 36);
-    rawYs.push(minY - 36, maxY + 36);
+    if (frameBounds && effBorderMargin > 0 && innerX1 < innerX2 && innerY1 < innerY2) {
+      rawXs.push(innerX1, innerX2);
+      rawYs.push(innerY1, innerY2);
+    } else {
+      rawXs.push(minX - 36, maxX + 36);
+      rawYs.push(minY - 36, maxY + 36);
+    }
 
     const mergeEps = obstacles.length > 60 ? 14 : obstacles.length > 25 ? 8 : 3;
     const baseXs = dedupeSorted(rawXs, mergeEps);
@@ -725,7 +783,7 @@ export class OrthogonalVisibilityRouter implements IRouteEngine {
     const hUsage = new Uint16Array(gridN);
     const vUsage = new Uint16Array(gridN);
 
-    const insetPad = Math.max(2, padDefault - 3);
+    const insetPad = Math.max(4, padDefault - 2);
     for (const o of obstacles) {
       const bx1 = o.x - insetPad;
       const bx2 = o.x + o.w + insetPad;
@@ -786,6 +844,28 @@ export class OrthogonalVisibilityRouter implements IRouteEngine {
             if (xA >= bx2) break;
             if (xB > bx1 && xA < bx2) {
               hSoftPen[row + ix] = Math.min(65535, hSoftPen[row + ix]! + 180);
+            }
+          }
+        }
+      }
+    }
+
+    if (frameBounds && effBorderMargin > 0 && innerX1 < innerX2 && innerY1 < innerY2) {
+      for (let iy = 0; iy < H; iy++) {
+        const y = ys[iy]!;
+        const row = iy * W;
+        const yOutside = y < innerY1 - 0.5 || y > innerY2 + 0.5;
+        for (let ix = 0; ix < W - 1; ix++) {
+          if (yOutside || xs[ix]! < innerX1 - 0.5 || xs[ix + 1]! > innerX2 + 0.5) {
+            hBlocked[row + ix] = 1;
+          }
+        }
+        if (iy < H - 1) {
+          const yVertOut = y < innerY1 - 0.5 || ys[iy + 1]! > innerY2 + 0.5;
+          for (let ix = 0; ix < W; ix++) {
+            const x = xs[ix]!;
+            if (yVertOut || x < innerX1 - 0.5 || x > innerX2 + 0.5) {
+              vBlocked[row + ix] = 1;
             }
           }
         }
@@ -933,10 +1013,14 @@ export class OrthogonalVisibilityRouter implements IRouteEngine {
     });
 
     const routes: Point[][] = new Array<Point[]>(edges.length);
+    const minStub = Math.min(this.stubLength, Math.max(this.stubLength >= 14 ? 14 : 2, Math.round(this.stubLength * 0.65)));
+    const clearance = Math.max(4, Math.round(this.padding * 0.65));
 
     for (const i of order) {
       const e = edges[i]!;
       const { s1, s2 } = stubs[i]!;
+      const srcDir = angleToCardinalUnit(e.srcAngle);
+      const dstDir = angleToCardinalUnit(e.dstAngle);
       const srcAxis = Math.abs(Math.cos((e.srcAngle * Math.PI) / 180)) >= 0.5 ? 0 : 1;
       const dstAxis = Math.abs(Math.cos((e.dstAngle * Math.PI) / 180)) >= 0.5 ? 0 : 1;
       const chain = [s1, ...e.waypoints, s2];
@@ -949,37 +1033,49 @@ export class OrthogonalVisibilityRouter implements IRouteEngine {
         const firstSub = sub[0]!;
         if (Math.abs(a.x - firstSub.x) > 0.5 || Math.abs(a.y - firstSub.y) > 0.5) {
           full.push(a);
-          full.push(srcAxis === 0 ? { x: firstSub.x, y: a.y } : { x: a.x, y: firstSub.y });
+          const firstOutward = (firstSub.x - e.src.x) * srcDir.x + (firstSub.y - e.src.y) * srcDir.y;
+          const aOutward = (a.x - e.src.x) * srcDir.x + (a.y - e.src.y) * srcDir.y;
+          if (k === 0 && firstOutward < aOutward - 0.5) {
+            full.push(srcAxis === 0 ? { x: a.x, y: firstSub.y } : { x: firstSub.x, y: a.y });
+          } else {
+            full.push(srcAxis === 0 ? { x: firstSub.x, y: a.y } : { x: a.x, y: firstSub.y });
+          }
         }
         for (const p of sub) full.push(p);
         const lastSub = sub[sub.length - 1]!;
         if (Math.abs(b.x - lastSub.x) > 0.5 || Math.abs(b.y - lastSub.y) > 0.5) {
-          full.push(dstAxis === 0 ? { x: lastSub.x, y: b.y } : { x: b.x, y: lastSub.y });
+          const lastOutward = (lastSub.x - e.dst.x) * dstDir.x + (lastSub.y - e.dst.y) * dstDir.y;
+          const bOutward = (b.x - e.dst.x) * dstDir.x + (b.y - e.dst.y) * dstDir.y;
+          if (k === chain.length - 2 && lastOutward < bOutward - 0.5) {
+            full.push(dstAxis === 0 ? { x: b.x, y: lastSub.y } : { x: lastSub.x, y: b.y });
+          } else {
+            full.push(dstAxis === 0 ? { x: lastSub.x, y: b.y } : { x: b.x, y: lastSub.y });
+          }
           full.push(b);
         }
       }
       full.push(e.dst);
-      const minStub = Math.min(6, Math.max(2, Math.floor(this.stubLength * 0.4)));
-      let cleaned = this.smoothStaircases(simplifyPolyline(full), obstacles, e, minStub);
+      let cleaned = this.smoothStaircases(simplifyPolyline(full), obstacles, e, minStub, clearance, frameBounds, effBorderMargin);
       if (this.straightenJogThreshold > 0) {
-        cleaned = straightenOrthogonalRoute(cleaned, obstacles, {
+        const straightened = straightenOrthogonalRoute(cleaned, obstacles, {
           maxJogPx: this.straightenJogThreshold,
           endpointSnapTolerancePx: this.endpointSnapTolerancePx,
-          clearance: Math.max(3, this.padding - 2),
+          clearance,
           minStubPx: minStub,
           srcAngleDeg: e.srcAngle,
           dstAngleDeg: e.dstAngle,
           ignoreObstacleIndices: makeIgnoreSet(e),
         });
+        if (routeClearsFrameBounds(straightened, frameBounds, effBorderMargin)) {
+          cleaned = straightened;
+        }
       }
       routes[i] = cleaned;
     }
 
-    const minStub = Math.min(6, Math.max(2, Math.floor(this.stubLength * 0.4)));
-    this.nudgeParallelSegments(routes, edges, obstacles, minStub);
+    this.nudgeParallelSegments(routes, edges, obstacles, minStub, clearance, frameBounds, effBorderMargin);
 
     if (this.straightenJogThreshold > 0) {
-      const clearance = Math.max(3, this.padding - 2);
       const maxJog = this.straightenJogThreshold;
       for (let i = 0; i < routes.length; i++) {
         const pts = routes[i]!;
@@ -996,7 +1092,7 @@ export class OrthogonalVisibilityRouter implements IRouteEngine {
         if (!hasShortSeg) continue;
         const e = edges[i]!;
         const others = routes.filter((_, idx) => idx !== i);
-        routes[i] = straightenOrthogonalRoute(pts, obstacles, {
+        const candidate = straightenOrthogonalRoute(pts, obstacles, {
           maxJogPx: maxJog,
           endpointSnapTolerancePx: this.endpointSnapTolerancePx,
           clearance,
@@ -1006,6 +1102,9 @@ export class OrthogonalVisibilityRouter implements IRouteEngine {
           ignoreObstacleIndices: makeIgnoreSet(e),
           otherRoutes: others,
         });
+        if (routeClearsFrameBounds(candidate, frameBounds, effBorderMargin)) {
+          routes[i] = candidate;
+        }
       }
     }
 
@@ -1018,9 +1117,11 @@ export class OrthogonalVisibilityRouter implements IRouteEngine {
     obstacles: ObstacleBox[],
     edge: TargetEdge,
     minStub: number,
+    clearance: number,
+    frameBounds?: RoutingSnapshot['frameBounds'],
+    borderMargin = 0,
   ): Point[] {
     let cur = pts;
-    const clearance = Math.max(3, this.padding - 2);
     const srcDir = angleToCardinalUnit(edge.srcAngle);
     const dstDir = angleToCardinalUnit(edge.dstAngle);
     const ignore = makeIgnoreSet(edge);
@@ -1040,7 +1141,8 @@ export class OrthogonalVisibilityRouter implements IRouteEngine {
         const candidate = simplifyPolyline([...cur.slice(0, i), corner, ...cur.slice(i + 2)]);
         if (
           preservesPortExit(candidate, srcDir, dstDir, minStub) &&
-          routeClearsObstacles(candidate, obstacles, clearance, ignore)
+          routeClearsObstacles(candidate, obstacles, clearance, ignore) &&
+          routeClearsFrameBounds(candidate, frameBounds, borderMargin)
         ) {
           cur = candidate;
           changed = true;
@@ -1057,6 +1159,9 @@ export class OrthogonalVisibilityRouter implements IRouteEngine {
     edges: TargetEdge[],
     obstacles: ObstacleBox[],
     minStub: number,
+    clearance: number,
+    frameBounds?: RoutingSnapshot['frameBounds'],
+    borderMargin = 0,
   ): void {
     if (this.nudgeSpacing <= 0) return;
 
@@ -1066,8 +1171,8 @@ export class OrthogonalVisibilityRouter implements IRouteEngine {
 
     blockEqualSpaceRoutes(routes, obstacles, {
       smallGap: Math.max(10, this.nudgeSpacing),
-      wallMargin: 2.5,
-      southWallMargin: Math.max(2.5, this.labelClearance - 2),
+      wallMargin: Math.max(4, clearance),
+      southWallMargin: Math.max(4, clearance, this.labelClearance - 2),
       minStubPx: minStub,
       southMinStubPx: Math.max(minStub, this.labelClearance),
       maxIterations: 2,
@@ -1078,7 +1183,8 @@ export class OrthogonalVisibilityRouter implements IRouteEngine {
       })),
       validateRoute: (r, cand) =>
         preservesPortExit(cand, srcDirs[r]!, dstDirs[r]!, minStub) &&
-        routeClearsObstacles(cand, obstacles, 1.5, ignores[r]),
+        routeClearsObstacles(cand, obstacles, Math.max(3, Math.round(clearance * 0.75)), ignores[r]) &&
+        routeClearsFrameBounds(cand, frameBounds, borderMargin),
     });
   }
 }

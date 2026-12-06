@@ -1074,5 +1074,52 @@ describe('@webgme-viz/svg-shapes: Headless Print-Ready SVG Export', () => {
     expect(out).toContain('x="0" y="-10" text-anchor="middle"');
     expect(out).toContain('>telemetry<');
   });
+
+  it('places labels cleanly outside West/East action pins (labelPlacement: "outside")', () => {
+    const out = exportSceneToSvg(
+      [
+        {
+          id: 'act:preflight',
+          name: 'preflight',
+          x: 60,
+          y: 40,
+          w: 160,
+          h: 56,
+          ports: [
+            {
+              id: 'pIn',
+              ownerNodeId: 'act:preflight',
+              name: 'plan',
+              displayName: 'plan',
+              labelPlacement: 'outside',
+              localX: 0,
+              localY: 28,
+              angleDeg: 180,
+              sideMask: SideMask.W,
+              kind: 'fixed',
+            },
+            {
+              id: 'pOut',
+              ownerNodeId: 'act:preflight',
+              name: 'health',
+              displayName: 'health',
+              labelPlacement: 'outside',
+              localX: 160,
+              localY: 28,
+              angleDeg: 0,
+              sideMask: SideMask.E,
+              kind: 'fixed',
+            },
+          ],
+        },
+      ],
+      [],
+    );
+
+    expect(out).toContain('x="-7" y="-6" text-anchor="end"');
+    expect(out).toContain('>plan<');
+    expect(out).toContain('x="7" y="-6" text-anchor="start"');
+    expect(out).toContain('>health<');
+  });
 });
 

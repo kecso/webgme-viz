@@ -40,12 +40,39 @@ export interface PortLabelLayout {
 
 /**
  * Computes consistent local coordinates and typography attributes for a port label,
- * supporting both `'auto'` (inward/outward orientation) and `'above'` (elevated
- * above boundary pins on diagram frames).
+ * supporting `'auto'` (inward/outward), `'above'` (elevated above frame pins), and
+ * `'outside'` (clear outside action pins away from rounded box corners).
  */
 export function resolvePortLabelLayout(port: ScenePort, nodeW: number, nodeH: number): PortLabelLayout {
   const placement =
     port.labelPlacement ?? (port.data?.['labelPlacement'] as string | undefined) ?? 'auto';
+  if (placement === 'outside') {
+    const isWest =
+      port.localX <= 1 || (port.localX < nodeW - 1 && port.angleDeg >= 135 && port.angleDeg < 225);
+    const isEast =
+      port.localX >= nodeW - 1 || (port.localX > 1 && (port.angleDeg < 45 || port.angleDeg >= 315));
+    if (isWest || isEast) {
+      return {
+        x: isWest ? -7 : 7,
+        y: -6,
+        textAnchor: isWest ? 'end' : 'start',
+        fontSize: 9.5,
+        fontWeight: 600,
+        fill: '#0f172a',
+        haloStroke: '#ffffff',
+      };
+    }
+    const isNorth = port.localY <= 1 || port.angleDeg >= 225;
+    return {
+      x: 0,
+      y: isNorth ? -9 : 15,
+      textAnchor: 'middle',
+      fontSize: 9.5,
+      fontWeight: 600,
+      fill: '#0f172a',
+      haloStroke: '#ffffff',
+    };
+  }
   if (placement === 'above') {
     const rawSide = port.data?.['frameSide'] as string | undefined;
     const frameSide =

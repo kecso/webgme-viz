@@ -487,4 +487,53 @@ describe('ElkLayoutEngine', () => {
       Math.sign(resCollapsed.positions['fault']!.y - resCollapsed.positions['s1']!.y),
     ).toBe(Math.sign(resExpanded.positions['fault']!.y - resExpanded.positions['s1']!.y));
   });
+
+  it('snaps West/East/South ports onto resized compound container boundaries inside TB flow', async () => {
+    const engine = new ElkLayoutEngine();
+    const nodes: SceneNode[] = [
+      makeNode('act', {
+        w: 180,
+        h: 120,
+        isContainer: true,
+        containerHeaderHeight: 36,
+        data: { containerPadding: 20 },
+        ports: [
+          {
+            id: 'inPin',
+            ownerNodeId: 'act',
+            name: 'plan',
+            localX: 0,
+            localY: 60,
+            angleDeg: 180,
+            sideMask: SideMask.W,
+            kind: 'fixed',
+          },
+          {
+            id: 'outPin',
+            ownerNodeId: 'act',
+            name: 'packet',
+            localX: 180,
+            localY: 60,
+            angleDeg: 0,
+            sideMask: SideMask.E,
+            kind: 'fixed',
+          },
+        ],
+      }),
+      makeNode('step1', { parentId: 'act', w: 150, h: 52 }),
+      makeNode('step2', { parentId: 'act', w: 150, h: 52 }),
+    ];
+    const edges: SceneEdge[] = [
+      { id: 'seq', kind: 'succ', src: { nodeId: 'step1' }, dst: { nodeId: 'step2' } },
+    ];
+    const res = await engine.layout(packLayoutSnapshot(14, nodes, edges, { direction: 'TB' }));
+    const actSize = res.sizes!['act']!;
+    const actPorts = res.portPositions!['act']!;
+    expect(actSize.w).toBeGreaterThan(180);
+    expect(actPorts['inPin']!.localX).toBe(0);
+    expect(actPorts['outPin']!.localX).toBe(actSize.w);
+    expect(actPorts['inPin']!.localY).toBeGreaterThanOrEqual(52);
+    expect(actPorts['outPin']!.localY).toBeLessThanOrEqual(actSize.h - 14);
+    expect(res.positions['step1']!.y).toBeLessThan(res.positions['step2']!.y);
+  });
 });

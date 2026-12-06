@@ -170,10 +170,24 @@ export function packRoutingSnapshot(input: RoutingSceneInput): PackedRoutingScen
 
   const obstacleNums: number[] = [];
   let obstaclePolygons: Array<Point[] | null> | undefined;
+  let frameBounds: { x: number; y: number; w: number; h: number; margin: number } | undefined;
   let nextObsIdx = 0;
   for (let i = 0; i < nodes.length; i++) {
     const n = nodes[i]!;
     if (n.data?.['isDiagramFrame'] === true) {
+      if (!frameBounds && n.w > 0 && n.h > 0) {
+        const rawMargin = n.data?.['frameBorderMargin'];
+        frameBounds = {
+          x: n.x,
+          y: n.y,
+          w: n.w,
+          h: n.h,
+          margin:
+            typeof rawMargin === 'number' && Number.isFinite(rawMargin)
+              ? Math.max(0, rawMargin)
+              : Math.max(14, obstaclePadding),
+        };
+      }
       nodeMap.set(n.id, { node: n, idx: -1 });
       const rawInset = n.data?.['frameInset'] as { w?: unknown; h?: unknown } | undefined;
       if (
@@ -384,6 +398,7 @@ export function packRoutingSnapshot(input: RoutingSceneInput): PackedRoutingScen
     dirtyEdges: dirtyEdgeIds ? new Uint32Array(dirtyIndices) : undefined,
     obstaclePolygons,
     ...(edgeIgnoreObstacles ? { edgeIgnoreObstacles } : {}),
+    ...(frameBounds ? { frameBounds } : {}),
   };
 
   return { snapshot, edgeIdByIndex };

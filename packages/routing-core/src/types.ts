@@ -27,6 +27,11 @@ export interface RoutingSnapshot {
    * exempted during post-routing cleanup and overlap validation.
    */
   edgeIgnoreObstacles?: ReadonlyArray<readonly number[] | null>;
+  /**
+   * Optional outer diagram frame rectangle plus minimum interior border
+   * clearance (`px`) keeping intermediate wires away from frame borders.
+   */
+  frameBounds?: { x: number; y: number; w: number; h: number; margin: number };
 }
 
 export interface RoutingResult {

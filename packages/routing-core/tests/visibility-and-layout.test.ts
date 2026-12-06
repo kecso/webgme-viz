@@ -823,4 +823,83 @@ describe('Pluggable Layout Engines', () => {
     expect(pts.length).toBeGreaterThanOrEqual(2);
     expect(pts[1]!.y).toBeGreaterThan(pts[0]!.y);
   });
+
+  it('keeps long straight approach stubs (>= 14px) and respects outer diagram frame border margin', async () => {
+    const frame: SceneNode = {
+      id: 'frame:test',
+      name: 'frame',
+      x: 24,
+      y: 24,
+      w: 520,
+      h: 360,
+      ports: [
+        {
+          id: 'pinW',
+          ownerNodeId: 'frame:test',
+          name: 'plan',
+          localX: 0,
+          localY: 160,
+          angleDeg: 0,
+          sideMask: 2,
+          kind: 'fixed',
+        },
+        {
+          id: 'pinE',
+          ownerNodeId: 'frame:test',
+          name: 'report',
+          localX: 520,
+          localY: 220,
+          angleDeg: 180,
+          sideMask: 8,
+          kind: 'fixed',
+        },
+      ],
+      data: {
+        isDiagramFrame: true,
+        frameBorderMargin: 18,
+      },
+    };
+    const boxA: SceneNode = {
+      ...makeBoxNode('boxA', 120, 90, 140, 56),
+      ports: [],
+    };
+    const boxB: SceneNode = {
+      ...makeBoxNode('boxB', 320, 220, 140, 56),
+      ports: [],
+    };
+    const edges: SceneEdge[] = [
+      { id: 'e_w_to_a', kind: 'flow', src: { nodeId: 'frame:test', portId: 'pinW' }, dst: { nodeId: 'boxA' } },
+      { id: 'e_a_to_b', kind: 'succ', src: { nodeId: 'boxA' }, dst: { nodeId: 'boxB' } },
+      { id: 'e_b_to_e', kind: 'flow', src: { nodeId: 'boxB' }, dst: { nodeId: 'frame:test', portId: 'pinE' } },
+      { id: 'e_b_to_a', kind: 'succ', src: { nodeId: 'boxB' }, dst: { nodeId: 'boxA' } },
+    ];
+
+    const router = new OrthogonalVisibilityRouter({ padding: 16, stubLength: 24, nudgeSpacing: 20 });
+    const { snapshot, edgeIdByIndex } = packRoutingSnapshot({
+      epoch: 12,
+      nodes: [frame, boxA, boxB],
+      edges,
+    });
+    expect(snapshot.frameBounds).toEqual({ x: 24, y: 24, w: 520, h: 360, margin: 18 });
+
+    const res = await router.route(snapshot);
+    const routes = unpackRoutingResult(res, edgeIdByIndex);
+    for (const edge of edges) {
+      const pts = routes.get(edge.id)!;
+      expect(pts.length).toBeGreaterThanOrEqual(2);
+      // Interior points stay >= 18px inside all 4 frame walls (42..526, 42..366)
+      for (let i = 1; i < pts.length - 1; i++) {
+        expect(pts[i]!.x).toBeGreaterThanOrEqual(41.5);
+        expect(pts[i]!.x).toBeLessThanOrEqual(526.5);
+        expect(pts[i]!.y).toBeGreaterThanOrEqual(41.5);
+        expect(pts[i]!.y).toBeLessThanOrEqual(366.5);
+      }
+      // First and last segments are >= 14px so turns never occur inside arrowheads
+      if (pts.length >= 3) {
+        expect(Math.hypot(pts[1]!.x - pts[0]!.x, pts[1]!.y - pts[0]!.y)).toBeGreaterThanOrEqual(14);
+        const n = pts.length;
+        expect(Math.hypot(pts[n - 1]!.x - pts[n - 2]!.x, pts[n - 1]!.y - pts[n - 2]!.y)).toBeGreaterThanOrEqual(14);
+      }
+    }
+  });
 });

@@ -432,9 +432,70 @@ export class ElkLayoutEngine implements ILayoutEngine {
       Object.keys(containerSizes).length > 0 ? { ...containerSizes } : undefined;
     let portPositions: LayoutResult['portPositions'];
 
+    const distributeRange = (start: number, end: number, idx: number, count: number): number => {
+      const lo = Math.min(start, end);
+      const hi = Math.max(start, end);
+      return Math.round(lo + ((hi - lo) * (idx + 1)) / (count + 1));
+    };
+
+    for (const [cid, cSize] of Object.entries(containerSizes)) {
+      const orig = flowNodes.find((n) => n.id === cid);
+      if (!orig?.ports || orig.ports.length === 0) continue;
+      portPositions = portPositions ?? {};
+      const cMap: Record<string, { localX: number; localY: number; angleDeg?: number; sideMask?: SideMask }> = {};
+      const sidePort = (p: NonNullable<typeof orig.ports>[number]): CardinalSide => {
+        if (p.side) return p.side;
+        const lx = p.localX ?? 0;
+        const ly = p.localY ?? 0;
+        if (lx <= 1) return 'W';
+        if (lx >= orig.w - 1) return 'E';
+        if (ly <= 1) return 'N';
+        return 'S';
+      };
+      const wPorts = orig.ports.filter((p) => sidePort(p) === 'W');
+      const ePorts = orig.ports.filter((p) => sidePort(p) === 'E');
+      const nPorts = orig.ports.filter((p) => sidePort(p) === 'N');
+      const sPorts = orig.ports.filter((p) => sidePort(p) === 'S');
+      const topSafeY = (orig.containerHeaderHeight ?? 34) + 16;
+      const botSafeY = Math.max(topSafeY, cSize.h - 14);
+      wPorts.forEach((p, idx) => {
+        cMap[p.id] = {
+          localX: 0,
+          localY: distributeRange(topSafeY, botSafeY, idx, wPorts.length),
+          angleDeg: 180,
+          sideMask: SideMask.W,
+        };
+      });
+      ePorts.forEach((p, idx) => {
+        cMap[p.id] = {
+          localX: cSize.w,
+          localY: distributeRange(topSafeY, botSafeY, idx, ePorts.length),
+          angleDeg: 0,
+          sideMask: SideMask.E,
+        };
+      });
+      sPorts.forEach((p, idx) => {
+        cMap[p.id] = {
+          localX: distributeRange(16, Math.max(24, cSize.w - 16), idx, sPorts.length),
+          localY: cSize.h,
+          angleDeg: 90,
+          sideMask: SideMask.S,
+        };
+      });
+      nPorts.forEach((p, idx) => {
+        cMap[p.id] = {
+          localX: distributeRange(16, Math.max(24, cSize.w - 16), idx, nPorts.length),
+          localY: 0,
+          angleDeg: 270,
+          sideMask: SideMask.N,
+        };
+      });
+      portPositions[cid] = cMap;
+    }
+
     if (frameNodes.length > 0) {
       sizes = sizes ?? {};
-      portPositions = {};
+      portPositions = portPositions ?? {};
       const innerNodes = [...effectiveFlowNodes, ...cornerNodes];
 
       for (const frame of frameNodes) {
