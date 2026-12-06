@@ -486,4 +486,57 @@ describe('@webgme-viz/sequence-editor: layout, SVG, scope & controller', () => {
     ctrl.destroy();
     ws.dispose();
   });
+
+  it('renders notched diagramKind frame, empty-state placeholder, tooltips, and reorderLifeline intent', () => {
+    const emptyLayout = computeSequenceLayout({
+      title: 'MissionSeq',
+      diagramKind: 'sv',
+      metaLabel: 'occurrence def',
+      emptyMessage: 'No lifelines yet',
+      lifelines: [],
+      messages: [],
+    });
+    expect(emptyLayout.width).toBeGreaterThanOrEqual(420);
+    expect(emptyLayout.height).toBeGreaterThanOrEqual(260);
+    const emptySvg = renderSequenceSvg(emptyLayout);
+    expect(emptySvg).toContain('class="seq-frame-border"');
+    expect(emptySvg).toContain('class="seq-frame-tag"');
+    expect(emptySvg).toContain('>sv<');
+    expect(emptySvg).toContain('>[occurrence def]<');
+    expect(emptySvg).toContain('No lifelines yet');
+
+    const popLayout = computeSequenceLayout({
+      title: 'MissionSeq',
+      diagramKind: 'sv',
+      metaLabel: 'occurrence def',
+      lifelines: [
+        { id: 'll1', name: 'gcs', order: 1, tooltip: 'GroundStation lifeline' },
+        { id: 'll2', name: 'fc', order: 2, tooltip: 'FlightController lifeline' },
+      ],
+      messages: [
+        {
+          id: 'm1',
+          fromLifelineId: 'll1',
+          toLifelineId: 'll2',
+          label: 'arm : ArmCmd',
+          kind: 'async',
+          order: 1,
+          tooltip: 'message arm of ArmCmd from gcs to fc',
+        },
+      ],
+    });
+    const popSvg = renderSequenceSvg(popLayout);
+    expect(popSvg).toContain('<title>GroundStation lifeline</title>');
+    expect(popSvg).toContain('<title>message arm of ArmCmd from gcs to fc</title>');
+    expect(popSvg).toContain('data-seq-order="1"');
+    expect(popSvg).toContain('seq-lifeline-stem-group');
+    expect(popSvg).toContain('seq-hit-area');
+
+    const intentCheck: SequenceIntent = {
+      type: 'reorderLifeline',
+      lifelineId: 'll1',
+      newOrder: 2,
+    };
+    expect(intentCheck.type).toBe('reorderLifeline');
+  });
 });

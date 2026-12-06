@@ -120,7 +120,8 @@ export function computeSequenceLayout(
     }
   }
 
-  const headerY = paddingY + (model.title ? 24 : 0);
+  const hasFrame = Boolean(model.diagramKind);
+  const headerY = paddingY + (hasFrame ? 34 : model.title ? 24 : 0);
   const lineTopY = headerY + headerHeight;
   let cursorY = lineTopY + 34;
 
@@ -252,18 +253,26 @@ export function computeSequenceLayout(
     positionedNotes.push({ note, x, y, width: noteW, height: noteH });
   }
 
+  const frameTitleWidth = hasFrame
+    ? estimateTextWidth(`${model.diagramKind} ${model.metaLabel ? `[${model.metaLabel}] ` : ''}${model.title ?? ''}`) + 64
+    : 0;
   const maxRightX = Math.max(
+    hasFrame ? 420 : 0,
+    frameTitleWidth,
     paddingX + headerWidth + paddingX,
     llXs.length > 0 ? llXs[llXs.length - 1]! + headerWidth / 2 + paddingX + selfCallWidth : 0,
     ...positionedFragments.map((f) => f.x + f.width + paddingX),
     ...positionedNotes.map((n) => n.x + n.width + paddingX),
   );
-  const totalHeight = footerY + headerHeight + bottomMargin;
+  const totalHeight = Math.max(hasFrame ? 260 : 0, footerY + headerHeight + bottomMargin);
 
   return {
     width: Math.ceil(maxRightX),
     height: Math.ceil(totalHeight),
     title: model.title,
+    ...(model.diagramKind ? { diagramKind: model.diagramKind } : {}),
+    ...(model.metaLabel ? { metaLabel: model.metaLabel } : {}),
+    ...(model.emptyMessage ? { emptyMessage: model.emptyMessage } : {}),
     lifelines: positionedLifelines,
     messages: positionedMessages,
     activations: positionedActivations,

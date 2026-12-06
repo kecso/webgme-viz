@@ -26,6 +26,7 @@ export interface SequenceLifeline {
   readonly typeLabel?: string;
   readonly order?: number;
   readonly isActor?: boolean;
+  readonly tooltip?: string;
   readonly status?: DiffStatus;
 }
 
@@ -38,6 +39,7 @@ export interface SequenceMessage {
   readonly guard?: string;
   readonly kind: SequenceMessageKind;
   readonly order: number;
+  readonly tooltip?: string;
   readonly status?: DiffStatus;
 }
 
@@ -81,6 +83,9 @@ export interface SequenceNote {
 
 export interface SequenceDiagramModel {
   readonly title?: string;
+  readonly diagramKind?: string;
+  readonly metaLabel?: string;
+  readonly emptyMessage?: string;
   readonly readOnly?: boolean;
   readonly lifelines: readonly SequenceLifeline[];
   readonly messages: readonly SequenceMessage[];
@@ -115,6 +120,16 @@ export type SequenceIntent =
   | {
       readonly type: 'addLifeline';
       readonly nodeId: string;
+    }
+  | {
+      readonly type: 'reorderLifeline';
+      readonly lifelineId: string;
+      readonly newOrder: number;
+    }
+  | {
+      readonly type: 'editLifelineName';
+      readonly lifelineId: string;
+      readonly name: string;
     }
   | {
       readonly type: 'removeLifeline';
@@ -187,6 +202,9 @@ export interface SequenceLayout {
   readonly width: number;
   readonly height: number;
   readonly title?: string;
+  readonly diagramKind?: string;
+  readonly metaLabel?: string;
+  readonly emptyMessage?: string;
   readonly lifelines: readonly PositionedLifeline[];
   readonly messages: readonly PositionedMessage[];
   readonly activations: readonly PositionedActivation[];

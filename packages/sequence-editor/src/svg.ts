@@ -44,7 +44,8 @@ function renderLifelineHeader(
     ? `<text x="${pl.x}" y="${y + 34}" text-anchor="middle" class="seq-lifeline-type">${esc(typeTag)}</text>`
     : '';
   return [
-    `<g class="${cls}" data-seq-kind="lifeline" data-seq-id="${esc(ll.id)}" data-node-id="${esc(ll.nodeId ?? ll.id)}">`,
+    `<g class="${cls}" data-seq-kind="lifeline" data-seq-id="${esc(ll.id)}" data-node-id="${esc(ll.nodeId ?? ll.id)}"${ll.order !== undefined ? ` data-seq-order="${ll.order}"` : ''}>`,
+    ll.tooltip ? `<title>${esc(ll.tooltip)}</title>` : '',
     `<rect x="${x}" y="${y}" width="${pl.headerWidth}" height="${pl.headerHeight}" rx="4" />`,
     `<text x="${pl.x}" y="${nameY}" text-anchor="middle" class="seq-lifeline-name">${esc(ll.name)}</text>`,
     typeSvg,
@@ -67,9 +68,11 @@ function renderMessage(pm: PositionedMessage, state: SequenceRenderState): strin
   const textAnchor = pm.isSelf ? 'start' : 'middle';
   const fullLabel = msg.guard ? `[${msg.guard}] ${msg.label}` : msg.label;
 
+  let hitSvg: string;
   let lineSvg: string;
   if (pm.isSelf) {
     const d = `M ${pm.fromX} ${pm.y} H ${pm.fromX + pm.loopWidth} V ${pm.y + pm.loopHeight} H ${pm.toX}`;
+    hitSvg = `<path d="${d}" fill="none" stroke="transparent" stroke-width="14" class="seq-hit-area" />`;
     lineSvg = `<path d="${d}" fill="none"${dash} marker-end="${markerEnd}" class="seq-msg-line" />`;
   } else {
     const foundCircle =
@@ -84,6 +87,7 @@ function renderMessage(pm: PositionedMessage, state: SequenceRenderState): strin
       msg.kind === 'destroy'
         ? `<path d="M ${pm.toX - 6} ${pm.y - 6} L ${pm.toX + 6} ${pm.y + 6} M ${pm.toX + 6} ${pm.y - 6} L ${pm.toX - 6} ${pm.y + 6}" class="seq-destroy-x" />`
         : '';
+    hitSvg = `<line x1="${pm.fromX}" y1="${pm.y}" x2="${pm.toX}" y2="${pm.y}" stroke="transparent" stroke-width="14" class="seq-hit-area" />`;
     lineSvg = [
       foundCircle,
       `<line x1="${pm.fromX}" y1="${pm.y}" x2="${pm.toX}" y2="${pm.y}"${dash} marker-end="${markerEnd}" class="seq-msg-line" />`,
@@ -93,7 +97,9 @@ function renderMessage(pm: PositionedMessage, state: SequenceRenderState): strin
   }
 
   return [
-    `<g class="${cls}" data-seq-kind="message" data-seq-id="${esc(msg.id)}" data-node-id="${esc(msg.nodeId ?? msg.id)}">`,
+    `<g class="${cls}" data-seq-kind="message" data-seq-id="${esc(msg.id)}" data-node-id="${esc(msg.nodeId ?? msg.id)}" data-seq-order="${msg.order}">`,
+    msg.tooltip ? `<title>${esc(msg.tooltip)}</title>` : '',
+    hitSvg,
     lineSvg,
     `<text x="${pm.labelX}" y="${pm.labelY}" text-anchor="${textAnchor}" class="seq-msg-label">${esc(fullLabel)}</text>`,
     '</g>',
@@ -117,14 +123,17 @@ export function renderSequenceSvg(
     '<style>',
     '.gme-sequence-svg { font-family: system-ui, -apple-system, sans-serif; font-size: 12px; background: #ffffff; }',
     '.seq-title { font-size: 14px; font-weight: 700; fill: #0f172a; }',
+    '.seq-lifeline-box { cursor: pointer; }',
     '.seq-lifeline-box rect { fill: #f8fafc; stroke: #334155; stroke-width: 1.5; }',
     '.seq-lifeline-box.seq-selected rect { stroke: #2563eb; stroke-width: 2.5; fill: #eff6ff; }',
     '.seq-lifeline-box.seq-draft-src rect { stroke: #0d9488; stroke-width: 2.5; }',
     '.seq-lifeline-box.seq-hovered rect { stroke: #0284c7; }',
     '.seq-lifeline-name { font-weight: 600; fill: #0f172a; }',
     '.seq-lifeline-type { font-size: 11px; fill: #475569; }',
+    '.seq-lifeline-stem-group { cursor: pointer; }',
     '.seq-stem { stroke: #94a3b8; stroke-width: 1.25; stroke-dasharray: 5,4; }',
     '.seq-activation { fill: #e2e8f0; stroke: #475569; stroke-width: 1.25; }',
+    '.seq-message { cursor: pointer; }',
     '.seq-msg-line { stroke: #1e293b; stroke-width: 1.5; }',
     '.seq-message.seq-selected .seq-msg-line { stroke: #2563eb; stroke-width: 2.5; }',
     '.seq-msg-label { fill: #0f172a; font-size: 12px; }',
@@ -135,6 +144,12 @@ export function renderSequenceSvg(
     '.seq-frag-op { font-weight: 700; font-size: 11px; fill: #1e293b; }',
     '.seq-frag-split { stroke: #64748b; stroke-width: 1; stroke-dasharray: 4,3; }',
     '.seq-note rect { fill: #fef9c3; stroke: #ca8a04; stroke-width: 1.25; }',
+    '.seq-frame-border { fill: #ffffff; stroke: #0f172a; stroke-width: 1.5; }',
+    '.seq-frame-tag { fill: #ffffff; stroke: #0f172a; stroke-width: 1.5; stroke-linejoin: miter; }',
+    '.seq-frame-kind { font-size: 10.5px; font-weight: 700; fill: #0f172a; }',
+    '.seq-frame-meta { font-size: 10px; font-weight: 500; fill: #475569; }',
+    '.seq-frame-title { font-size: 10.5px; font-weight: 600; fill: #0f172a; }',
+    '.seq-empty { font-size: 12px; fill: #64748b; }',
     '.seq-status-added rect, .seq-status-added .seq-msg-line { stroke: #16a34a; }',
     '.seq-status-modified rect, .seq-status-modified .seq-msg-line { stroke: #d97706; }',
     '.seq-status-deleted { opacity: 0.55; }',
@@ -142,8 +157,37 @@ export function renderSequenceSvg(
     '</style>',
   ];
 
-  if (layout.title) {
+  if (layout.diagramKind) {
+    const fx = 8;
+    const fy = 8;
+    const fw = Math.max(120, layout.width - 16);
+    const fh = Math.max(120, layout.height - 16);
+    const kindStr = layout.diagramKind.trim();
+    const metaStr = layout.metaLabel ? `[${layout.metaLabel.trim()}]` : '';
+    const titleStr = (layout.title ?? '').trim();
+    const fullTag = [kindStr, metaStr, titleStr].filter(Boolean).join(' ');
+    const tagH = 24;
+    const notch = 10;
+    const tagW = Math.min(fw - 16, Math.round(Math.max(150, fullTag.length * 6.45 + 28)));
+    const kindX = fx + 8;
+    const metaX = kindX + kindStr.length * 6.5 + 5;
+    const titleX = metaStr ? metaX + metaStr.length * 6.1 + 5 : metaX;
+    parts.push(
+      `<rect x="${fx}" y="${fy}" width="${fw}" height="${fh}" class="seq-frame-border" />`,
+      `<path d="M ${fx},${fy} L ${fx + tagW},${fy} L ${fx + tagW},${fy + tagH - notch} L ${fx + tagW - notch},${fy + tagH} L ${fx},${fy + tagH} Z" class="seq-frame-tag" />`,
+      `<text x="${kindX}" y="${fy + 15.5}" class="seq-frame-kind">${esc(kindStr)}</text>`,
+      metaStr ? `<text x="${metaX}" y="${fy + 15.5}" class="seq-frame-meta">${esc(metaStr)}</text>` : '',
+      titleStr ? `<text x="${titleX}" y="${fy + 15.5}" class="seq-frame-title">${esc(titleStr)}</text>` : '',
+    );
+  } else if (layout.title) {
     parts.push(`<text x="16" y="24" class="seq-title">${esc(layout.title)}</text>`);
+  }
+
+  if (layout.lifelines.length === 0 && layout.messages.length === 0) {
+    const emptyMsg = layout.emptyMessage || 'No participants yet — add lifelines and messages.';
+    parts.push(
+      `<text x="${layout.width / 2}" y="${layout.height / 2 + 8}" text-anchor="middle" class="seq-empty">${esc(emptyMsg)}</text>`,
+    );
   }
 
   for (const pf of layout.fragments) {
@@ -174,8 +218,17 @@ export function renderSequenceSvg(
   }
 
   for (const pl of layout.lifelines) {
+    const ll = pl.lifeline;
+    const isDraft = state.draftFromLifelineId === ll.id;
+    const stemCls = statusClasses(ll.nodeId ?? ll.id, ll.status, state, [
+      'seq-lifeline-stem-group',
+      ...(isDraft ? ['seq-draft-src'] : []),
+    ]);
     parts.push(
+      `<g class="${stemCls}" data-seq-kind="lifeline" data-seq-id="${esc(ll.id)}" data-node-id="${esc(ll.nodeId ?? ll.id)}">`,
+      `<line x1="${pl.x}" y1="${pl.lineTopY}" x2="${pl.x}" y2="${pl.lineBottomY}" stroke="transparent" stroke-width="14" class="seq-hit-area" />`,
       `<line x1="${pl.x}" y1="${pl.lineTopY}" x2="${pl.x}" y2="${pl.lineBottomY}" class="seq-stem" />`,
+      '</g>',
     );
   }
 
