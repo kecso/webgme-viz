@@ -19,6 +19,8 @@ import {
   exportSceneToSvg,
   extractSvgPorts,
   h,
+  markupKey,
+  ModelRegistryShapeProvider,
   mountSvgVNode,
   parseAndSanitizeSvg,
   parseSvgTransform,
@@ -880,6 +882,45 @@ describe('@webgme-viz/svg-shapes: IShapeProvider Chain, Async Server Loader & Pr
 
     expect(createDefaultShapeResolver().resolveSync(fullCtx, { ...noteNode, svgTemplate: PRESET_META_CARD })?.sourceKey).toBe(
       PRESET_META_CARD,
+    );
+  });
+
+  it('keys inline markup on its full content: same-length edits past the prefix get new keys and re-render', () => {
+    // Regression: keys used length + the first 48/64 chars, so an inline value edit that kept the
+    // label length (1040.0 -> 1050.0) hit the stale compiled template and never redrew.
+    const pad = 'x'.repeat(80);
+    const markupA = `<svg viewBox="0 0 100 60" width="100" height="60" data-pad="${pad}"><text>mass = 1040.0</text></svg>`;
+    const markupB = `<svg viewBox="0 0 100 60" width="100" height="60" data-pad="${pad}"><text>mass = 1050.0</text></svg>`;
+    expect(markupA.length).toBe(markupB.length);
+    expect(markupA.slice(0, 64)).toBe(markupB.slice(0, 64));
+
+    expect(markupKey('svg', markupA)).not.toBe(markupKey('svg', markupB));
+    expect(markupKey('svg', markupA)).toBe(markupKey('svg', `${markupA}`));
+
+    const nodeA: SceneNode = {
+      id: '/ibd/attr', name: 'mass', displayName: 'mass', x: 0, y: 0, w: 100, h: 60, svgTemplate: markupA, ports: [],
+    };
+    const nodeB: SceneNode = { ...nodeA, svgTemplate: markupB };
+    const ctxA = createNodeRenderContextFromSceneNode(nodeA);
+    const ctxB = createNodeRenderContextFromSceneNode(nodeB);
+
+    const provider = new ModelRegistryShapeProvider();
+    const srcA = provider.resolveSync(ctxA, nodeA);
+    const srcB = provider.resolveSync(ctxB, nodeB);
+    expect(srcA?.kind).toBe('svg-markup');
+    expect(srcA && 'key' in srcA ? srcA.key : undefined).not.toBe(srcB && 'key' in srcB ? srcB.key : undefined);
+
+    const resolver = createDefaultShapeResolver({ mode: 'model-first' });
+    const resA = resolver.resolveSync(ctxA, nodeA)!;
+    expect(textContent(resA.template.render(ctxA))).toBe('mass = 1040.0');
+    const resB = resolver.resolveSync(ctxB, nodeB)!;
+    expect(resB.sourceKey).not.toBe(resA.sourceKey);
+    expect(textContent(resB.template.render(ctxB))).toBe('mass = 1050.0');
+
+    // Without an explicit key the engine's own fallback key also covers the full markup.
+    const engine = new DirectiveSvgShapeEngine();
+    expect(engine.compile({ kind: 'svg-markup', markup: markupA }).sourceKey).not.toBe(
+      engine.compile({ kind: 'svg-markup', markup: markupB }).sourceKey,
     );
   });
 });

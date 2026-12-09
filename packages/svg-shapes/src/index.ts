@@ -5,5 +5,6 @@ export * from './directive-engine.js';
 export * from './svg-template.js';
 export * from './svg-geometry.js';
 export * from './providers.js';
+export * from './markup-key.js';
 export * from './presets.js';
 export * from './export-svg.js';

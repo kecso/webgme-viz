@@ -1,4 +1,5 @@
 import {
+  markupKey,
   parseAndSanitizeSvg,
   type CompiledShapeTemplate,
   type IShapeTemplateEngine,
@@ -133,7 +134,7 @@ export class LegacyEjsShapeEngine implements IShapeTemplateEngine {
     const explicitKey =
       source.kind === 'svg-markup' || source.kind === 'custom' ? source.key : undefined;
     const sourceKey =
-      explicitKey ?? `ejs:${rawTemplate.length}:${rawTemplate.slice(0, 64)}`;
+      explicitKey ?? markupKey('ejs', rawTemplate);
 
     return {
       engineId: this.id,

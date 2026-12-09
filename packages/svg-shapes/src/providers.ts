@@ -1,5 +1,6 @@
 import type { SceneNode } from '@webgme-viz/diagram-core';
 import { DirectiveSvgShapeEngine } from './directive-engine.js';
+import { markupKey } from './markup-key.js';
 import { RenderFnShapeEngine, ShapeEngineRegistry } from './svg-template.js';
 import type {
   CompiledShapeTemplate,
@@ -52,7 +53,7 @@ export class ModelRegistryShapeProvider implements IShapeProvider {
       return {
         kind: 'svg-markup',
         markup: trimmed,
-        key: `model:${ctx.id}:${trimmed.length}:${trimmed.slice(0, 48)}`,
+        key: markupKey(`model:${ctx.id}`, trimmed),
       };
     }
     if (isPresetRef(trimmed)) {
@@ -265,7 +266,7 @@ export class ShapeResolver {
   private compileCached(source: ShapeSource): CompiledShapeTemplate {
     const key =
       source.kind === 'svg-markup'
-        ? (source.key ?? `svg:${source.markup.length}:${source.markup.slice(0, 64)}`)
+        ? (source.key ?? markupKey('svg', source.markup))
         : source.kind === 'render-fn'
           ? (source.key ?? `fn:${source.render.name || 'anon'}`)
           : source.kind === 'custom'
