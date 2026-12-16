@@ -101,9 +101,11 @@ describe('@webgme-viz/part-browser: Core & Wiring', () => {
       ],
     });
     const defaultItems = resolvePartBrowserItems(client, { activeObjectId: '/model', activeTabId: null });
-    expect(defaultItems.map((i) => i.id)).toEqual(['/meta/Block', '/meta/Missing', '/meta/Port']);
-    expect(defaultItems[0]?.color).toBe('#eff6ff');
-    expect(defaultItems[0]?.borderColor).toBe('#2563eb');
+    // A type that is not loaded has no name: it is listed under its id, never under a piece of the id.
+    expect(defaultItems.map((i) => i.id)).toEqual(['/meta/Missing', '/meta/Block', '/meta/Port']);
+    expect(defaultItems[0]?.name).toBe('/meta/Missing');
+    expect(defaultItems[1]?.color).toBe('#eff6ff');
+    expect(defaultItems[1]?.borderColor).toBe('#2563eb');
 
     const allItems = resolvePartBrowserItems(
       client,
