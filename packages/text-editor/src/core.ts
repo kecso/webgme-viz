@@ -18,6 +18,7 @@ import type {
   TextLineRange,
   TextNodeSpan,
   TextPosition,
+  TextProjection,
 } from './types.js';
 
 function positionInsideSpan(span: TextNodeSpan, line: number, col: number): boolean {
@@ -190,6 +191,8 @@ export class TextEditorController implements WorkspaceEditorLike {
 
   private activeObjectId: string | null;
   private pendingRevealNodeId: string | null = null;
+  /** Counts projections; a late answer of an earlier one is dropped. */
+  private projectionRun = 0;
   private projectedReadOnly = false;
   private protectedMode = false;
   private transientHighlights: Readonly<Record<string, HighlightChannel>> = {};
@@ -261,6 +264,7 @@ export class TextEditorController implements WorkspaceEditorLike {
   }
 
   destroy(): void {
+    this.projectionRun += 1;
     this.detachBackend();
     this.territory.destroy();
     this.listeners.clear();
@@ -268,6 +272,7 @@ export class TextEditorController implements WorkspaceEditorLike {
   }
 
   setProvider(provider: ITextDocumentProvider): void {
+    this.projectionRun += 1;
     this.provider = provider;
     this.state = { ...this.state, dirty: false };
     this.territory.setScope({
@@ -281,6 +286,7 @@ export class TextEditorController implements WorkspaceEditorLike {
 
   setActiveObject(nodeId: string | null): void {
     if (this.activeObjectId === nodeId) return;
+    this.projectionRun += 1;
     this.activeObjectId = nodeId;
     this.state = { ...this.state, activeObjectId: nodeId, dirty: false, errorMessage: undefined };
     this.territory.setContext({ activeObjectId: nodeId });
@@ -539,7 +545,29 @@ export class TextEditorController implements WorkspaceEditorLike {
   }
 
   private refreshProjection(loadedIds: ReadonlySet<string>): void {
+    this.projectionRun += 1;
+    const run = this.projectionRun;
     const proj = this.provider.project(this.activeObjectId, this.client, loadedIds);
+    if (typeof (proj as Promise<TextProjection>).then !== 'function') {
+      this.applyProjection(proj as TextProjection);
+      return;
+    }
+    (proj as Promise<TextProjection>).then(
+      (answer) => {
+        if (run === this.projectionRun) this.applyProjection(answer);
+      },
+      (err: unknown) => {
+        if (run !== this.projectionRun) return;
+        this.state = {
+          ...this.state,
+          errorMessage: err instanceof Error ? err.message : String(err),
+        };
+        this.emitState();
+      },
+    );
+  }
+
+  private applyProjection(proj: TextProjection): void {
     this.projectedReadOnly = Boolean(proj.readOnly);
     this.projectedDecorations = [...(proj.decorations ?? [])];
     const decorations = this.computeEffectiveDecorations(proj.spans);

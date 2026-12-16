@@ -60,11 +60,16 @@ export interface TextProjection {
 export interface ITextDocumentProvider {
   readonly id: string;
   resolvePatterns(activeObjectId: string | null, client: GmeClientLike): TerritoryPatterns;
+  /**
+   * The document for the active object. A provider that cannot answer at once returns a promise:
+   * the editor keeps what it shows until the answer arrives, and drops an answer that a later
+   * projection has overtaken.
+   */
   project(
     activeObjectId: string | null,
     client: GmeClientLike,
     loadedIds: ReadonlySet<string>,
-  ): TextProjection;
+  ): TextProjection | Promise<TextProjection>;
   applyEdit?(
     nextText: string,
     activeObjectId: string | null,

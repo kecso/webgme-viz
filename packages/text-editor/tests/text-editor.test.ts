@@ -23,6 +23,7 @@ import {
   type MonacoModelDeltaDecoration,
   type TextEditorBackendAdapter,
   type TextNodeSpan,
+  type TextProjection,
 } from '../src/index.js';
 
 interface NodeRecord {
@@ -151,6 +152,58 @@ describe('@webgme-viz/text-editor: spans, providers, Monaco adapter & Workspace 
     expect(counts.warning).toBe(0);
   });
 
+  it('takes a projection the provider answers later and drops one that was overtaken', async () => {
+    const client = createTextMockClient();
+    client.put('/doc1', 'a.sysml', {});
+    const answers: Array<{ resolve: (p: TextProjection) => void; reject: (e: Error) => void }> = [];
+    const lateProvider: ITextDocumentProvider = {
+      id: 'late',
+      resolvePatterns: () => ({ '/doc1': { children: 0 } }),
+      project: () =>
+        new Promise<TextProjection>((resolve, reject) => {
+          answers.push({ resolve, reject });
+        }),
+    };
+    const settle = () => new Promise<void>((r) => setTimeout(r, 0));
+    const projection = (text: string): TextProjection => ({
+      text,
+      language: 'sysml',
+      spans: [{ nodeId: '/doc1', startLine: 1, startCol: 1, endLine: 1, endCol: text.length + 1 }],
+    });
+
+    const ctrl = new TextEditorController({ client, provider: lateProvider, initialActiveObjectId: '/doc1' });
+    ctrl.start();
+    await settle();
+    expect(answers).toHaveLength(1);
+    // Nothing to show until the provider answers.
+    expect(ctrl.getState().text).toBe('');
+
+    // A second projection is asked for before the first is answered; the first answers last.
+    ctrl.reproject();
+    expect(answers).toHaveLength(2);
+    answers[1].resolve(projection('second'));
+    await settle();
+    expect(ctrl.getState().text).toBe('second');
+    expect(ctrl.getState().spans).toHaveLength(1);
+    answers[0].resolve(projection('first'));
+    await settle();
+    expect(ctrl.getState().text).toBe('second');
+
+    // A provider that fails leaves the text and reports the error.
+    ctrl.reproject();
+    answers[2].reject(new Error('export failed'));
+    await settle();
+    expect(ctrl.getState().text).toBe('second');
+    expect(ctrl.getState().errorMessage).toBe('export failed');
+
+    // An answer that arrives after the editor is gone is dropped.
+    ctrl.reproject();
+    ctrl.destroy();
+    answers[3].resolve(projection('too late'));
+    await settle();
+    expect(ctrl.getState().text).toBe('second');
+  });
+
   it('edits WebGME string attributes via TextEditorController + createAttributeTextProvider & syncs workspace', async () => {
     const client = createTextMockClient();
     client.put('/doc1', 'controller.sysml', { code: 'part def Rover {\n  attribute mass = 2;\n}' });
@@ -158,7 +211,7 @@ describe('@webgme-viz/text-editor: spans, providers, Monaco adapter & Workspace 
 
     const provider = createAttributeTextProvider({ attributeName: 'code', language: 'sysml' });
     expect(provider.resolvePatterns(null, client)).toEqual({});
-    expect(provider.project('/unloaded', client, new Set()).text).toBe('');
+    expect((provider.project('/unloaded', client, new Set()) as TextProjection).text).toBe('');
 
     const ctrl = new TextEditorController({
       client,
