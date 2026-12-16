@@ -214,7 +214,7 @@ describe('@webgme-viz/tree: Generic Core Utilities', () => {
     expect(resolveNodeDisplayName(client.getNode('/orphan'), '/orphan')).toBe('/orphan');
 
     expect(resolveMetaTypeName(client.getNode('/sys/s1')!, client)).toBe('Sensor');
-    expect(resolveMetaTypeName(client.getNode('/orphan')!, client)).toBe('DoesNotExist');
+    expect(resolveMetaTypeName(client.getNode('/orphan')!, client)).toBe('/meta/DoesNotExist');
     expect(resolveMetaTypeName(client.getNode('')!, client)).toBeUndefined();
 
     const tree = buildObjectBrowserTree(client);

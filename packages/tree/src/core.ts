@@ -124,7 +124,7 @@ export function resolveMetaTypeName(
   if (metaNode) {
     return String(metaNode.getAttribute('name') ?? metaTypeId);
   }
-  return metaTypeId.split('/').pop() || metaTypeId;
+  return metaTypeId;
 }
 
 /**

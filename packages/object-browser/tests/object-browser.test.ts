@@ -99,14 +99,14 @@ describe('@webgme-viz/object-browser: Core & Wiring', () => {
     expect(tree[0]?.children.map((c) => c.name)).toEqual(['META', 'System']);
     const sys = tree[0]!.children[1]!;
     expect(sys.children.map((c) => c.name)).toEqual(['Alpha', 'Beta', 'Edge1']);
-    expect(sys.children[1]?.metaTypeName).toBe('UnknownType');
+    expect(sys.children[1]?.metaTypeName).toBe('/meta/UnknownType');
     expect(sys.children[1]?.isLibraryElement).toBe(true);
     expect(tree[0]!.children[0]?.isLibraryRoot).toBe(true);
 
     const filteredBuild = buildObjectTree(client, {
       hideConnections: true,
       hiddenIds: ['/meta'],
-      hiddenMetaTypes: ['UnknownType'],
+      hiddenMetaTypes: ['/meta/UnknownType'],
     });
     expect(filteredBuild[0]?.children.map((c) => c.id)).toEqual(['/sys']);
     expect(filteredBuild[0]?.children[0]?.children.map((c) => c.id)).toEqual(['/sys/a']);

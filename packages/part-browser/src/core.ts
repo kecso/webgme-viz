@@ -41,7 +41,7 @@ export function buildPartBrowserItemFromNode(
   options: { readonly disabled?: boolean; readonly disabledReason?: string } = {},
 ): PartBrowserItem {
   const namespace = metaNode?.getNamespace?.() ?? '';
-  const shortName = String(metaNode?.getAttribute('name') ?? id.split('/').pop() ?? id);
+  const shortName = String(metaNode?.getAttribute('name') ?? id);
   const name = namespace ? (metaNode?.getFullyQualifiedName?.() ?? `${namespace}.${shortName}`) : shortName;
   const isAbstract = Boolean(metaNode?.isAbstract?.() || metaNode?.getRegistry('isAbstract') === true);
   const isConnection = Boolean(metaNode?.isConnection?.());
