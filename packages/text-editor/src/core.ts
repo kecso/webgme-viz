@@ -359,7 +359,7 @@ export class TextEditorController implements WorkspaceEditorLike {
 
   /** `changes`: the replacements made in the text, when the backend knows them. */
   setDraftText(nextText: string, changes?: readonly TextChange[]): void {
-    if (this.state.readOnly) {
+    if (this.state.readOnly || this.state.saving) {
       this.syncBackendValue(this.state.text);
       return;
     }
@@ -391,6 +391,7 @@ export class TextEditorController implements WorkspaceEditorLike {
   }
 
   revert(): void {
+    if (this.state.saving) return;
     if (this.heldProjection) {
       const held = this.heldProjection;
       this.state = { ...this.state, dirty: false };
@@ -410,7 +411,8 @@ export class TextEditorController implements WorkspaceEditorLike {
   }
 
   async commit(): Promise<boolean> {
-    if (this.state.readOnly || this.state.outdated || !this.provider.applyEdit) return false;
+    if (this.state.readOnly || this.state.outdated || this.state.saving || !this.provider.applyEdit) return false;
+    this.setSaving(true);
     try {
       await this.provider.applyEdit(this.state.text, this.activeObjectId, this.client, {
         baseText: this.state.savedText,
@@ -424,16 +426,22 @@ export class TextEditorController implements WorkspaceEditorLike {
         dirty: false,
         errorMessage: undefined,
       };
-      this.emitState();
+      this.setSaving(false);
       return true;
     } catch (err) {
       this.state = {
         ...this.state,
         errorMessage: err instanceof Error ? err.message : String(err),
       };
-      this.emitState();
+      this.setSaving(false);
       return false;
     }
+  }
+
+  private setSaving(saving: boolean): void {
+    this.state = { ...this.state, saving };
+    this.backend?.setReadOnly(this.state.readOnly || saving);
+    this.emitState();
   }
 
   setDiagnostics(items: readonly TextDecorationItem[]): void {
@@ -451,7 +459,7 @@ export class TextEditorController implements WorkspaceEditorLike {
       this.protectedMode ||
       Boolean(this.client.isDiffMergeActive?.());
     this.state = { ...this.state, readOnly };
-    this.backend?.setReadOnly(readOnly);
+    this.backend?.setReadOnly(readOnly || Boolean(this.state.saving));
     this.emitState();
   }
 
@@ -698,7 +706,7 @@ export class TextEditorController implements WorkspaceEditorLike {
     if (!this.backend) return;
     this.syncBackendValue(this.state.text, sameDocument);
     this.backend.setLanguage(this.state.language);
-    this.backend.setReadOnly(this.state.readOnly);
+    this.backend.setReadOnly(this.state.readOnly || Boolean(this.state.saving));
     this.backend.setReadOnlyRanges(this.state.readOnlyRanges);
     this.backend.setDecorations(this.state.decorations);
   }

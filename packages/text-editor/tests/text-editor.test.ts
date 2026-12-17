@@ -706,6 +706,48 @@ describe('@webgme-viz/text-editor: the edits of a text and a newer text of the p
     ctrl.destroy();
   });
 
+  it('holds the text while a save waits for its answer', async () => {
+    const base = 'part radio : Radio;';
+    const { ctrl, provider, saves } = start(base);
+    await settle();
+    // The save answers when the test lets it.
+    let answer: (err?: Error) => void = () => {};
+    const record = provider.applyEdit!.bind(provider);
+    provider.applyEdit = (next, id, client, edit) => {
+      record(next, id, client, edit);
+      return new Promise<void>((resolve, reject) => {
+        answer = (err) => (err ? reject(err) : resolve());
+      });
+    };
+
+    ctrl.setDraftText('part radioB : Radio;');
+    const first = ctrl.commit();
+    expect(ctrl.getState().saving).toBe(true);
+    // Not saved again, not edited, not reverted.
+    expect(await ctrl.commit()).toBe(false);
+    ctrl.setDraftText('part radioC : Radio;');
+    ctrl.revert();
+    expect(ctrl.getState().text).toBe('part radioB : Radio;');
+    expect(saves).toHaveLength(1);
+    answer();
+    expect(await first).toBe(true);
+    expect(ctrl.getState().saving).toBe(false);
+    expect(ctrl.getState().dirty).toBe(false);
+
+    // A refused save lets the text go as well, with its reason.
+    await settle();
+    ctrl.setDraftText('part radioC : Radio;');
+    const second = ctrl.commit();
+    expect(ctrl.getState().saving).toBe(true);
+    answer(new Error('Not saved: the branch has moved'));
+    expect(await second).toBe(false);
+    expect(ctrl.getState().saving).toBe(false);
+    expect(ctrl.getState().errorMessage).toBe('Not saved: the branch has moved');
+    ctrl.setDraftText('part radioD : Radio;');
+    expect(ctrl.getState().text).toBe('part radioD : Radio;');
+    ctrl.destroy();
+  });
+
   it('keeps edited text when the provider has a newer text', async () => {
     const base = 'package P {\n    part a;\n    part b;\n    part c;\n}';
     const { ctrl, set, saves } = start(base);

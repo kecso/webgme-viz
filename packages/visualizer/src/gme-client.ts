@@ -364,6 +364,11 @@ export interface GmeClientLike {
     commitHash: string | null | undefined,
     callback?: (err: unknown, forkName?: string) => void,
   ): void;
+  selectBranch?(
+    branchName: string,
+    hashUpdateHandler?: unknown,
+    callback?: (err: unknown) => void,
+  ): void;
   notifyUser?(
     notification: string | { message: string; severity?: string; [k: string]: unknown },
   ): void;

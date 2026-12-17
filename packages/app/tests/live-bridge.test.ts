@@ -364,6 +364,24 @@ describe('@webgme-viz/app: live client bridge, notifications & footer status hou
     if (forkBtn?.kind === 'button') await forkBtn.onClick();
     expect(ws.getState().notifications.at(-1)?.message).toContain("master_fork");
 
+    // A client that can open a branch is moved to the fork: the local commits are there.
+    const selected: string[] = [];
+    (client as unknown as { selectBranch?: unknown }).selectBranch = (
+      name: string,
+      _handler: unknown,
+      cb?: (err: unknown) => void,
+    ) => {
+      selected.push(name);
+      cb?.(null);
+    };
+    const forkAndOpen = reg
+      .getVisibleItems({ allowedPlacements: ['footer'] })
+      .find((i) => i.id === 'gme:action-fork-branch');
+    if (forkAndOpen?.kind === 'button') await forkAndOpen.onClick();
+    expect(selected).toEqual(['master_fork']);
+    expect(ws.getState().notifications.at(-1)?.message).toBe("Forked branch 'master_fork' and opened it.");
+    delete (client as unknown as { selectBranch?: unknown }).selectBranch;
+
     // Fork returning undefined name & fork failure notification
     client.forkResult = '';
     if (forkBtn?.kind === 'button') await forkBtn.onClick();

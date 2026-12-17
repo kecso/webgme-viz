@@ -139,4 +139,6 @@ export interface TextEditorState {
    * be saved; reverting shows the provider's text.
    */
   readonly outdated?: boolean;
+  /** A save is waiting for its answer: until then the text is not edited, saved or reverted. */
+  readonly saving?: boolean;
 }
