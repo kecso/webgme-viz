@@ -9,8 +9,10 @@ import {
   type WorkspaceEditorLike,
   type WorkspaceEditorSelection,
 } from '@webgme-viz/visualizer';
+import { applyTextChanges, mergeText3 } from './merge3.js';
 import type {
   ITextDocumentProvider,
+  TextChange,
   TextDecorationItem,
   TextDecorationSeverity,
   TextEditorBackendAdapter,
@@ -193,6 +195,14 @@ export class TextEditorController implements WorkspaceEditorLike {
   private pendingRevealNodeId: string | null = null;
   /** Counts projections; a late answer of an earlier one is dropped. */
   private projectionRun = 0;
+  /** The replacements since the provider's text (`savedText`); `null` when they were not followed. */
+  private changes: TextChange[] | null = [];
+  /** The text that `changes` give from `savedText`. */
+  private followedText = '';
+  /** The provider's answer that is held back while an outdated text is shown. */
+  private heldProjection: TextProjection | null = null;
+  /** The object whose text the backend shows. */
+  private shownObjectId: string | null | undefined = undefined;
   private projectedReadOnly = false;
   private protectedMode = false;
   private transientHighlights: Readonly<Record<string, HighlightChannel>> = {};
@@ -274,7 +284,8 @@ export class TextEditorController implements WorkspaceEditorLike {
   setProvider(provider: ITextDocumentProvider): void {
     this.projectionRun += 1;
     this.provider = provider;
-    this.state = { ...this.state, dirty: false };
+    this.heldProjection = null;
+    this.state = { ...this.state, dirty: false, outdated: false };
     this.territory.setScope({
       id: `text-editor:${provider.id}`,
       resolvePatterns: (ctx: ScopeContext, cli: GmeClientLike) =>
@@ -288,7 +299,14 @@ export class TextEditorController implements WorkspaceEditorLike {
     if (this.activeObjectId === nodeId) return;
     this.projectionRun += 1;
     this.activeObjectId = nodeId;
-    this.state = { ...this.state, activeObjectId: nodeId, dirty: false, errorMessage: undefined };
+    this.heldProjection = null;
+    this.state = {
+      ...this.state,
+      activeObjectId: nodeId,
+      dirty: false,
+      errorMessage: undefined,
+      outdated: false,
+    };
     this.territory.setContext({ activeObjectId: nodeId });
   }
 
@@ -320,9 +338,9 @@ export class TextEditorController implements WorkspaceEditorLike {
     this.backend = adapter;
     this.syncBackendFull();
     this.backendUnsubs.push(
-      adapter.onDidChangeContent((nextText) => {
+      adapter.onDidChangeContent((nextText, changes) => {
         if (this.syncingBackend) return;
-        this.setDraftText(nextText);
+        this.setDraftText(nextText, changes);
       }),
       adapter.onDidChangeCursorPosition((pos) => {
         this.handleCursorMove(pos.line, pos.col);
@@ -339,24 +357,48 @@ export class TextEditorController implements WorkspaceEditorLike {
     }
   }
 
-  setDraftText(nextText: string): void {
+  /** `changes`: the replacements made in the text, when the backend knows them. */
+  setDraftText(nextText: string, changes?: readonly TextChange[]): void {
     if (this.state.readOnly) {
       this.syncBackendValue(this.state.text);
       return;
     }
+    // A backend can report several replacements late, each with the text that all of them give:
+    // they are followed on their own text, and compared with the text shown when it is saved.
+    if (changes && this.changes) {
+      const followed = applyTextChanges(this.followedText, changes);
+      if (followed === null) this.changes = null;
+      else {
+        this.changes.push(...changes);
+        this.followedText = followed;
+      }
+    } else if (nextText === this.state.savedText) this.resetChanges(nextText);
+    else if (nextText !== this.state.text) this.changes = null;
     if (nextText === this.state.text) return;
     this.state = {
       ...this.state,
       text: nextText,
       dirty: nextText !== this.state.savedText,
-      errorMessage: undefined,
+      errorMessage: this.state.outdated ? this.state.errorMessage : undefined,
     };
     this.syncBackendValue(nextText);
     this.emitState();
   }
 
+  private resetChanges(text: string): void {
+    this.changes = [];
+    this.followedText = text;
+  }
+
   revert(): void {
+    if (this.heldProjection) {
+      const held = this.heldProjection;
+      this.state = { ...this.state, dirty: false };
+      this.applyProjection(held);
+      return;
+    }
     if (!this.state.dirty && this.state.text === this.state.savedText) return;
+    this.resetChanges(this.state.savedText);
     this.state = {
       ...this.state,
       text: this.state.savedText,
@@ -368,9 +410,14 @@ export class TextEditorController implements WorkspaceEditorLike {
   }
 
   async commit(): Promise<boolean> {
-    if (this.state.readOnly || !this.provider.applyEdit) return false;
+    if (this.state.readOnly || this.state.outdated || !this.provider.applyEdit) return false;
     try {
-      await this.provider.applyEdit(this.state.text, this.activeObjectId, this.client);
+      await this.provider.applyEdit(this.state.text, this.activeObjectId, this.client, {
+        baseText: this.state.savedText,
+        baseSpans: this.state.spans,
+        ...(this.changes && this.followedText === this.state.text ? { changes: [...this.changes] } : {}),
+      });
+      this.resetChanges(this.state.text);
       this.state = {
         ...this.state,
         savedText: this.state.text,
@@ -568,20 +615,44 @@ export class TextEditorController implements WorkspaceEditorLike {
   }
 
   private applyProjection(proj: TextProjection): void {
+    // Edited text and a new text from the provider: both sets of changes are kept when they are
+    // at different lines; otherwise the edited text stays as it is until it is reverted.
+    let merged: string | null = null;
+    if (this.state.dirty && proj.text !== this.state.savedText) {
+      merged = mergeText3(this.state.savedText, this.state.text, proj.text);
+      if (merged === null) {
+        this.heldProjection = proj;
+        this.state = {
+          ...this.state,
+          outdated: true,
+          errorMessage:
+            'This text has changed in the model at the lines edited here. Revert shows the new text; the edited text cannot be saved.',
+        };
+        this.emitState();
+        return;
+      }
+      this.changes = null;
+    }
+    this.heldProjection = null;
     this.projectedReadOnly = Boolean(proj.readOnly);
     this.projectedDecorations = [...(proj.decorations ?? [])];
     const decorations = this.computeEffectiveDecorations(proj.spans);
     const keepDirtyText = this.state.dirty && proj.text === this.state.savedText;
-    const text = keepDirtyText ? this.state.text : proj.text;
+    const keepError = keepDirtyText && !this.state.outdated;
+    const text = merged ?? (keepDirtyText ? this.state.text : proj.text);
+    if (text === proj.text) this.resetChanges(text);
+    const sameDocument = this.shownObjectId === this.activeObjectId;
+    this.shownObjectId = this.activeObjectId;
 
     this.state = {
       ...this.state,
       activeObjectId: this.activeObjectId,
       text,
       savedText: proj.text,
-      dirty: keepDirtyText,
+      dirty: text !== proj.text,
+      outdated: false,
       // An error was about the text shown then: it goes with that text.
-      errorMessage: keepDirtyText ? this.state.errorMessage : undefined,
+      errorMessage: keepError ? this.state.errorMessage : undefined,
       language: proj.language,
       filePath: proj.filePath,
       readOnly:
@@ -593,7 +664,7 @@ export class TextEditorController implements WorkspaceEditorLike {
       decorations,
     };
 
-    this.syncBackendFull();
+    this.syncBackendFull(sameDocument);
     if (this.pendingRevealNodeId) {
       const pendingSpan = findSpanForNode(this.state.spans, this.pendingRevealNodeId);
       if (pendingSpan) {
@@ -612,19 +683,20 @@ export class TextEditorController implements WorkspaceEditorLike {
     this.emitState();
   }
 
-  private syncBackendValue(text: string): void {
+  private syncBackendValue(text: string, sameDocument = false): void {
     if (!this.backend || this.backend.getValue() === text) return;
     this.syncingBackend = true;
     try {
-      this.backend.setValue(text);
+      if (sameDocument && this.backend.replaceValue) this.backend.replaceValue(text);
+      else this.backend.setValue(text);
     } finally {
       this.syncingBackend = false;
     }
   }
 
-  private syncBackendFull(): void {
+  private syncBackendFull(sameDocument = false): void {
     if (!this.backend) return;
-    this.syncBackendValue(this.state.text);
+    this.syncBackendValue(this.state.text, sameDocument);
     this.backend.setLanguage(this.state.language);
     this.backend.setReadOnly(this.state.readOnly);
     this.backend.setReadOnlyRanges(this.state.readOnlyRanges);

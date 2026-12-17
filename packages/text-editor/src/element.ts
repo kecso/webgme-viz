@@ -707,7 +707,7 @@ export class GmeTextEditorElement extends BaseHTMLElement {
     const title = `${state.filePath ?? state.activeObjectId ?? 'Untitled'} (${state.language})${state.dirty ? ' *' : ''}`;
     this.headerEl.textContent = title;
     this.revertBtn.disabled = !state.dirty || state.readOnly;
-    this.saveBtn.disabled = !state.dirty || state.readOnly;
+    this.saveBtn.disabled = !state.dirty || state.readOnly || Boolean(state.outdated);
     // What a refused save or a failed projection said.
     this.errorEl.textContent = state.errorMessage ?? '';
     this.errorEl.hidden = !state.errorMessage;
