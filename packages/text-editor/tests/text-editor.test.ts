@@ -196,12 +196,19 @@ describe('@webgme-viz/text-editor: spans, providers, Monaco adapter & Workspace 
     expect(ctrl.getState().text).toBe('second');
     expect(ctrl.getState().errorMessage).toBe('export failed');
 
+    // The next text that arrives takes the error away.
+    ctrl.reproject();
+    answers[3].resolve(projection('third'));
+    await settle();
+    expect(ctrl.getState().text).toBe('third');
+    expect(ctrl.getState().errorMessage).toBeUndefined();
+
     // An answer that arrives after the editor is gone is dropped.
     ctrl.reproject();
     ctrl.destroy();
-    answers[3].resolve(projection('too late'));
+    answers[4].resolve(projection('too late'));
     await settle();
-    expect(ctrl.getState().text).toBe('second');
+    expect(ctrl.getState().text).toBe('third');
   });
 
   it('edits WebGME string attributes via TextEditorController + createAttributeTextProvider & syncs workspace', async () => {

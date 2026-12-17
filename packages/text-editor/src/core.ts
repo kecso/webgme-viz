@@ -580,6 +580,8 @@ export class TextEditorController implements WorkspaceEditorLike {
       text,
       savedText: proj.text,
       dirty: keepDirtyText,
+      // An error was about the text shown then: it goes with that text.
+      errorMessage: keepDirtyText ? this.state.errorMessage : undefined,
       language: proj.language,
       filePath: proj.filePath,
       readOnly:
