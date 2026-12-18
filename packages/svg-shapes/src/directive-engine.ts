@@ -6,6 +6,7 @@ import {
   type ExprNode,
 } from './expression.js';
 import { isSafeSvgAttribute, parseAndSanitizeSvg } from './svg-xml.js';
+import { templateTextKey } from './template-key.js';
 import type {
   CompiledShapeTemplate,
   IShapeTemplateEngine,
@@ -423,7 +424,7 @@ export class DirectiveSvgShapeEngine implements IShapeTemplateEngine {
       throw new Error('SVG template root must be an element');
     }
 
-    const sourceKey = source.key ?? `svg:${source.markup.length}:${source.markup.slice(0, 64)}`;
+    const sourceKey = source.key ?? `svg:${templateTextKey(source.markup)}`;
 
     return {
       engineId: this.id,
