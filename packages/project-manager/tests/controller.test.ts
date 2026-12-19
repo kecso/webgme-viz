@@ -497,6 +497,29 @@ describe('@webgme-viz/project-manager: ProjectManagerController', () => {
     expect(events.some((e) => e.type === 'merge-conflict-delegated')).toBe(true);
   });
 
+  it('hands the merge to config.mergeHandler when it returns true, else runs the service merge', async () => {
+    const { ctl, events } = setup({});
+    await ctl.openProject('guest+Demo');
+    await flush();
+
+    const seen: unknown[] = [];
+    ctl.setConfig({
+      mergeHandler: (ctx) => {
+        seen.push(ctx);
+        return true;
+      },
+    });
+    expect(await ctl.mergeBranch('dev')).toBeNull();
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({ projectId: 'guest+Demo', from: 'dev' });
+    expect(ctl.getState().merge).toBeNull();
+    expect(events.some((e) => e.type === 'merge')).toBe(false);
+
+    ctl.setConfig({ mergeHandler: () => false });
+    const res = await ctl.mergeBranch('dev');
+    expect(res?.status).toBe('merged');
+  });
+
   it('runs beforeOpenProject preflight with proceed, cancel, promptChoice, redirect and openBranch', async () => {
     const svc = new InMemoryProjectService({
       now: () => NOW,
