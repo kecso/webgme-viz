@@ -472,6 +472,11 @@ export interface ProjectManagerConfig {
    * return `true` when handled, and the service's `merge` is not called.
    */
   readonly mergeHandler?: (ctx: { projectId: string; from: string; into: string }) => boolean | void | Promise<boolean | void>;
+  /**
+   * Shows what a merge commit (two or more parents) kept and dropped, for a host that stores a
+   * ledger on it. When set, merge commits in the history get a "Ledger" action that calls it.
+   */
+  readonly mergeLedgerHandler?: (ctx: { projectId: string; commit: CommitSummary }) => void | Promise<void>;
   /** Enables optional Sync Up and Close Project quick actions in `<gme-project-manager>`'s toolbar slot. */
   readonly toolbarQuickActions?: ProjectManagerToolbarQuickActions;
 }

@@ -1339,6 +1339,13 @@ export class GmeProjectManagerElement extends BaseHTMLElement {
         acts.appendChild(s);
       }
     }
+    const ledger = this._config.mergeLedgerHandler;
+    const projectId = state.focusedProjectId;
+    if (ledger && projectId && c.parents.length > 1) {
+      const l = button('Ledger', () => void ledger({ projectId, commit: c }), 'pm-btn', busy);
+      l.title = 'What this merge kept and what it dropped';
+      acts.appendChild(l);
+    }
     if (ctl.can('exportProject')) {
       const e = button('Export', () => void this.promptExport(null, c.id), 'pm-btn', busy);
       e.title = 'Export this commit as .webgmex';
