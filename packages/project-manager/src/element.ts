@@ -1337,14 +1337,20 @@ export class GmeProjectManagerElement extends BaseHTMLElement {
         }, 'pm-btn', busy);
         s.title = 'Squash branch from this commit';
         acts.appendChild(s);
+      } else if (branch) {
+        acts.appendChild(actionGap('Squash'));
       }
     }
     const ledger = this._config.mergeLedgerHandler;
     const projectId = state.focusedProjectId;
-    if (ledger && projectId && c.parents.length > 1) {
-      const l = button('Ledger', () => void ledger({ projectId, commit: c }), 'pm-btn', busy);
-      l.title = 'What this merge kept and what it dropped';
-      acts.appendChild(l);
+    if (ledger && projectId) {
+      if (c.parents.length > 1) {
+        const l = button('Ledger', () => void ledger({ projectId, commit: c }), 'pm-btn', busy);
+        l.title = 'What this merge kept and what it dropped';
+        acts.appendChild(l);
+      } else {
+        acts.appendChild(actionGap('Ledger'));
+      }
     }
     if (ctl.can('exportProject')) {
       const e = button('Export', () => void this.promptExport(null, c.id), 'pm-btn', busy);
@@ -1938,6 +1944,15 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text?
   if (className) node.className = className;
   if (text !== undefined) node.textContent = text;
   return node;
+}
+
+/** An invisible twin of an action button: keeps the row's other buttons where those of rows that have it are. */
+function actionGap(label: string): HTMLButtonElement {
+  const gap = button(label, () => undefined, 'pm-btn', true);
+  gap.style.visibility = 'hidden';
+  gap.tabIndex = -1;
+  gap.setAttribute('aria-hidden', 'true');
+  return gap;
 }
 
 function button(label: string, onClick: () => unknown, className: string, disabled = false): HTMLButtonElement {
