@@ -136,6 +136,8 @@ export interface DiffMergeAttribution {
   readonly deletedBy?: 'mine' | 'theirs' | 'target' | null;
   readonly shadowOf?: string | null;
   readonly originalPath?: string | null;
+  /** The merge dropped every change to this element (it is shown as a ghost of what a side did). */
+  readonly dropped?: boolean;
 }
 
 export interface SubtreeDiffSummary {

@@ -85,6 +85,8 @@ export type SceneDiffStatus =
   | 'soft-warning';
 
 export type SceneBadgeTone =
+  | 'mine'
+  | 'theirs'
   | 'neutral'
   | 'info'
   | 'accent'

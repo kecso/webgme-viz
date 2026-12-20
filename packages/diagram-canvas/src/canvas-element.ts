@@ -237,6 +237,8 @@ const BADGE_TONE_STYLES: Record<
   NonNullable<SceneBadge['tone']>,
   { fill: string; stroke: string; text: string }
 > = {
+  mine: { fill: '#dbeafe', stroke: '#2563eb', text: '#1d4ed8' },
+  theirs: { fill: '#fee2e2', stroke: '#dc2626', text: '#b91c1c' },
   neutral: { fill: '#f1f5f9', stroke: '#cbd5e1', text: '#334155' },
   info: { fill: '#e0f2fe', stroke: '#7dd3fc', text: '#0369a1' },
   accent: { fill: '#cffafe', stroke: '#67e8f9', text: '#0e7490' },
@@ -601,6 +603,14 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
         .node-group.hl-focus .selection-ring { stroke: var(--gme-focus-color, #2563eb); stroke-width: 3; fill: rgba(37,99,235,0.07); }
         .node-group.hl-cascade-drop .selection-ring { stroke: var(--gme-cascade-drop, #ea580c); stroke-width: 2.75; stroke-dasharray: 4,2; fill: rgba(234,88,12,0.10); }
         .node-group.hl-cascade-resolve .selection-ring { stroke: var(--gme-cascade-resolve, #16a34a); stroke-width: 2.75; fill: rgba(22,163,74,0.10); }
+        /* Which side changed it (merge): mine blue, theirs red, both purple. The status gives the line style. */
+        .node-group.side-mine .selection-ring { stroke: var(--gme-side-mine, #2563eb); fill: rgba(37,99,235,0.07); }
+        .node-group.side-theirs .selection-ring { stroke: var(--gme-side-theirs, #dc2626); fill: rgba(220,38,38,0.07); }
+        .node-group.side-both .selection-ring { stroke: var(--gme-side-both, #7c3aed); fill: rgba(124,58,237,0.07); }
+        .node-group.status-deleted.side-mine .selection-ring, .node-group.status-deleted.side-theirs .selection-ring, .node-group.status-deleted.side-both .selection-ring { stroke-dasharray: 5,3; stroke-width: 2.25; }
+        .node-group.status-conflicted.side-mine .selection-ring, .node-group.status-conflicted.side-theirs .selection-ring, .node-group.status-conflicted.side-both .selection-ring { stroke-width: 3.25; }
+        .node-group.status-conflicted { filter: drop-shadow(0 0 3px var(--gme-diff-conflicted-glow, #f59e0b)); }
+        .node-group.is-dropped .selection-ring { stroke-dasharray: 3,3; }
         .node-group.is-ghost { opacity: 0.55; }
         .node-group.drop-accept .selection-ring { stroke: var(--gme-valid-target, #16a34a); stroke-width: 2.5; fill: rgba(22,163,74,0.08); }
         .node-group.drop-reject .selection-ring { stroke: var(--gme-invalid-target, #dc2626); stroke-width: 2; stroke-dasharray: 4,2; fill: rgba(220,38,38,0.06); }
@@ -616,6 +626,11 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
         .edge-group.hl-focus .edge-path { stroke: var(--gme-focus-color, #2563eb); stroke-width: 2.75; }
         .edge-group.hl-cascade-drop .edge-path { stroke: var(--gme-cascade-drop, #ea580c); stroke-dasharray: 4,2; stroke-width: 2.75; }
         .edge-group.hl-cascade-resolve .edge-path { stroke: var(--gme-cascade-resolve, #16a34a); stroke-width: 2.75; }
+        .edge-group.side-mine .edge-path { stroke: var(--gme-side-mine, #2563eb); stroke-width: 2.5; }
+        .edge-group.side-theirs .edge-path { stroke: var(--gme-side-theirs, #dc2626); stroke-width: 2.5; }
+        .edge-group.side-both .edge-path { stroke: var(--gme-side-both, #7c3aed); stroke-width: 2.5; }
+        .edge-group.is-dropped .edge-path, .edge-group.status-deleted .edge-path { stroke-dasharray: 5,3; }
+        .edge-group.status-conflicted { filter: drop-shadow(0 0 2.5px var(--gme-diff-conflicted-glow, #f59e0b)); }
         .edge-group.is-ghost { opacity: 0.5; }
         .port-pin { cursor: crosshair; transition: r 0.1s ease; }
         .port-pin.valid-target { stroke: var(--gme-valid-target, #16a34a) !important; fill: #bbf7d0 !important; stroke-width: 2.5 !important; }

@@ -28,7 +28,7 @@ import {
   type IRouteEngine,
   type LayoutOptions,
 } from '@webgme-viz/routing-core';
-import type { GmeClientLike } from './gme-client.js';
+import type { DiffMergeAttribution, GmeClientLike } from './gme-client.js';
 import type {
   FlavorActionDescriptor,
   FlavorActionSurface,
@@ -41,6 +41,33 @@ import type {
   VisualizationFlavor,
 } from './scope.js';
 import { TerritoryController, type TerritoryStatus } from './territory.js';
+
+/**
+ * How a merge shows which side changed an element: a class (`side-mine`, `side-theirs`,
+ * `side-both`, `is-dropped`) the canvas colours, and a badge naming the side.
+ */
+function sideAnnotation(
+  attribution: DiffMergeAttribution | null | undefined,
+): { classes: string[]; badge: SceneBadge; dropped: boolean } | null {
+  const sides = (attribution?.sides ?? []).filter((x) => x === 'mine' || x === 'theirs');
+  if (sides.length === 0) return null;
+  const both = sides.length > 1;
+  const side = both ? 'both' : sides[0]!;
+  const classes = [`side-${side}`];
+  const dropped = Boolean(attribution?.dropped);
+  if (dropped) classes.push('is-dropped');
+  const text = both ? 'both' : side;
+  const verb = attribution?.deletedBy ? `deleted by ${attribution.deletedBy}` : `changed by ${both ? 'both sides' : side}`;
+  return {
+    classes,
+    dropped,
+    badge: {
+      text,
+      tone: both ? 'accent' : side === 'mine' ? 'mine' : 'theirs',
+      title: dropped ? `${verb} (dropped by the merge)` : verb,
+    },
+  };
+}
 
 export interface WebGMEVisualizerOptions {
   client: GmeClientLike;
@@ -203,6 +230,46 @@ export class WebGMEVisualizer {
     const node = this.engine.getNode(nodeId);
     if (!node) return false;
     this.engine.focusRect({ x: node.x, y: node.y, w: node.w, h: node.h }, viewportSize, padding);
+    return true;
+  }
+
+  /**
+   * Zooms to the given nodes (those present in the scene) with `margin` world units around them, so
+   * what they touch stays in view; never below `minScale`, so a large diagram is not shrunk to nothing.
+   * Returns false when none of the nodes is in the scene.
+   */
+  fitToNodes(
+    nodeIds: readonly string[],
+    viewportSize: Size = { w: 800, h: 600 },
+    padding = 40,
+    options?: { margin?: number; minScale?: number },
+  ): boolean {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const id of nodeIds) {
+      const n = this.engine.getNode(id);
+      if (!n) continue;
+      minX = Math.min(minX, n.x);
+      minY = Math.min(minY, n.y);
+      maxX = Math.max(maxX, n.x + n.w);
+      maxY = Math.max(maxY, n.y + n.h);
+    }
+    if (!Number.isFinite(minX)) return false;
+    const margin = options?.margin ?? 120;
+    const bounds = { x: minX - margin, y: minY - margin, w: maxX - minX + margin * 2, h: maxY - minY + margin * 2 };
+    const vp = this.engine.fitToBounds(bounds, viewportSize, padding);
+    const minScale = options?.minScale ?? 0;
+    if (vp.scale < minScale) {
+      const cx = (minX + maxX) / 2;
+      const cy = (minY + maxY) / 2;
+      this.engine.setViewport({
+        scale: minScale,
+        tx: viewportSize.w / 2 - cx * minScale,
+        ty: viewportSize.h / 2 - cy * minScale,
+      });
+    }
     return true;
   }
 
@@ -379,6 +446,15 @@ export class WebGMEVisualizer {
         if (moveInfo && status !== 'moved') {
           badges.push({ text: 'M', tone: 'accent', title: `Moved from ${moveInfo.pathBefore ?? '?'}` });
         }
+        const attribution = sideAnnotation(gmeNode.getDiffAttribution?.());
+        if (attribution) {
+          node.cssClass = [node.cssClass, ...attribution.classes].filter(Boolean).join(' ');
+          badges.unshift(attribution.badge);
+          if (attribution.dropped && node.ghost === undefined) {
+            node.ghost = true;
+            node.opacity = node.opacity ?? 0.6;
+          }
+        }
         if (badges.length > 0) node.badges = badges;
       } else {
         const summary = gmeNode.getSubtreeDiffSummary?.();
@@ -403,6 +479,15 @@ export class WebGMEVisualizer {
         if (edge.ghost === undefined && status === 'deleted') {
           edge.ghost = true;
           edge.opacity = edge.opacity ?? 0.5;
+        }
+        const attribution = sideAnnotation(gmeNode.getDiffAttribution?.());
+        if (attribution) {
+          edge.cssClass = [edge.cssClass, ...attribution.classes].filter(Boolean).join(' ');
+          edge.badges = [attribution.badge, ...(edge.badges ?? [])];
+          if (attribution.dropped && edge.ghost === undefined) {
+            edge.ghost = true;
+            edge.opacity = edge.opacity ?? 0.6;
+          }
         }
       }
     }
