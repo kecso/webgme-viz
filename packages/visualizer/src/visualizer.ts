@@ -423,6 +423,10 @@ export class WebGMEVisualizer {
       const gmeNode = client.getNode(node.id);
       if (!gmeNode) continue;
       const status = gmeNode.getDiffStatus?.();
+      if (gmeNode.isGhost?.() && node.ghost === undefined) {
+        node.ghost = true;
+        node.opacity = node.opacity ?? 0.55;
+      }
       if (status && status !== 'unchanged') {
         if (!node.status) node.status = status;
         if (node.ghost === undefined && status === 'deleted') {
@@ -474,6 +478,10 @@ export class WebGMEVisualizer {
       const gmeNode = client.getNode(edge.id);
       if (!gmeNode) continue;
       const status = gmeNode.getDiffStatus?.();
+      if (gmeNode.isGhost?.() && edge.ghost === undefined) {
+        edge.ghost = true;
+        edge.opacity = edge.opacity ?? 0.5;
+      }
       if (status && status !== 'unchanged') {
         if (!edge.status) edge.status = status;
         if (edge.ghost === undefined && status === 'deleted') {

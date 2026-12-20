@@ -98,6 +98,8 @@ export interface GmeNodeLike {
   // Optional Aim 2 Diff/Merge Annotation getters (`AnnotateDiffMergeCore` / `GMENode`)
   getDiffStatus?(): DiffMergeStatus;
   getDiffAttribution?(): DiffMergeAttribution;
+  /** A merge's ghost: an element of another version, drawn beside the tree (not part of the model). */
+  isGhost?(): boolean;
   getSubtreeDiffSummary?(): SubtreeDiffSummary;
   getMoveInfo?(): MoveInfo | null;
   getAttributeDiff?(name: string): PropertyDiffInfo;
