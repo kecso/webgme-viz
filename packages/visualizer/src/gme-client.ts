@@ -100,6 +100,10 @@ export interface GmeNodeLike {
   getDiffAttribution?(): DiffMergeAttribution;
   /** A merge's ghost: an element of another version, drawn beside the tree (not part of the model). */
   isGhost?(): boolean;
+  /** Merge view: ids of the elements that hold the opposing edit(s) of the conflict(s) this element is in. */
+  getOpposingEdits?(): string[];
+  /** Merge view: what the sides made of this usage's type: each target with who holds it. */
+  getTypeAlternatives?(): Array<{ target: string; holders: Array<'base' | 'mine' | 'theirs'> }>;
   getSubtreeDiffSummary?(): SubtreeDiffSummary;
   getMoveInfo?(): MoveInfo | null;
   getAttributeDiff?(name: string): PropertyDiffInfo;
@@ -481,6 +485,8 @@ export interface GmeClientLike {
   ): void;
   endDiffMerge?(callback?: (err: unknown) => void): void;
   isDiffMergeActive?(): boolean;
+  /** Merge view: a diff badge was clicked (`diff:descendants`, `diff:opposing`); the host navigates. */
+  diffBadgeAction?(nodeId: string, action: string): void;
   getDiffMergeMode?(): DiffMergeMode | null;
   getMergePerspective?(): MergePerspective | null;
   getAllConflicts?(): ConflictInfo[];

@@ -93,12 +93,18 @@ export type SceneBadgeTone =
   | 'success'
   | 'warning'
   | 'danger'
+  | 'alert'
+  | 'both'
   | 'muted';
 
 export interface SceneBadge {
   text: string;
   tone?: SceneBadgeTone;
   title?: string;
+  /** A click on the badge runs this node action (e.g. `diff:descendants`); the badge is drawn as a button. */
+  action?: string;
+  /** Larger, bold letters: a badge that must not be missed. */
+  strong?: boolean;
 }
 
 export interface ScenePort {

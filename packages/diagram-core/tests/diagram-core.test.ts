@@ -358,6 +358,18 @@ describe('@webgme-viz/diagram-core: DiagramEngine (Viewport, Selection, Align/Di
     unsub();
   });
 
+  it('a read-only engine still passes the merge view badges (diff: node actions)', () => {
+    const engine = new DiagramEngine();
+    engine.setScene(makeNodes(), makeEdges());
+    const intents: unknown[] = [];
+    engine.on('intent', (i) => intents.push(i));
+    engine.readOnly = true;
+    engine.dispatchIntent({ type: 'nodeAction', nodeId: '/n1', action: 'edit-port-label' });
+    expect(intents).toHaveLength(0);
+    engine.dispatchIntent({ type: 'nodeAction', nodeId: '/n1', action: 'diff:descendants' });
+    expect(intents).toHaveLength(1);
+  });
+
   it('handles connection & reconnection drafts, valid target highlighting, and external drop feedback', () => {
     const engine = new DiagramEngine();
     engine.setScene(makeNodes(), makeEdges());

@@ -245,6 +245,8 @@ const BADGE_TONE_STYLES: Record<
   success: { fill: '#dcfce7', stroke: '#86efac', text: '#15803d' },
   warning: { fill: '#fef3c7', stroke: '#fcd34d', text: '#b45309' },
   danger: { fill: '#fee2e2', stroke: '#fca5a5', text: '#b91c1c' },
+  alert: { fill: '#dc2626', stroke: '#991b1b', text: '#ffffff' },
+  both: { fill: '#ede9fe', stroke: '#7c3aed', text: '#5b21b6' },
   muted: { fill: '#f8fafc', stroke: '#e2e8f0', text: '#64748b' },
 };
 
@@ -616,6 +618,8 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
         .node-group.drop-reject .selection-ring { stroke: var(--gme-invalid-target, #dc2626); stroke-width: 2; stroke-dasharray: 4,2; fill: rgba(220,38,38,0.06); }
         .node-group.valid-conn-target .selection-ring { stroke: var(--gme-valid-target, #16a34a); stroke-width: 2.25; stroke-dasharray: 4,2; fill: rgba(22,163,74,0.06); }
         .node-diff-badge rect { stroke-width: 1; }
+        .node-diff-badge[data-gme-action] { cursor: pointer; }
+        .node-diff-badge[data-gme-action]:hover rect { stroke-width: 2; filter: brightness(0.95); }
         .node-diff-badge text { font-size: 7.5px; font-weight: 700; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; pointer-events: none; }
         .edge-group.status-added .edge-path, .edge-group.hl-added .edge-path { stroke: var(--gme-diff-added, #16a34a); stroke-width: 2; }
         .edge-group.status-modified .edge-path, .edge-group.hl-modified .edge-path { stroke: var(--gme-diff-modified, #0284c7); stroke-width: 2; }
@@ -2091,11 +2095,14 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
         for (let bIdx = node.badges.length - 1; bIdx >= 0; bIdx--) {
           const badge = node.badges[bIdx]!;
           const tone = BADGE_TONE_STYLES[badge.tone ?? 'neutral'];
-          const w = Math.max(15, badge.text.length * 4.9 + 8);
+          const big = badge.strong === true;
+          const w = big ? Math.max(20, badge.text.length * 6.6 + 10) : Math.max(15, badge.text.length * 4.9 + 8);
+          const h = big ? 16 : 12.5;
           rightCursor -= w;
           const bg = svgEl('g', {
             class: 'node-diff-badge',
-            transform: `translate(${rightCursor} -7)`,
+            transform: `translate(${rightCursor} ${big ? -9 : -7})`,
+            ...(badge.action ? { 'data-gme-action': badge.action } : {}),
           });
           if (badge.title) {
             const titleEl = svgEl('title');
@@ -2107,17 +2114,18 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
               x: 0,
               y: 0,
               width: w,
-              height: 12.5,
-              rx: 6.25,
+              height: h,
+              rx: h / 2,
               fill: tone.fill,
               stroke: tone.stroke,
             }),
           );
           const txt = svgEl('text', {
             x: w / 2,
-            y: 8.8,
+            y: big ? 11.8 : 8.8,
             'text-anchor': 'middle',
-            'font-size': 7.5,
+            'font-size': big ? 10 : 7.5,
+            ...(big ? { style: 'font-size:10px;font-weight:800' } : {}),
             fill: tone.text,
           });
           txt.textContent = badge.text;

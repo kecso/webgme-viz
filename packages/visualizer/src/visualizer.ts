@@ -28,7 +28,7 @@ import {
   type IRouteEngine,
   type LayoutOptions,
 } from '@webgme-viz/routing-core';
-import type { DiffMergeAttribution, GmeClientLike } from './gme-client.js';
+import type { DiffMergeAttribution, GmeClientLike, GmeNodeLike } from './gme-client.js';
 import type {
   FlavorActionDescriptor,
   FlavorActionSurface,
@@ -242,7 +242,7 @@ export class WebGMEVisualizer {
     nodeIds: readonly string[],
     viewportSize: Size = { w: 800, h: 600 },
     padding = 40,
-    options?: { margin?: number; minScale?: number },
+    options?: { margin?: number; minScale?: number; maxScale?: number },
   ): boolean {
     let minX = Infinity;
     let minY = Infinity;
@@ -261,13 +261,15 @@ export class WebGMEVisualizer {
     const bounds = { x: minX - margin, y: minY - margin, w: maxX - minX + margin * 2, h: maxY - minY + margin * 2 };
     const vp = this.engine.fitToBounds(bounds, viewportSize, padding);
     const minScale = options?.minScale ?? 0;
-    if (vp.scale < minScale) {
+    const maxScale = options?.maxScale ?? Infinity;
+    const clamped = vp.scale < minScale ? minScale : vp.scale > maxScale ? maxScale : null;
+    if (clamped !== null) {
       const cx = (minX + maxX) / 2;
       const cy = (minY + maxY) / 2;
       this.engine.setViewport({
-        scale: minScale,
-        tx: viewportSize.w / 2 - cx * minScale,
-        ty: viewportSize.h / 2 - cy * minScale,
+        scale: clamped,
+        tx: viewportSize.w / 2 - cx * clamped,
+        ty: viewportSize.h / 2 - cy * clamped,
       });
     }
     return true;
@@ -419,6 +421,22 @@ export class WebGMEVisualizer {
       }
     };
 
+    // Conflicts inside this element: loud, and a button that goes to the next one.
+    const descendantBadge = (n: number): SceneBadge => ({
+      text: `▼${n}`,
+      tone: 'alert',
+      strong: true,
+      action: 'diff:descendants',
+      title: `${n} conflict(s) inside. Click to go to the next one.`,
+    });
+    // The opposing edit(s) of the conflict this element is in, a button that goes there.
+    const opposingBadge = (g: GmeNodeLike): SceneBadge | null => {
+      const n = g.getOpposingEdits?.().length ?? 0;
+      return n > 0
+        ? { text: `⇄${n}`, tone: 'both', strong: true, action: 'diff:opposing', title: `${n} opposing edit(s). Click to go there.` }
+        : null;
+    };
+
     for (const node of nodes) {
       const gmeNode = client.getNode(node.id);
       if (!gmeNode) continue;
@@ -439,13 +457,9 @@ export class WebGMEVisualizer {
           badges.push(sb);
         }
         const summary = gmeNode.getSubtreeDiffSummary?.();
-        if (summary && summary.descendantConflicts > 0) {
-          badges.push({
-            text: `▼${summary.descendantConflicts}`,
-            tone: 'danger',
-            title: `${summary.descendantConflicts} descendant conflict(s)`,
-          });
-        }
+        if (summary && summary.descendantConflicts > 0) badges.push(descendantBadge(summary.descendantConflicts));
+        const opposing = opposingBadge(gmeNode);
+        if (opposing) badges.push(opposing);
         const moveInfo = gmeNode.getMoveInfo?.();
         if (moveInfo && status !== 'moved') {
           badges.push({ text: 'M', tone: 'accent', title: `Moved from ${moveInfo.pathBefore ?? '?'}` });
@@ -462,15 +476,11 @@ export class WebGMEVisualizer {
         if (badges.length > 0) node.badges = badges;
       } else {
         const summary = gmeNode.getSubtreeDiffSummary?.();
-        if (summary && summary.descendantConflicts > 0) {
-          const badges: SceneBadge[] = [...(node.badges ?? [])];
-          badges.push({
-            text: `▼${summary.descendantConflicts}`,
-            tone: 'danger',
-            title: `${summary.descendantConflicts} descendant conflict(s)`,
-          });
-          node.badges = badges;
-        }
+        const extra: SceneBadge[] = [];
+        const opposing = opposingBadge(gmeNode);
+        if (opposing) extra.push(opposing);
+        if (summary && summary.descendantConflicts > 0) extra.push(descendantBadge(summary.descendantConflicts));
+        if (extra.length > 0) node.badges = [...(node.badges ?? []), ...extra];
       }
     }
 
@@ -799,6 +809,10 @@ export class WebGMEVisualizer {
   private async handleIntent(intent: DiagramIntent): Promise<void> {
     if (intent.type === 'selectTab') {
       this.setContext({ activeTabId: intent.tabId });
+    }
+    if (intent.type === 'nodeAction' && intent.action.startsWith('diff:') && this.options.client.diffBadgeAction) {
+      this.options.client.diffBadgeAction(intent.nodeId, intent.action);
+      return;
     }
     if (intent.type === 'nodeAction') {
       const handled = await this.invokeAction(intent.action, {
