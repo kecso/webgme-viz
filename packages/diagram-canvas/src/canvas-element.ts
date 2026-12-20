@@ -20,6 +20,7 @@ import {
   type ScenePort,
   type WebGmeDragPayload,
 } from '@webgme-viz/diagram-core';
+import { fanTrunk, type FanTrunk } from './fan-trunk.js';
 import {
   computeLabelAnchor,
   computeSegmentCrossings,
@@ -1652,9 +1653,29 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
       .filter((n) => n.data?.['isDiagramFrame'] !== true && n.isContainer !== true)
       .map((n) => ({ x: n.x, y: n.y, w: n.w, h: n.h }));
 
+    // Edges of one fan group (`data.fanGroup`, e.g. the branches of a retyped part) leave their box on one shared run.
+    const fans = new Map<string, FanTrunk>();
+    const fanGroups = new Map<string, { id: string; points: Point[] }[]>();
     for (const edge of edges) {
-      const pts = edge.routedPoints;
+      const group = edge.data?.['fanGroup'];
+      if (typeof group !== 'string' || !edge.routedPoints || edge.routedPoints.length < 3) continue;
+      const list = fanGroups.get(group) ?? [];
+      list.push({ id: edge.id, points: edge.routedPoints });
+      fanGroups.set(group, list);
+    }
+    for (const [group, list] of fanGroups) {
+      const fan = fanTrunk(list);
+      if (fan) fans.set(group, fan);
+    }
+    const drawnTrunks = new Set<FanTrunk>();
+
+    for (const edge of edges) {
+      let pts = edge.routedPoints;
       if (!pts || pts.length < 2) continue;
+      const groupKey = edge.data?.['fanGroup'];
+      const fan = typeof groupKey === 'string' ? fans.get(groupKey) : undefined;
+      const fanRoute = fan?.routes.get(edge.id);
+      if (fanRoute) pts = fanRoute.full;
 
       const edgeChannels = this.engine.getEntityHighlightChannels(edge.id);
       const edgeClasses = ['edge-group'];
@@ -1681,14 +1702,17 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
         g.appendChild(titleEl);
       }
 
-      const d = pointsToSvgPath(pts, {
+      const pathOptions = {
         bezier: edge.style?.lineType === 'bezier',
         cornerRadius: edge.style?.cornerRadius ?? (edge.style?.lineType === 'orthogonal' ? 5 : 0),
         crossings: edge.style?.jumpCrossings ? crossings.get(edge.id) : undefined,
-      });
+      };
+      const hitD = pointsToSvgPath(pts, pathOptions);
+      // The colour is drawn from the fork on; the run before it is drawn once, in the neutral colour.
+      const d = fanRoute ? pointsToSvgPath(fanRoute.branch, pathOptions) : hitD;
 
-      g.appendChild(svgEl('path', { class: 'edge-shadow', d }));
-      g.appendChild(svgEl('path', { class: 'edge-hit', d }));
+      g.appendChild(svgEl('path', { class: 'edge-shadow', d: hitD }));
+      g.appendChild(svgEl('path', { class: 'edge-hit', d: hitD }));
 
       const pathAttrs: Record<string, string | number> = {
         class: 'edge-path',
@@ -1697,8 +1721,26 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
         'stroke-width': edge.style?.width ?? 1.5,
       };
       if (edge.style?.dashArray) pathAttrs['stroke-dasharray'] = edge.style.dashArray;
-      if (edge.style?.startMarker && edge.style.startMarker !== 'none') {
+      if (edge.style?.startMarker && edge.style.startMarker !== 'none' && !fanRoute) {
         pathAttrs['marker-start'] = `url(#marker-${edge.style.startMarker})`;
+      }
+      if (fan && fanRoute && !drawnTrunks.has(fan)) {
+        drawnTrunks.add(fan);
+        const trunkG = svgEl('g', { class: 'edge-group edge-fan-trunk', 'pointer-events': 'none' });
+        const trunkAttrs: Record<string, string | number> = {
+          class: 'edge-path',
+          d: pointsToSvgPath(fan.trunk, { bezier: false, cornerRadius: 0 }),
+          stroke: 'var(--gme-edge-color, #1f2937)',
+          'stroke-width': edge.style?.width ?? 1.5,
+        };
+        if (edge.style?.startMarker && edge.style.startMarker !== 'none') {
+          trunkAttrs['marker-start'] = `url(#marker-${edge.style.startMarker})`;
+        }
+        trunkG.appendChild(svgEl('path', trunkAttrs));
+        trunkG.appendChild(
+          svgEl('circle', { cx: fan.fork.x, cy: fan.fork.y, r: 3, fill: 'var(--gme-edge-color, #1f2937)' }),
+        );
+        this.edgesLayer.appendChild(trunkG);
       }
       if (edge.style?.endMarker && edge.style.endMarker !== 'none') {
         pathAttrs['marker-end'] = `url(#marker-${edge.style.endMarker})`;
