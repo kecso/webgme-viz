@@ -420,8 +420,11 @@ export class WebGMEVisualizer {
       title: `${n} conflict(s) inside. Click to go to the element; click again for the next.`,
     });
     // The opposing edit(s) of the conflict this element is in: a button that goes there (on this diagram a selection).
+    // "Inside" is only said where going into the element opens a diagram that shows it.
+    const g_hasDeeper = (g: GmeNodeLike): boolean => g.hasDeeperDiagram?.() !== false;
     const opposingBadge = (g: GmeNodeLike, selfId: string): SceneBadge | null => {
-      const n = (g.getOpposingEdits?.() ?? []).filter((id) => id !== selfId).length;
+      // Operations when the client counts them (a connection with its ends is one), else the elements that oppose.
+      const n = g.getOpposingCount?.() ?? (g.getOpposingEdits?.() ?? []).filter((id) => id !== selfId).length;
       return n > 0
         ? { text: `⇄${n}`, tone: 'both', strong: true, action: 'diff:opposing', title: `${n} opposing edit(s). Click to go there.` }
         : null;
@@ -447,7 +450,7 @@ export class WebGMEVisualizer {
           badges.push(sb);
         }
         const summary = gmeNode.getSubtreeDiffSummary?.();
-        if (summary && summary.descendantConflicts > 0) badges.push(descendantBadge(summary.descendantConflicts));
+        if (summary && summary.descendantConflicts > 0 && g_hasDeeper(gmeNode)) badges.push(descendantBadge(summary.descendantConflicts));
         const opposing = opposingBadge(gmeNode, node.id);
         if (opposing) badges.push(opposing);
         const moveInfo = gmeNode.getMoveInfo?.();
@@ -468,7 +471,7 @@ export class WebGMEVisualizer {
         const extra: SceneBadge[] = [];
         const opposing = opposingBadge(gmeNode, node.id);
         if (opposing) extra.push(opposing);
-        if (summary && summary.descendantConflicts > 0) extra.push(descendantBadge(summary.descendantConflicts));
+        if (summary && summary.descendantConflicts > 0 && g_hasDeeper(gmeNode)) extra.push(descendantBadge(summary.descendantConflicts));
         if (extra.length > 0) node.badges = [...(node.badges ?? []), ...extra];
       }
     }

@@ -102,6 +102,10 @@ export interface GmeNodeLike {
   isGhost?(): boolean;
   /** Merge view: ids of the elements that hold the opposing edit(s) of the conflict(s) this element is in. */
   getOpposingEdits?(): string[];
+  /** How many operations oppose this element (a connection with its ends is one); undefined when not known */
+  getOpposingCount?(): number | undefined;
+  /** False when going into the element opens no diagram that shows what is inside it */
+  hasDeeperDiagram?(): boolean;
   /** Merge view: what the sides made of this usage's type: each target with who holds it. */
   getTypeAlternatives?(): Array<{ target: string; holders: Array<'base' | 'mine' | 'theirs'> }>;
   getSubtreeDiffSummary?(): SubtreeDiffSummary;
