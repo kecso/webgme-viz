@@ -2195,6 +2195,7 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
       'data-node-id': node.id,
       'data-port-id': port.id,
       opacity: port.unused ? 0.35 : 1,
+      ...(port.action ? { 'data-gme-action': port.action, style: 'cursor:pointer' } : {}),
     });
 
     const title = svgEl('title');

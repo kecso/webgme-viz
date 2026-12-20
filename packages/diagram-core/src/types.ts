@@ -135,6 +135,8 @@ export interface ScenePort {
   tooltip?: string;
   status?: SceneDiffStatus;
   ghost?: boolean;
+  /** A click on the port runs this node action (a merge: go to what removed it). */
+  action?: string;
   opacity?: number;
   badges?: readonly SceneBadge[];
   cssClass?: string;

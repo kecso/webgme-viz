@@ -44,11 +44,11 @@ import { TerritoryController, type TerritoryStatus } from './territory.js';
 
 /**
  * How a merge shows which side changed an element: a class (`side-mine`, `side-theirs`,
- * `side-both`, `is-dropped`) the canvas colours, and a badge naming the side.
+ * `side-both`, `is-dropped`) the canvas colours. The colour is the notation; no badge names the side.
  */
 function sideAnnotation(
   attribution: DiffMergeAttribution | null | undefined,
-): { classes: string[]; badge: SceneBadge; dropped: boolean } | null {
+): { classes: string[]; dropped: boolean } | null {
   const sides = (attribution?.sides ?? []).filter((x) => x === 'mine' || x === 'theirs');
   if (sides.length === 0) return null;
   const both = sides.length > 1;
@@ -56,17 +56,7 @@ function sideAnnotation(
   const classes = [`side-${side}`];
   const dropped = Boolean(attribution?.dropped);
   if (dropped) classes.push('is-dropped');
-  const text = both ? 'both' : side;
-  const verb = attribution?.deletedBy ? `deleted by ${attribution.deletedBy}` : `changed by ${both ? 'both sides' : side}`;
-  return {
-    classes,
-    dropped,
-    badge: {
-      text,
-      tone: both ? 'accent' : side === 'mine' ? 'mine' : 'theirs',
-      title: dropped ? `${verb} (dropped by the merge)` : verb,
-    },
-  };
+  return { classes, dropped };
 }
 
 export interface WebGMEVisualizerOptions {
@@ -467,7 +457,6 @@ export class WebGMEVisualizer {
         const attribution = sideAnnotation(gmeNode.getDiffAttribution?.());
         if (attribution) {
           node.cssClass = [node.cssClass, ...attribution.classes].filter(Boolean).join(' ');
-          badges.unshift(attribution.badge);
           if (attribution.dropped && node.ghost === undefined) {
             node.ghost = true;
             node.opacity = node.opacity ?? 0.6;
@@ -501,7 +490,6 @@ export class WebGMEVisualizer {
         const attribution = sideAnnotation(gmeNode.getDiffAttribution?.());
         if (attribution) {
           edge.cssClass = [edge.cssClass, ...attribution.classes].filter(Boolean).join(' ');
-          edge.badges = [attribution.badge, ...(edge.badges ?? [])];
           if (attribution.dropped && edge.ghost === undefined) {
             edge.ghost = true;
             edge.opacity = edge.opacity ?? 0.6;
