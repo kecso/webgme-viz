@@ -2251,19 +2251,33 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
         );
       } else {
         const r = port.kind === 'fixed' ? 5 : 4.5;
+        // A port that is not there (gone from the merge): an empty dashed red pin with a cross.
+        const gone = port.ghost === true;
         pg.appendChild(
           svgEl('circle', {
             class: pinClasses.join(' '),
             cx: 0,
             cy: 0,
-            r,
-            fill: port.kind === 'fixed' ? '#fef08a' : 'var(--gme-port-fill, #fff)',
-            stroke: 'var(--gme-port-stroke, #1f2937)',
+            r: gone ? 6 : r,
+            fill: gone ? '#ffffff' : port.kind === 'fixed' ? '#fef08a' : 'var(--gme-port-fill, #fff)',
+            stroke: gone ? '#b91c1c' : 'var(--gme-port-stroke, #1f2937)',
             'stroke-width': 1.5,
+            ...(gone ? { 'stroke-dasharray': '2.5,2' } : {}),
             'data-node-id': node.id,
             'data-port-id': port.id,
           }),
         );
+        if (gone) {
+          pg.appendChild(
+            svgEl('path', {
+              d: 'M -3 -3 L 3 3 M 3 -3 L -3 3',
+              stroke: '#b91c1c',
+              'stroke-width': 1.6,
+              fill: 'none',
+              'pointer-events': 'none',
+            }),
+          );
+        }
       }
 
       // Smart inward/above port label unless hidden by compression or drawn inside an embedded fixed SVG slot
