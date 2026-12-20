@@ -904,7 +904,7 @@ describe('@webgme-viz/visualizer: TerritoryController & Pluggable INodeScope', (
     ctrl.destroy();
   });
 
-  it('merge view badges: conflicts inside are loud and go to the next one, an opposing edit goes there', async () => {
+  it('merge view badges: conflicts inside are loud and go to their element, an opposing edit goes there', async () => {
     const calls: Array<[string, string]> = [];
     const client = new MockGmeClient() as MockGmeClient & {
       isDiffMergeActive?: () => boolean;
@@ -913,20 +913,30 @@ describe('@webgme-viz/visualizer: TerritoryController & Pluggable INodeScope', (
     client.isDiffMergeActive = () => true;
     client.diffBadgeAction = (nodeId, action) => calls.push([nodeId, action]);
     client.put({
-      ...createMockNode('/root', { name: 'Root', children: ['/a'] }),
+      ...createMockNode('/root', { name: 'Root', children: ['/a', '/b'] }),
       getDiffStatus: () => 'unchanged',
     });
     client.put({
       ...createMockNode('/a', { parentId: '/root', name: 'A' }),
       getDiffStatus: () => 'unchanged',
       getSubtreeDiffSummary: () => ({ descendantChanges: 2, descendantConflicts: 2, byStatus: {} }),
-      getOpposingEdits: () => ['/elsewhere'],
+      getOpposingEdits: () => ['/b', '/elsewhere'],
+    });
+    client.put({
+      ...createMockNode('/b', { parentId: '/root', name: 'B' }),
+      getDiffStatus: () => 'unchanged',
+      getOpposingEdits: () => ['/a'],
     });
     const scope: INodeScope = {
       id: 'badge-scope',
       resolvePatterns: (ctx) => (ctx.activeObjectId ? { [ctx.activeObjectId]: { children: 1 } } : {}),
       project: (_ctx, _client, loadedIds) => ({
-        nodes: loadedIds.has('/a') ? [{ id: '/a', x: 0, y: 0, w: 80, h: 40, label: 'A', ports: [] }] : [],
+        nodes: loadedIds.has('/a')
+          ? [
+              { id: '/a', x: 0, y: 0, w: 80, h: 40, label: 'A', ports: [] },
+              { id: '/b', x: 120, y: 0, w: 80, h: 40, label: 'B', ports: [] },
+            ]
+          : [],
         edges: [],
       }),
       applyIntent: () => {},
@@ -947,7 +957,7 @@ describe('@webgme-viz/visualizer: TerritoryController & Pluggable INodeScope', (
     await Promise.resolve();
     const badges = viz.engine.getNodes().find((n) => n.id === '/a')?.badges ?? [];
     const inside = badges.find((b) => b.text === '▼2');
-    const opposing = badges.find((b) => b.text === '⇄1');
+    const opposing = badges.find((b) => b.text === '⇄2');
     expect(inside).toMatchObject({ tone: 'alert', strong: true, action: 'diff:descendants' });
     expect(opposing).toMatchObject({ tone: 'both', strong: true, action: 'diff:opposing' });
 

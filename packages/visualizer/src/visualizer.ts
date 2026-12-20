@@ -421,17 +421,17 @@ export class WebGMEVisualizer {
       }
     };
 
-    // Conflicts inside this element: loud, and a button that goes to the next one.
+    // Conflicts inside this element: loud, and a button that goes to the element each one is on.
     const descendantBadge = (n: number): SceneBadge => ({
       text: `▼${n}`,
       tone: 'alert',
       strong: true,
       action: 'diff:descendants',
-      title: `${n} conflict(s) inside. Click to go to the next one.`,
+      title: `${n} conflict(s) inside. Click to go to the element; click again for the next.`,
     });
-    // The opposing edit(s) of the conflict this element is in, a button that goes there.
-    const opposingBadge = (g: GmeNodeLike): SceneBadge | null => {
-      const n = g.getOpposingEdits?.().length ?? 0;
+    // The opposing edit(s) of the conflict this element is in: a button that goes there (on this diagram a selection).
+    const opposingBadge = (g: GmeNodeLike, selfId: string): SceneBadge | null => {
+      const n = (g.getOpposingEdits?.() ?? []).filter((id) => id !== selfId).length;
       return n > 0
         ? { text: `⇄${n}`, tone: 'both', strong: true, action: 'diff:opposing', title: `${n} opposing edit(s). Click to go there.` }
         : null;
@@ -458,7 +458,7 @@ export class WebGMEVisualizer {
         }
         const summary = gmeNode.getSubtreeDiffSummary?.();
         if (summary && summary.descendantConflicts > 0) badges.push(descendantBadge(summary.descendantConflicts));
-        const opposing = opposingBadge(gmeNode);
+        const opposing = opposingBadge(gmeNode, node.id);
         if (opposing) badges.push(opposing);
         const moveInfo = gmeNode.getMoveInfo?.();
         if (moveInfo && status !== 'moved') {
@@ -477,7 +477,7 @@ export class WebGMEVisualizer {
       } else {
         const summary = gmeNode.getSubtreeDiffSummary?.();
         const extra: SceneBadge[] = [];
-        const opposing = opposingBadge(gmeNode);
+        const opposing = opposingBadge(gmeNode, node.id);
         if (opposing) extra.push(opposing);
         if (summary && summary.descendantConflicts > 0) extra.push(descendantBadge(summary.descendantConflicts));
         if (extra.length > 0) node.badges = [...(node.badges ?? []), ...extra];
