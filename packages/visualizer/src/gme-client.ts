@@ -104,6 +104,8 @@ export interface GmeNodeLike {
   getOpposingEdits?(): string[];
   /** How many operations oppose this element (a connection with its ends is one); undefined when not known */
   getOpposingCount?(): number | undefined;
+  /** The choices made on the conflicts this element opposes in: `decided` when every one has a choice. */
+  getOpposingDecision?(): { readonly decided: boolean; readonly choices: readonly MergeChoice[] } | undefined;
   /** False when going into the element opens no diagram that shows what is inside it */
   hasDeeperDiagram?(): boolean;
   /** Merge view: what the sides made of this usage's type: each target with who holds it. */
@@ -158,6 +160,9 @@ export interface SubtreeDiffSummary {
   readonly modifiedDescendants: number;
   readonly deletedDescendants: number;
   readonly droppedCount: number;
+  /** How many of `descendantConflicts` have a choice, and which choices. */
+  readonly decidedConflicts?: number;
+  readonly decidedChoices?: readonly MergeChoice[];
 }
 
 export interface MoveInfo {
@@ -223,6 +228,8 @@ export interface ConflictInfo {
   readonly allowedChoices: readonly MergeChoice[];
   readonly currentChoice?: MergeChoice | null;
   readonly resolved?: boolean;
+  /** The choice made, when the host calls it so (`currentChoice` otherwise). */
+  readonly choice?: MergeChoice | null;
 }
 
 export interface DroppedOpSummary {

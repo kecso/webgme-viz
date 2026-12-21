@@ -28,7 +28,7 @@ import {
   type IRouteEngine,
   type LayoutOptions,
 } from '@webgme-viz/routing-core';
-import type { ConflictInfo, DiffMergeAttribution, GmeClientLike, GmeNodeLike } from './gme-client.js';
+import type { ConflictInfo, DiffMergeAttribution, GmeClientLike, GmeNodeLike, MergeChoice } from './gme-client.js';
 import type {
   FlavorActionDescriptor,
   FlavorActionSurface,
@@ -393,17 +393,26 @@ export class WebGMEVisualizer {
     if (!client.isDiffMergeActive?.()) return;
 
     // Where the conflict is in the list ("2/5") and, in the tooltip, its kind; the explanation is in the list.
+    // A conflict that has its choice is quiet and says which side was picked.
+    const choiceOf = (c: ConflictInfo): MergeChoice | null => c.choice ?? c.currentChoice ?? null;
+    const choiceWords = (choices: readonly MergeChoice[]): string =>
+      [...new Set(choices)].map((x) => (x === 'none' ? 'neither' : x)).join(', ');
+    const decidedNote = (choices: readonly MergeChoice[]): string => `Decided: keep ${choiceWords(choices)}.`;
     const conflictBadge = (conflicts: readonly ConflictInfo[]): SceneBadge => {
       const placed = conflicts.filter((c) => c.position !== undefined);
+      const choices = conflicts.map(choiceOf);
+      const decided = conflicts.length > 0 && choices.every(Boolean);
+      const note = decided ? `\n${decidedNote(choices as MergeChoice[])}` : '';
+      const tone = decided ? ('muted' as const) : ('danger' as const);
       if (placed.length === 0) {
         const kinds = conflicts.map((c) => c.kind).filter(Boolean);
-        return { text: '!', tone: 'danger', title: kinds.length > 0 ? `Conflict · ${kinds.join(', ')}` : 'Conflicted' };
+        return { text: '!', tone, title: (kinds.length > 0 ? `Conflict · ${kinds.join(', ')}` : 'Conflicted') + note };
       }
       const at = [...new Set(placed.map((c) => c.position as number))].sort((x, y) => x - y);
       return {
         text: `!${at.join(',')}/${placed[0]!.total ?? '?'}`,
-        tone: 'danger',
-        title: placed.map((c) => `Conflict ${c.position}/${c.total ?? '?'} · ${c.kind}`).join('\n'),
+        tone,
+        title: placed.map((c) => `Conflict ${c.position}/${c.total ?? '?'} · ${c.kind}`).join('\n') + note,
       };
     };
     // The conflicts of an element: the flavor's (which counts a mirror's) else the client's own.
@@ -431,22 +440,44 @@ export class WebGMEVisualizer {
     };
 
     // Conflicts inside this element: loud, and a button that goes to the element each one is on.
-    const descendantBadge = (n: number): SceneBadge => ({
-      text: `▼${n}`,
-      tone: 'alert',
-      strong: true,
-      action: 'diff:descendants',
-      title: `${n} conflict(s) inside. Click to go to the element; click again for the next.`,
-    });
+    const descendantBadge = (n: number, decided = 0, choices: readonly MergeChoice[] = []): SceneBadge => {
+      // Every one has a choice: quiet, and still a button to go and look.
+      if (n > 0 && decided >= n) {
+        return {
+          text: `▼${n}`,
+          tone: 'muted',
+          action: 'diff:descendants',
+          title: `${n} conflict(s) inside, all decided. ${decidedNote(choices)} Click to go to the element.`,
+        };
+      }
+      const left = n - decided;
+      return {
+        text: `▼${left}`,
+        tone: 'alert',
+        strong: true,
+        action: 'diff:descendants',
+        title:
+          `${left} conflict(s) inside${decided > 0 ? ` still to decide (${decided} of ${n} decided)` : ''}. ` +
+          'Click to go to the element; click again for the next.',
+      };
+    };
     // The opposing edit(s) of the conflict this element is in: a button that goes there (on this diagram a selection).
     // "Inside" is only said where going into the element opens a diagram that shows it.
     const g_hasDeeper = (g: GmeNodeLike): boolean => g.hasDeeperDiagram?.() !== false;
     const opposingBadge = (g: GmeNodeLike, selfId: string): SceneBadge | null => {
       // Operations when the client counts them (a connection with its ends is one), else the elements that oppose.
       const n = g.getOpposingCount?.() ?? (g.getOpposingEdits?.() ?? []).filter((id) => id !== selfId).length;
-      return n > 0
-        ? { text: `⇄${n}`, tone: 'both', strong: true, action: 'diff:opposing', title: `${n} opposing edit(s). Click to go there.` }
-        : null;
+      if (n <= 0) return null;
+      const decision = g.getOpposingDecision?.();
+      if (decision?.decided) {
+        return {
+          text: `⇄${n}`,
+          tone: 'muted',
+          action: 'diff:opposing',
+          title: `${n} opposing edit(s). ${decidedNote(decision.choices)} Click to go there.`,
+        };
+      }
+      return { text: `⇄${n}`, tone: 'both', strong: true, action: 'diff:opposing', title: `${n} opposing edit(s). Click to go there.` };
     };
 
     for (const node of nodes) {
@@ -472,7 +503,9 @@ export class WebGMEVisualizer {
           badges.push(sb);
         }
         const summary = gmeNode.getSubtreeDiffSummary?.();
-        if (summary && summary.descendantConflicts > 0 && g_hasDeeper(gmeNode)) badges.push(descendantBadge(summary.descendantConflicts));
+        if (summary && summary.descendantConflicts > 0 && g_hasDeeper(gmeNode)) {
+          badges.push(descendantBadge(summary.descendantConflicts, summary.decidedConflicts, summary.decidedChoices));
+        }
         const opposing = opposingBadge(gmeNode, node.id);
         if (opposing) badges.push(opposing);
         const moveInfo = gmeNode.getMoveInfo?.();
@@ -493,7 +526,9 @@ export class WebGMEVisualizer {
         const extra: SceneBadge[] = [];
         const opposing = opposingBadge(gmeNode, node.id);
         if (opposing) extra.push(opposing);
-        if (summary && summary.descendantConflicts > 0 && g_hasDeeper(gmeNode)) extra.push(descendantBadge(summary.descendantConflicts));
+        if (summary && summary.descendantConflicts > 0 && g_hasDeeper(gmeNode)) {
+          extra.push(descendantBadge(summary.descendantConflicts, summary.decidedConflicts, summary.decidedChoices));
+        }
         if (extra.length > 0) node.badges = [...(node.badges ?? []), ...extra];
       }
     }
