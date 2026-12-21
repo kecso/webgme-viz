@@ -211,6 +211,9 @@ export interface ConflictPairEdge {
 export interface ConflictInfo {
   readonly conflictId: string;
   readonly kind: string;
+  /** Where it is in the merge's list (from 1) and how many there are, so a badge can be matched to its entry. */
+  readonly position?: number;
+  readonly total?: number;
   readonly severity?: 'REAL' | 'SOFT' | string;
   readonly vizHint?: string | null;
   readonly summary: string;

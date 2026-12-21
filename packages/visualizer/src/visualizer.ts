@@ -28,7 +28,7 @@ import {
   type IRouteEngine,
   type LayoutOptions,
 } from '@webgme-viz/routing-core';
-import type { DiffMergeAttribution, GmeClientLike, GmeNodeLike } from './gme-client.js';
+import type { ConflictInfo, DiffMergeAttribution, GmeClientLike, GmeNodeLike } from './gme-client.js';
 import type {
   FlavorActionDescriptor,
   FlavorActionSurface,
@@ -392,7 +392,26 @@ export class WebGMEVisualizer {
     const client = this.options.client;
     if (!client.isDiffMergeActive?.()) return;
 
-    const statusBadge = (status: SceneDiffStatus): SceneBadge | null => {
+    // Where the conflict is in the list ("2/5") and, in the tooltip, its kind; the explanation is in the list.
+    const conflictBadge = (conflicts: readonly ConflictInfo[]): SceneBadge => {
+      const placed = conflicts.filter((c) => c.position !== undefined);
+      if (placed.length === 0) {
+        const kinds = conflicts.map((c) => c.kind).filter(Boolean);
+        return { text: '!', tone: 'danger', title: kinds.length > 0 ? `Conflict · ${kinds.join(', ')}` : 'Conflicted' };
+      }
+      const at = [...new Set(placed.map((c) => c.position as number))].sort((x, y) => x - y);
+      return {
+        text: `!${at.join(',')}/${placed[0]!.total ?? '?'}`,
+        tone: 'danger',
+        title: placed.map((c) => `Conflict ${c.position}/${c.total ?? '?'} · ${c.kind}`).join('\n'),
+      };
+    };
+    // The conflicts of an element: the flavor's (which counts a mirror's) else the client's own.
+    const conflictsOf = (node: SceneNode, g: GmeNodeLike): readonly ConflictInfo[] => {
+      const own = node.data?.conflicts;
+      return Array.isArray(own) && own.length > 0 ? (own as ConflictInfo[]) : (g.getConflicts?.() ?? []);
+    };
+    const statusBadge = (status: SceneDiffStatus, conflicts: readonly ConflictInfo[]): SceneBadge | null => {
       switch (status) {
         case 'added':
           return { text: '+', tone: 'success', title: 'Added' };
@@ -403,7 +422,7 @@ export class WebGMEVisualizer {
         case 'moved':
           return { text: 'M', tone: 'accent', title: 'Moved' };
         case 'conflicted':
-          return { text: '!', tone: 'danger', title: 'Conflicted' };
+          return conflictBadge(conflicts);
         case 'soft-warning':
           return { text: '!', tone: 'warning', title: 'Soft warning' };
         default:
@@ -433,7 +452,8 @@ export class WebGMEVisualizer {
     for (const node of nodes) {
       const gmeNode = client.getNode(node.id);
       if (!gmeNode) continue;
-      const status = gmeNode.getDiffStatus?.();
+      // The flavor's status counts a mirror of the element (a usage whose type changed), the client's own does not.
+      const status = node.status ?? gmeNode.getDiffStatus?.();
       if (gmeNode.isGhost?.() && node.ghost === undefined) {
         node.ghost = true;
         node.opacity = node.opacity ?? 0.55;
@@ -445,8 +465,10 @@ export class WebGMEVisualizer {
           node.opacity = node.opacity ?? 0.55;
         }
         const badges: SceneBadge[] = [...(node.badges ?? [])];
-        const sb = statusBadge(status);
-        if (sb && !badges.some((b) => b.text === sb.text && b.tone === sb.tone)) {
+        const sb = statusBadge(status, conflictsOf(node, gmeNode));
+        // A flavor that put a conflict badge on the element itself keeps it (one "!" per element).
+        const hasConflictBadge = status === 'conflicted' && badges.some((b) => b.text.startsWith('!') && b.tone === 'danger');
+        if (sb && !hasConflictBadge && !badges.some((b) => b.text === sb.text && b.tone === sb.tone)) {
           badges.push(sb);
         }
         const summary = gmeNode.getSubtreeDiffSummary?.();
