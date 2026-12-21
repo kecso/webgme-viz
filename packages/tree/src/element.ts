@@ -27,6 +27,9 @@ import {
   type BuiltinTreeFlavorId,
 } from './flavors/index.js';
 
+/** How long after the last scene change the tree is built again. */
+const SCENE_RENDER_DELAY_MS = 120;
+
 const BaseHTMLElement = (
   typeof HTMLElement !== 'undefined' ? HTMLElement : class {}
 ) as typeof HTMLElement;
@@ -548,6 +551,10 @@ export class GmeTreeElement<
     this.unsubWorkspaceContext = null;
     this.unbindWorkspace();
     this.detachVisualizer();
+    if (this.renderTimer !== null) clearTimeout(this.renderTimer);
+    this.renderTimer = null;
+    this.visibilityObserver?.disconnect();
+    this.visibilityObserver = null;
     if (this.keydownHandler) {
       window.removeEventListener('keydown', this.keydownHandler);
       this.keydownHandler = null;
@@ -687,14 +694,46 @@ export class GmeTreeElement<
     this.visualizer = visualizer;
     this.client = visualizer.getClient();
     this.unsubs.push(
+      // A scene arrives in bursts (a tree opened, a diagram redrawn); the tree is built once the burst is over.
       visualizer.engine.on('sceneChange', () => {
-        if (this._mode === 'panel' || this.isOpen) this.render();
+        if (this._mode === 'panel' || this.isOpen) this.requestRender(SCENE_RENDER_DELAY_MS);
       }),
       visualizer.engine.on('selectionChange', () => {
-        if (this._mode === 'panel' || this.isOpen) this.render();
+        if (this._mode === 'panel' || this.isOpen) this.requestRender(0);
       }),
     );
     this.render();
+  }
+
+  private renderTimer: ReturnType<typeof setTimeout> | null = null;
+  private renderPending = false;
+  private visibilityObserver: IntersectionObserver | null = null;
+
+  /** Renders after `delayMs`, once for any number of requests in between. */
+  private requestRender(delayMs: number): void {
+    this.renderPending = true;
+    if (this.renderTimer !== null) clearTimeout(this.renderTimer);
+    this.renderTimer = setTimeout(() => {
+      this.renderTimer = null;
+      this.render();
+    }, delayMs);
+  }
+
+  private isOnScreen(): boolean {
+    return typeof this.checkVisibility !== 'function' || this.checkVisibility();
+  }
+
+  private watchVisibility(): void {
+    if (this.visibilityObserver || typeof IntersectionObserver !== 'function') {
+      return;
+    }
+    this.visibilityObserver = new IntersectionObserver((entries) => {
+      if (!this.renderPending || !entries.some((e) => e.isIntersecting)) return;
+      this.visibilityObserver?.disconnect();
+      this.visibilityObserver = null;
+      this.render();
+    });
+    this.visibilityObserver.observe(this);
   }
 
   detachVisualizer(): void {
@@ -824,6 +863,14 @@ export class GmeTreeElement<
   }
 
   render(): void {
+    // Not on screen (another tab is in front): built when it comes into view, as building it can take a good
+    // part of a second.
+    if (!this.isOnScreen()) {
+      this.renderPending = true;
+      this.watchVisibility();
+      return;
+    }
+    this.renderPending = false;
     const prevSearchFocused = this.shadowRoot?.activeElement?.tagName === 'INPUT';
     const flavor = this.getEffectiveFlavor();
     this.panelEl.setAttribute('aria-label', this.pickerTitleOverride ?? this._titleOverride ?? flavor.title);
