@@ -2277,21 +2277,35 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
 
     if (!usedCustomTemplate) {
       if (port.data?.['shape'] === 'square' || node.data?.['isDiagramFrame'] === true) {
+        // A port that is not there (gone from the merge): an empty dashed red square with a cross.
+        const goneSquare = port.ghost === true;
         pg.appendChild(
           svgEl('rect', {
             class: pinClasses.join(' '),
-            x: -5.5,
-            y: -5.5,
-            width: 11,
-            height: 11,
+            x: goneSquare ? -6.5 : -5.5,
+            y: goneSquare ? -6.5 : -5.5,
+            width: goneSquare ? 13 : 11,
+            height: goneSquare ? 13 : 11,
             rx: 1,
             fill: '#ffffff',
-            stroke: 'var(--gme-port-stroke, #0f172a)',
+            stroke: goneSquare ? '#b91c1c' : 'var(--gme-port-stroke, #0f172a)',
             'stroke-width': 1.5,
+            ...(goneSquare ? { 'stroke-dasharray': '2.5,2' } : {}),
             'data-node-id': node.id,
             'data-port-id': port.id,
           }),
         );
+        if (goneSquare) {
+          pg.appendChild(
+            svgEl('path', {
+              d: 'M -3 -3 L 3 3 M 3 -3 L -3 3',
+              stroke: '#b91c1c',
+              'stroke-width': 1.6,
+              fill: 'none',
+              'pointer-events': 'none',
+            }),
+          );
+        }
       } else {
         const r = port.kind === 'fixed' ? 5 : 4.5;
         // A port that is not there (gone from the merge): an empty dashed red pin with a cross.
@@ -2302,7 +2316,7 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
             cx: 0,
             cy: 0,
             r: gone ? 6 : r,
-            fill: gone ? '#ffffff' : port.kind === 'fixed' ? '#fef08a' : 'var(--gme-port-fill, #fff)',
+            fill: gone ? '#ffffff' : port.kind === 'fixed' ? 'var(--gme-port-fixed-fill, #fef08a)' : 'var(--gme-port-fill, #fff)',
             stroke: gone ? '#b91c1c' : 'var(--gme-port-stroke, #1f2937)',
             'stroke-width': 1.5,
             ...(gone ? { 'stroke-dasharray': '2.5,2' } : {}),
