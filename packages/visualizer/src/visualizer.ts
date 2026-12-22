@@ -524,11 +524,12 @@ export class WebGMEVisualizer {
       } else {
         const summary = gmeNode.getSubtreeDiffSummary?.();
         const extra: SceneBadge[] = [];
-        const opposing = opposingBadge(gmeNode, node.id);
-        if (opposing) extra.push(opposing);
+        // The same order as on an element with a status: inside, then opposing.
         if (summary && summary.descendantConflicts > 0 && g_hasDeeper(gmeNode)) {
           extra.push(descendantBadge(summary.descendantConflicts, summary.decidedConflicts, summary.decidedChoices));
         }
+        const opposing = opposingBadge(gmeNode, node.id);
+        if (opposing) extra.push(opposing);
         if (extra.length > 0) node.badges = [...(node.badges ?? []), ...extra];
       }
     }
