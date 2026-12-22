@@ -1009,8 +1009,11 @@ export class GmeProjectManagerElement extends BaseHTMLElement {
     );
     const actTd = el('td');
     const acts = el('div', 'pm-actions');
+    const projectIsOpen = state.session.projectId === p.id;
     if (ctl.can('openProject', p.id)) {
-      acts.appendChild(button('Open', () => void ctl.openProject(p.id), 'pm-btn primary', busy));
+      const open = button('Open', () => void ctl.openProject(p.id), 'pm-btn primary', busy || projectIsOpen);
+      if (projectIsOpen) open.title = 'This project is already open';
+      acts.appendChild(open);
     }
     if (p.rights.read) {
       acts.appendChild(
@@ -1038,7 +1041,7 @@ export class GmeProjectManagerElement extends BaseHTMLElement {
     });
     tr.addEventListener('dblclick', (ev) => {
       if ((ev.target as HTMLElement).closest('button')) return;
-      if (ctl.can('openProject', p.id)) void ctl.openProject(p.id);
+      if (ctl.can('openProject', p.id) && state.session.projectId !== p.id) void ctl.openProject(p.id);
     });
     return tr;
   }
@@ -1111,14 +1114,17 @@ export class GmeProjectManagerElement extends BaseHTMLElement {
         nameTd.appendChild(el('span', 'pm-pill branch', b.name));
         if (isOpen) nameTd.appendChild(el('span', 'pm-pill open', 'open'));
         const hashTd = el('td');
-        const hash = el('span', ctl.can('viewCommit') ? 'pm-hash link' : 'pm-hash', shortHash(b.commitHash));
-        hash.title = `View ${b.commitHash} read-only`;
-        if (ctl.can('viewCommit')) hash.addEventListener('click', () => void ctl.viewCommit(b.commitHash));
+        const viewable = ctl.can('viewCommit') && !(isOpenProject && !state.session.branchName && state.session.commitHash === b.commitHash);
+        const hash = el('span', viewable ? 'pm-hash link' : 'pm-hash', shortHash(b.commitHash));
+        hash.title = viewable ? `View ${b.commitHash} read-only` : b.commitHash;
+        if (viewable) hash.addEventListener('click', () => void ctl.viewCommit(b.commitHash));
         hashTd.appendChild(hash);
         const actTd = el('td');
         const acts = el('div', 'pm-actions');
-        if (!isOpen && ctl.can('openBranch')) {
-          acts.appendChild(button('Open', () => void ctl.openBranch(b.name), 'pm-btn primary', busy));
+        if (ctl.can('openBranch')) {
+          const open = button('Open', () => void ctl.openBranch(b.name), 'pm-btn primary', busy || isOpen);
+          if (isOpen) open.title = 'This branch is already open';
+          acts.appendChild(open);
         }
         acts.appendChild(
           button('History', () => {
@@ -1187,7 +1193,9 @@ export class GmeProjectManagerElement extends BaseHTMLElement {
           const actTd = el('td');
           const acts = el('div', 'pm-actions');
           if (ctl.can('viewCommit')) {
-            acts.appendChild(button('View (read-only)', () => void ctl.openTag(t.name), 'pm-btn', busy));
+            const view = button('View (read-only)', () => void ctl.openTag(t.name), 'pm-btn', busy || viewing);
+            if (viewing) view.title = 'This tag is already being viewed';
+            acts.appendChild(view);
           }
           if (ctl.can('createBranch')) {
             acts.appendChild(
@@ -1249,9 +1257,10 @@ export class GmeProjectManagerElement extends BaseHTMLElement {
       const isCurrent = isOpenProject && state.session.commitHash === c.id;
       const line = el('div', `pm-commit${isCurrent ? ' current' : ''}`);
       line.style.paddingLeft = `${graphW}px`;
-      const hash = el('span', ctl.can('viewCommit') ? 'pm-hash link' : 'pm-hash', shortHash(c.id));
-      hash.title = `${c.id}${ctl.can('viewCommit') ? ' — click to view read-only' : ''}`;
-      if (ctl.can('viewCommit')) hash.addEventListener('click', () => void ctl.viewCommit(c.id));
+      const viewable = ctl.can('viewCommit') && !(isCurrent && !state.session.branchName);
+      const hash = el('span', viewable ? 'pm-hash link' : 'pm-hash', shortHash(c.id));
+      hash.title = `${c.id}${viewable ? ' — click to view read-only' : ''}`;
+      if (viewable) hash.addEventListener('click', () => void ctl.viewCommit(c.id));
       const labels = el('span');
       for (const b of refs.branches) labels.appendChild(el('span', 'pm-pill branch', b));
       for (const t of refs.tags) labels.appendChild(el('span', 'pm-pill tag', t));
@@ -1300,6 +1309,7 @@ export class GmeProjectManagerElement extends BaseHTMLElement {
       acts.appendChild(t);
     }
     if (ctl.can('resetBranch') && state.branches.length > 0) {
+      const atEveryHead = state.branches.every((b) => b.commitHash === c.id);
       const r = button('Reset…', async () => {
         const res = await this.openDialog({
           title: `Reset branch to ${shortHash(c.id)}`,
@@ -1317,8 +1327,8 @@ export class GmeProjectManagerElement extends BaseHTMLElement {
           danger: true,
         });
         if (res?.['branch']) await ctl.resetBranch(res['branch'], c.id);
-      }, 'pm-btn', busy);
-      r.title = 'Reset (revert) a branch head to this commit';
+      }, 'pm-btn', busy || atEveryHead);
+      r.title = atEveryHead ? 'Every branch is already at this commit' : 'Reset (revert) a branch head to this commit';
       acts.appendChild(r);
     }
     const start = state.history.start;
