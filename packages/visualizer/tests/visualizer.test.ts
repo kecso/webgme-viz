@@ -1038,6 +1038,56 @@ describe('@webgme-viz/visualizer: TerritoryController & Pluggable INodeScope', (
     viz.destroy();
   });
 
+  it('merge view badges: inside, then opposing, on an element with a status and on one without', async () => {
+    const client = new MockGmeClient() as MockGmeClient & { isDiffMergeActive?: () => boolean };
+    client.isDiffMergeActive = () => true;
+    client.put({ ...createMockNode('/root', { name: 'Root', children: ['/a', '/b'] }), getDiffStatus: () => 'unchanged' });
+    const both = (status: 'unchanged' | 'modified') => ({
+      getDiffStatus: () => status,
+      getSubtreeDiffSummary: () => ({
+        directConflicts: 0, descendantConflicts: 1, softViolations: 0, addedDescendants: 0, modifiedDescendants: 0,
+        deletedDescendants: 0, droppedCount: 0, decidedConflicts: 0, decidedChoices: [],
+      }),
+      getOpposingEdits: () => ['/other'],
+      getOpposingCount: () => 1,
+      getOpposingDecision: () => ({ decided: false, choices: [] }),
+    });
+    client.put({ ...createMockNode('/a', { parentId: '/root', name: 'A' }), ...both('unchanged') });
+    client.put({ ...createMockNode('/b', { parentId: '/root', name: 'B' }), ...both('modified') });
+    const scope: INodeScope = {
+      id: 'badge-order-scope',
+      resolvePatterns: (ctx) => (ctx.activeObjectId ? { [ctx.activeObjectId]: { children: 1 } } : {}),
+      project: (_ctx, _client, loadedIds) => ({
+        nodes: loadedIds.has('/a')
+          ? [
+              { id: '/a', x: 0, y: 0, w: 80, h: 40, label: 'A', ports: [] },
+              { id: '/b', x: 120, y: 0, w: 80, h: 40, label: 'B', ports: [] },
+            ]
+          : [],
+        edges: [],
+      }),
+      applyIntent: () => {},
+    };
+    const viz = new WebGMEVisualizer({
+      client,
+      flavor: {
+        id: 'badge-order-flavor',
+        scope,
+        capabilities: { allowRotation: false, connectToConnection: false, allowDragCopy: false, editableTabs: false, nodeDragMode: 'disabled' },
+        defaultLayout: { id: 'none', layout: (_s) => ({ nodes: _s.nodes, edges: _s.edges }) } as unknown as ILayoutEngine,
+        autoLayout: false,
+        persistLayout: false,
+      },
+      initialContext: { activeObjectId: '/root' },
+    });
+    viz.start();
+    await Promise.resolve();
+    const texts = (id: string) => (viz.engine.getNodes().find((n) => n.id === id)?.badges ?? []).map((b) => b.text).filter((x) => x === '▼1' || x === '⇄1');
+    expect(texts('/a')).toEqual(['▼1', '⇄1']);
+    expect(texts('/b')).toEqual(['▼1', '⇄1']);
+    viz.destroy();
+  });
+
   it('supports Layer 1 protectedMode, transient highlights, reproject, focusNode/fitToContent, and Aim 2 diff enrichment', async () => {
     let diffActive = true;
     const client = new MockGmeClient() as MockGmeClient & { isDiffMergeActive?: () => boolean };
