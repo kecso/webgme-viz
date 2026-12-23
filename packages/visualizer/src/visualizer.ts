@@ -398,6 +398,11 @@ export class WebGMEVisualizer {
     const choiceWords = (choices: readonly MergeChoice[]): string =>
       [...new Set(choices)].map((x) => (x === 'none' ? 'neither' : x)).join(', ');
     const decidedNote = (choices: readonly MergeChoice[]): string => `Decided: keep ${choiceWords(choices)}.`;
+    // What the conflict is about, in a line (the explanation is in the list).
+    const said = (c: ConflictInfo): string => {
+      const t = String(c.summary ?? '').replace(/\s+/g, ' ').trim();
+      return t ? `: ${t.length > 90 ? `${t.slice(0, 89)}…` : t}` : '';
+    };
     const conflictBadge = (conflicts: readonly ConflictInfo[]): SceneBadge => {
       const placed = conflicts.filter((c) => c.position !== undefined);
       const choices = conflicts.map(choiceOf);
@@ -412,7 +417,7 @@ export class WebGMEVisualizer {
       return {
         text: `!${at.join(',')}/${placed[0]!.total ?? '?'}`,
         tone,
-        title: placed.map((c) => `Conflict ${c.position}/${c.total ?? '?'} · ${c.kind}`).join('\n') + note,
+        title: placed.map((c) => `Conflict ${c.position}/${c.total ?? '?'} · ${c.kind}${said(c)}`).join('\n') + note,
       };
     };
     // The conflicts of an element: the flavor's (which counts a mirror's) else the client's own.
@@ -480,6 +485,19 @@ export class WebGMEVisualizer {
       return { text: `⇄${n}`, tone: 'both', strong: true, action: 'diff:opposing', title: `${n} opposing edit(s). Click to go there.` };
     };
 
+    // The conflicts an element holds (its ports, its attributes) that no diagram below it shows: they are on its box, so
+    // the box says so, one badge that lists them all. Where going inside opens a diagram, the badge of the conflicts inside does.
+    const heldHere = (g: GmeNodeLike): readonly ConflictInfo[] => {
+      const summary = g.getSubtreeDiffSummary?.();
+      if (!summary || summary.descendantConflicts <= 0 || g_hasDeeper(g)) return [];
+      return (g.getHeldConflicts?.() ?? []).filter((c) => c.position !== undefined || c.kind);
+    };
+    const byConflict = (a: readonly ConflictInfo[], b: readonly ConflictInfo[]): ConflictInfo[] => {
+      const out = new Map<string, ConflictInfo>();
+      for (const c of [...a, ...b]) if (!out.has(c.conflictId)) out.set(c.conflictId, c);
+      return [...out.values()].sort((x, y) => (x.position ?? 0) - (y.position ?? 0));
+    };
+
     for (const node of nodes) {
       const gmeNode = client.getNode(node.id);
       if (!gmeNode) continue;
@@ -496,11 +514,22 @@ export class WebGMEVisualizer {
           node.opacity = node.opacity ?? 0.55;
         }
         const badges: SceneBadge[] = [...(node.badges ?? [])];
-        const sb = statusBadge(status, conflictsOf(node, gmeNode));
-        // A flavor that put a conflict badge on the element itself keeps it (one "!" per element).
-        const hasConflictBadge = status === 'conflicted' && badges.some((b) => b.text.startsWith('!') && b.tone === 'danger');
-        if (sb && !hasConflictBadge && !badges.some((b) => b.text === sb.text && b.tone === sb.tone)) {
+        const own = conflictsOf(node, gmeNode);
+        const held = heldHere(gmeNode);
+        // One "!" per element, listing every conflict it is in or holds.
+        const all = status === 'conflicted' || held.length > 0 ? byConflict(own, held) : own;
+        const sb = status === 'conflicted' || held.length === 0 ? statusBadge(status, all) : null;
+        const flavorAt = status === 'conflicted' ? badges.findIndex((b) => b.text.startsWith('!') && (b.tone === 'danger' || b.tone === 'muted')) : -1;
+        if (flavorAt >= 0) {
+          // A flavor that put a conflict badge on the element itself keeps it, with the held conflicts added to it.
+          if (held.some((c) => !own.some((o) => o.conflictId === c.conflictId))) badges[flavorAt] = conflictBadge(all);
+        } else if (sb && !badges.some((b) => b.text === sb.text && b.tone === sb.tone)) {
           badges.push(sb);
+        } else if (!sb && held.length > 0) {
+          // Changed in some other way (modified, added...), and holding conflicts: its status badge, and the conflicts.
+          const st = statusBadge(status, own);
+          if (st && !badges.some((b) => b.text === st.text && b.tone === st.tone)) badges.push(st);
+          badges.push(conflictBadge(held as ConflictInfo[]));
         }
         const summary = gmeNode.getSubtreeDiffSummary?.();
         if (summary && summary.descendantConflicts > 0 && g_hasDeeper(gmeNode)) {
@@ -524,6 +553,8 @@ export class WebGMEVisualizer {
       } else {
         const summary = gmeNode.getSubtreeDiffSummary?.();
         const extra: SceneBadge[] = [];
+        const held = heldHere(gmeNode);
+        if (held.length > 0) extra.push(conflictBadge(held));
         // The same order as on an element with a status: inside, then opposing.
         if (summary && summary.descendantConflicts > 0 && g_hasDeeper(gmeNode)) {
           extra.push(descendantBadge(summary.descendantConflicts, summary.decidedConflicts, summary.decidedChoices));

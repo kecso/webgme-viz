@@ -1088,6 +1088,65 @@ describe('@webgme-viz/visualizer: TerritoryController & Pluggable INodeScope', (
     viz.destroy();
   });
 
+  it('merge view badges: a box that holds conflicts no diagram below shows gets one "!" that lists them all', async () => {
+    const client = new MockGmeClient() as MockGmeClient & { isDiffMergeActive?: () => boolean };
+    client.isDiffMergeActive = () => true;
+    client.put({ ...createMockNode('/root', { name: 'Root', children: ['/a', '/b', '/c'] }), getDiffStatus: () => 'unchanged' });
+    const conflict = (n: number, kind: string, summary: string) => ({
+      conflictId: 'c' + n, kind, position: n, total: 2, summary, primaryPath: '/x', allowedChoices: ['mine', 'theirs'] as const,
+    });
+    const holding = (status: 'unchanged' | 'modified', deeper: boolean, held: ReturnType<typeof conflict>[]) => ({
+      getDiffStatus: () => status,
+      hasDeeperDiagram: () => deeper,
+      getHeldConflicts: () => held,
+      getSubtreeDiffSummary: () => ({
+        directConflicts: 0, descendantConflicts: held.length, softViolations: 0, addedDescendants: 0, modifiedDescendants: 0,
+        deletedDescendants: 0, droppedCount: 0, decidedConflicts: 0, decidedChoices: [],
+      }),
+    });
+    const two = [conflict(1, 'OBSTRUCTION', 'Mine removes the port'), conflict(2, 'SET_DELETE', 'Theirs removes the port')];
+    client.put({ ...createMockNode('/a', { parentId: '/root', name: 'A' }), ...holding('unchanged', false, two) });
+    client.put({ ...createMockNode('/b', { parentId: '/root', name: 'B' }), ...holding('modified', false, [two[1]!]) });
+    client.put({ ...createMockNode('/c', { parentId: '/root', name: 'C' }), ...holding('unchanged', true, two) });
+    const scope: INodeScope = {
+      id: 'held-scope',
+      resolvePatterns: (ctx) => (ctx.activeObjectId ? { [ctx.activeObjectId]: { children: 1 } } : {}),
+      project: (_ctx, _client, loadedIds) => ({
+        nodes: loadedIds.has('/a')
+          ? ['/a', '/b', '/c'].map((id, i) => ({ id, x: i * 120, y: 0, w: 80, h: 40, label: id, ports: [] }))
+          : [],
+        edges: [],
+      }),
+      applyIntent: () => {},
+    };
+    const viz = new WebGMEVisualizer({
+      client,
+      flavor: {
+        id: 'held-flavor',
+        scope,
+        capabilities: { allowRotation: false, connectToConnection: false, allowDragCopy: false, editableTabs: false, nodeDragMode: 'disabled' },
+        defaultLayout: { id: 'none', layout: (_s) => ({ nodes: _s.nodes, edges: _s.edges }) } as unknown as ILayoutEngine,
+        autoLayout: false,
+        persistLayout: false,
+      },
+      initialContext: { activeObjectId: '/root' },
+    });
+    viz.start();
+    await Promise.resolve();
+    const badgesOf = (id: string) => viz.engine.getNodes().find((n) => n.id === id)?.badges ?? [];
+    // Both clashes on one badge, each named in the tooltip.
+    const a = badgesOf('/a').filter((b) => b.text.startsWith('!'));
+    expect(a).toHaveLength(1);
+    expect(a[0]?.text).toBe('!1,2/2');
+    expect(a[0]?.title).toContain('Conflict 1/2 · OBSTRUCTION: Mine removes the port');
+    expect(a[0]?.title).toContain('Conflict 2/2 · SET_DELETE: Theirs removes the port');
+    // An element with a status keeps it and gets the conflicts beside it.
+    expect(badgesOf('/b').map((x) => x.text)).toEqual(expect.arrayContaining(['~', '!2/2']));
+    // Where going inside opens a diagram, the badge of the conflicts inside speaks, not this one.
+    expect(badgesOf('/c').map((x) => x.text)).toEqual(['▼2']);
+    viz.destroy();
+  });
+
   it('supports Layer 1 protectedMode, transient highlights, reproject, focusNode/fitToContent, and Aim 2 diff enrichment', async () => {
     let diffActive = true;
     const client = new MockGmeClient() as MockGmeClient & { isDiffMergeActive?: () => boolean };

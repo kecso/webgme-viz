@@ -123,6 +123,8 @@ export interface GmeNodeLike {
   getMetaDiff?(family: string): PropertyDiffInfo & { entries?: PropertyDiffInfo[] };
   getChangedMetaFamilies?(): string[];
   getConflicts?(): ConflictInfo[];
+  /** The conflicts of the elements this one holds (its ports, attributes, parts), counting what it is an instance of. */
+  getHeldConflicts?(): ConflictInfo[];
   getConflictingNodeIds?(): string[];
 }
 
