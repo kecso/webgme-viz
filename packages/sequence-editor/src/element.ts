@@ -166,6 +166,14 @@ export class GmeSequenceEditorElement extends BaseHTMLElement {
 
     this.svgHostEl.addEventListener('click', (ev) => {
       if (!this.controller) return;
+      // A badge of a merge: the host goes where the diagrams' badge goes; it is not a selection.
+      const badge = (ev.target as Element | null)?.closest('[data-gme-action]');
+      if (badge) {
+        const id = badge.getAttribute('data-node-id');
+        const action = badge.getAttribute('data-gme-action');
+        if (id && action) this.controller.badgeAction(id, action);
+        return;
+      }
       const target = (ev.target as Element | null)?.closest('[data-seq-kind]');
       if (!target) {
         this.controller.setSelection([]);

@@ -1,6 +1,23 @@
 export type SequenceDiffStatus = 'unchanged' | 'added' | 'modified' | 'deleted' | 'conflicted';
 export type DiffStatus = SequenceDiffStatus;
 
+/** A badge of a merge on a lifeline or a message (the diagrams' badges: conflicts, inside, opposing). `action` makes it a button. */
+export interface SequenceBadge {
+  readonly text: string;
+  readonly tone?: string;
+  readonly title?: string;
+  readonly action?: string;
+  readonly strong?: boolean;
+}
+
+/** What a merge says about a drawn element: which side changed it, a ghost (a side removed it), its badges, and the values. */
+export interface SequenceDiffMarks {
+  readonly side?: 'mine' | 'theirs' | 'both';
+  readonly ghost?: boolean;
+  readonly dropped?: boolean;
+  readonly badges?: readonly SequenceBadge[];
+}
+
 export type SequenceMessageKind =
   | 'sync'
   | 'async'
@@ -28,6 +45,7 @@ export interface SequenceLifeline {
   readonly isActor?: boolean;
   readonly tooltip?: string;
   readonly status?: DiffStatus;
+  readonly diff?: SequenceDiffMarks;
 }
 
 export interface SequenceMessage {
@@ -41,6 +59,7 @@ export interface SequenceMessage {
   readonly order: number;
   readonly tooltip?: string;
   readonly status?: DiffStatus;
+  readonly diff?: SequenceDiffMarks;
 }
 
 export interface SequenceActivation {
