@@ -7,3 +7,4 @@ export * from './context.js';
 export * from './workspace.js';
 export * from './territory.js';
 export * from './visualizer.js';
+export { annotateDiffNode, sideAnnotation, type DiffTarget } from './diff-annotate.js';
