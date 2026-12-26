@@ -195,6 +195,7 @@ export class GmeToolbarElement extends BaseHTMLElement {
           background: #ffffff;
           color: #0f172a;
           cursor: pointer;
+          field-sizing: content;
         }
         .tb-switch {
           display: inline-flex;
