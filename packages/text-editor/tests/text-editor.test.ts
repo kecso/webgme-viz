@@ -17,12 +17,18 @@ import {
   findSpanForNode,
   isPositionInReadOnlyRange,
   mergeDecorations,
+  applyTextChanges,
+  mapOffsetThroughChanges,
+  mergeText3,
   type ITextDocumentProvider,
   type MonacoCodeEditorLike,
   type MonacoLike,
   type MonacoModelDeltaDecoration,
+  type TextChange,
+  type TextEditContext,
   type TextEditorBackendAdapter,
   type TextNodeSpan,
+  type TextProjection,
 } from '../src/index.js';
 
 interface NodeRecord {
@@ -151,6 +157,65 @@ describe('@webgme-viz/text-editor: spans, providers, Monaco adapter & Workspace 
     expect(counts.warning).toBe(0);
   });
 
+  it('takes a projection the provider answers later and drops one that was overtaken', async () => {
+    const client = createTextMockClient();
+    client.put('/doc1', 'a.sysml', {});
+    const answers: Array<{ resolve: (p: TextProjection) => void; reject: (e: Error) => void }> = [];
+    const lateProvider: ITextDocumentProvider = {
+      id: 'late',
+      resolvePatterns: () => ({ '/doc1': { children: 0 } }),
+      project: () =>
+        new Promise<TextProjection>((resolve, reject) => {
+          answers.push({ resolve, reject });
+        }),
+    };
+    const settle = () => new Promise<void>((r) => setTimeout(r, 0));
+    const projection = (text: string): TextProjection => ({
+      text,
+      language: 'sysml',
+      spans: [{ nodeId: '/doc1', startLine: 1, startCol: 1, endLine: 1, endCol: text.length + 1 }],
+    });
+
+    const ctrl = new TextEditorController({ client, provider: lateProvider, initialActiveObjectId: '/doc1' });
+    ctrl.start();
+    await settle();
+    expect(answers).toHaveLength(1);
+    // Nothing to show until the provider answers.
+    expect(ctrl.getState().text).toBe('');
+
+    // A second projection is asked for before the first is answered; the first answers last.
+    ctrl.reproject();
+    expect(answers).toHaveLength(2);
+    answers[1].resolve(projection('second'));
+    await settle();
+    expect(ctrl.getState().text).toBe('second');
+    expect(ctrl.getState().spans).toHaveLength(1);
+    answers[0].resolve(projection('first'));
+    await settle();
+    expect(ctrl.getState().text).toBe('second');
+
+    // A provider that fails leaves the text and reports the error.
+    ctrl.reproject();
+    answers[2].reject(new Error('export failed'));
+    await settle();
+    expect(ctrl.getState().text).toBe('second');
+    expect(ctrl.getState().errorMessage).toBe('export failed');
+
+    // The next text that arrives takes the error away.
+    ctrl.reproject();
+    answers[3].resolve(projection('third'));
+    await settle();
+    expect(ctrl.getState().text).toBe('third');
+    expect(ctrl.getState().errorMessage).toBeUndefined();
+
+    // An answer that arrives after the editor is gone is dropped.
+    ctrl.reproject();
+    ctrl.destroy();
+    answers[4].resolve(projection('too late'));
+    await settle();
+    expect(ctrl.getState().text).toBe('third');
+  });
+
   it('edits WebGME string attributes via TextEditorController + createAttributeTextProvider & syncs workspace', async () => {
     const client = createTextMockClient();
     client.put('/doc1', 'controller.sysml', { code: 'part def Rover {\n  attribute mass = 2;\n}' });
@@ -158,7 +223,7 @@ describe('@webgme-viz/text-editor: spans, providers, Monaco adapter & Workspace 
 
     const provider = createAttributeTextProvider({ attributeName: 'code', language: 'sysml' });
     expect(provider.resolvePatterns(null, client)).toEqual({});
-    expect(provider.project('/unloaded', client, new Set()).text).toBe('');
+    expect((provider.project('/unloaded', client, new Set()) as TextProjection).text).toBe('');
 
     const ctrl = new TextEditorController({
       client,
@@ -515,3 +580,309 @@ describe('@webgme-viz/text-editor: spans, providers, Monaco adapter & Workspace 
     ws.dispose();
   });
 });
+
+describe('@webgme-viz/text-editor: the edits of a text and a newer text of the provider', () => {
+  const settle = () => new Promise<void>((r) => setTimeout(r, 0));
+
+  /** A provider whose text is set by the test; a save is recorded with what the editor hands over. */
+  function scriptedProvider(first: string) {
+    let text = first;
+    const saves: Array<{ text: string; edit?: TextEditContext }> = [];
+    const provider: ITextDocumentProvider = {
+      id: 'scripted',
+      resolvePatterns: () => ({ '/doc': { children: 0 } }),
+      project: () => ({
+        text,
+        language: 'sysml',
+        spans: [{ nodeId: '/doc', startLine: 1, startCol: 1, endLine: 1, endCol: 2 }],
+      }),
+      applyEdit: (next, _id, _client, edit) => {
+        saves.push({ text: next, edit });
+        text = next;
+      },
+    };
+    return {
+      provider,
+      saves,
+      set: (next: string) => {
+        text = next;
+      },
+    };
+  }
+  function start(first: string) {
+    const client = createTextMockClient();
+    client.put('/doc', 'a.sysml', {});
+    const doc = scriptedProvider(first);
+    const ctrl = new TextEditorController({ client, provider: doc.provider, initialActiveObjectId: '/doc' });
+    ctrl.start();
+    return { ctrl, ...doc };
+  }
+  /** The replacement of the first `from` in `text` by `to`. */
+  const change = (text: string, from: string, to: string): TextChange => ({
+    offset: text.indexOf(from),
+    length: from.length,
+    text: to,
+  });
+
+  it('applies replacements, follows a character through them, and merges by lines', () => {
+    const text = 'part radio : Radio;';
+    const edits: TextChange[] = [change(text, 'radio', 'r'), { offset: 6, length: 0, text: 'x' }];
+    expect(applyTextChanges(text, edits)).toBe('part rx : Radio;');
+    expect(applyTextChanges(text, [{ offset: 18, length: 5, text: '' }])).toBeNull();
+    // The keyword stays, the first letter of the name was replaced, the type moved left.
+    expect(mapOffsetThroughChanges(0, edits)).toBe(0);
+    expect(mapOffsetThroughChanges(5, edits)).toBeNull();
+    expect(mapOffsetThroughChanges(13, edits)).toBe(10);
+    // Text put in at a character moves it to the right.
+    expect(mapOffsetThroughChanges(5, [{ offset: 5, length: 0, text: 'my' }])).toBe(7);
+
+    const base = 'a\nb\nc\nd\ne';
+    expect(mergeText3(base, 'a\nB\nc\nd\ne', 'a\nb\nc\nD\ne')).toBe('a\nB\nc\nD\ne');
+    expect(mergeText3(base, 'a\nb\nc\nd\ne\nf', 'b\nc\nd\ne')).toBe('b\nc\nd\ne\nf');
+    expect(mergeText3(base, 'a\nx\nc\nd\ne', 'a\nx\nc\nd\ne')).toBe('a\nx\nc\nd\ne');
+    // The same line changed differently, and changes at lines next to each other.
+    expect(mergeText3(base, 'a\nB\nc\nd\ne', 'a\nbb\nc\nd\ne')).toBeNull();
+    expect(mergeText3(base, 'a\nB\nc\nd\ne', 'a\nb\nC\nd\ne')).toBeNull();
+  });
+
+  it('hands the replacements since the provider\'s text to the save', async () => {
+    const base = 'part radio : Radio;';
+    const { ctrl, saves } = start(base);
+    await settle();
+    expect(ctrl.getState().text).toBe(base);
+
+    const one = change(base, 'radio', 'radioB');
+    ctrl.setDraftText('part radioB : Radio;', [one]);
+    const two: TextChange = { offset: 0, length: 0, text: 'ref ' };
+    ctrl.setDraftText('ref part radioB : Radio;', [two]);
+    expect(await ctrl.commit()).toBe(true);
+    expect(saves).toHaveLength(1);
+    expect(saves[0].edit?.baseText).toBe(base);
+    expect(saves[0].edit?.baseSpans).toHaveLength(1);
+    expect(saves[0].edit?.changes).toEqual([one, two]);
+
+    // After the save the saved text is where the next edits start from.
+    await settle();
+    ctrl.setDraftText('ref part radioC : Radio;', [change('ref part radioB : Radio;', 'radioB', 'radioC')]);
+    expect(await ctrl.commit()).toBe(true);
+    expect(saves[1].edit?.baseText).toBe('ref part radioB : Radio;');
+    expect(saves[1].edit?.changes).toHaveLength(1);
+
+    // A text set without its replacements, or with ones that do not give it: not followed.
+    await settle();
+    ctrl.setDraftText('part x;');
+    expect(await ctrl.commit()).toBe(true);
+    expect(saves[2].edit?.changes).toBeUndefined();
+    await settle();
+    ctrl.setDraftText('part y;', [{ offset: 0, length: 0, text: 'zzz' }]);
+    expect(await ctrl.commit()).toBe(true);
+    expect(saves[3].edit?.changes).toBeUndefined();
+
+    // Back at the provider's text and on from there: followed again.
+    await settle();
+    ctrl.setDraftText('part z;');
+    ctrl.setDraftText('part y;');
+    ctrl.setDraftText('part yy;', [{ offset: 6, length: 0, text: 'y' }]);
+    expect(await ctrl.commit()).toBe(true);
+    expect(saves[4].edit?.changes).toEqual([{ offset: 6, length: 0, text: 'y' }]);
+
+    // Replacements reported late, each with the text that all of them give (several characters
+    // put in at once in Monaco): followed all the same.
+    await settle();
+    const late: TextChange[] = [
+      { offset: 5, length: 2, text: 'r' },
+      { offset: 6, length: 0, text: 'a' },
+      { offset: 7, length: 0, text: 'd' },
+    ];
+    for (const c of late) ctrl.setDraftText('part rad;', [c]);
+    expect(await ctrl.commit()).toBe(true);
+    expect(saves[5].text).toBe('part rad;');
+    expect(saves[5].edit?.changes).toEqual(late);
+    // One of them missing: the rest does not give the text, and is not handed on.
+    await settle();
+    ctrl.setDraftText('part radio;', [{ offset: 8, length: 0, text: 'i' }]);
+    expect(await ctrl.commit()).toBe(true);
+    expect(saves[6].edit?.changes).toBeUndefined();
+    ctrl.destroy();
+  });
+
+  it('holds the text while a save waits for its answer', async () => {
+    const base = 'part radio : Radio;';
+    const { ctrl, provider, saves } = start(base);
+    await settle();
+    // The save answers when the test lets it.
+    let answer: (err?: Error) => void = () => {};
+    const record = provider.applyEdit!.bind(provider);
+    provider.applyEdit = (next, id, client, edit) => {
+      record(next, id, client, edit);
+      return new Promise<void>((resolve, reject) => {
+        answer = (err) => (err ? reject(err) : resolve());
+      });
+    };
+
+    ctrl.setDraftText('part radioB : Radio;');
+    const first = ctrl.commit();
+    expect(ctrl.getState().saving).toBe(true);
+    // Not saved again, not edited, not reverted.
+    expect(await ctrl.commit()).toBe(false);
+    ctrl.setDraftText('part radioC : Radio;');
+    ctrl.revert();
+    expect(ctrl.getState().text).toBe('part radioB : Radio;');
+    expect(saves).toHaveLength(1);
+    answer();
+    expect(await first).toBe(true);
+    expect(ctrl.getState().saving).toBe(false);
+    expect(ctrl.getState().dirty).toBe(false);
+
+    // A refused save lets the text go as well, with its reason.
+    await settle();
+    ctrl.setDraftText('part radioC : Radio;');
+    const second = ctrl.commit();
+    expect(ctrl.getState().saving).toBe(true);
+    answer(new Error('Not saved: the branch has moved'));
+    expect(await second).toBe(false);
+    expect(ctrl.getState().saving).toBe(false);
+    expect(ctrl.getState().errorMessage).toBe('Not saved: the branch has moved');
+    ctrl.setDraftText('part radioD : Radio;');
+    expect(ctrl.getState().text).toBe('part radioD : Radio;');
+    ctrl.destroy();
+  });
+
+  it('keeps edited text when the provider has a newer text', async () => {
+    const base = 'package P {\n    part a;\n    part b;\n    part c;\n}';
+    const { ctrl, set, saves } = start(base);
+    await settle();
+    const replaced: string[] = [];
+    const backend: TextEditorBackendAdapter = {
+      setValue: (t) => replaced.push(`set:${t}`),
+      replaceValue: (t) => replaced.push(`replace:${t}`),
+      getValue: () => '',
+      setLanguage: () => {},
+      setReadOnly: () => {},
+      setDecorations: () => {},
+      setReadOnlyRanges: () => {},
+      revealRange: () => {},
+      onDidChangeContent: () => () => {},
+      onDidChangeCursorPosition: () => () => {},
+      dispose: () => {},
+    };
+    ctrl.attachBackend(backend);
+    replaced.length = 0;
+
+    // Edited at one line, changed in the model at another: both are in the text, and it is still to be saved.
+    const mine = base.replace('part a;', 'part a2;');
+    ctrl.setDraftText(mine, [change(base, 'part a;', 'part a2;')]);
+    replaced.length = 0;
+    const theirs = base.replace('part c;', 'part c2;');
+    set(theirs);
+    ctrl.reproject();
+    await settle();
+    const merged = base.replace('part a;', 'part a2;').replace('part c;', 'part c2;');
+    expect(ctrl.getState().text).toBe(merged);
+    expect(ctrl.getState().savedText).toBe(theirs);
+    expect(ctrl.getState().dirty).toBe(true);
+    expect(ctrl.getState().outdated).toBe(false);
+    // The newer text of the same document replaces the old one in place.
+    expect(replaced).toEqual([`replace:${merged}`]);
+    expect(await ctrl.commit()).toBe(true);
+    expect(saves[0].text).toBe(merged);
+    expect(saves[0].edit?.baseText).toBe(theirs);
+    // The replacements were made in the older text: they are not handed over.
+    expect(saves[0].edit?.changes).toBeUndefined();
+
+    // Edited and changed at the same line: the edited text stays and cannot be saved.
+    await settle();
+    const mine2 = merged.replace('part b;', 'part mine;');
+    ctrl.setDraftText(mine2);
+    set(merged.replace('part b;', 'part theirs;'));
+    ctrl.reproject();
+    await settle();
+    expect(ctrl.getState().text).toBe(mine2);
+    expect(ctrl.getState().outdated).toBe(true);
+    expect(ctrl.getState().errorMessage).toMatch(/has changed in the model/);
+    expect(await ctrl.commit()).toBe(false);
+    expect(saves).toHaveLength(1);
+    // Typing on does not take the notice away.
+    ctrl.setDraftText(mine2 + '\n');
+    expect(ctrl.getState().errorMessage).toMatch(/has changed in the model/);
+    // Revert shows the model's text.
+    ctrl.revert();
+    expect(ctrl.getState().text).toBe(merged.replace('part b;', 'part theirs;'));
+    expect(ctrl.getState().dirty).toBe(false);
+    expect(ctrl.getState().outdated).toBe(false);
+    expect(ctrl.getState().errorMessage).toBeUndefined();
+    ctrl.destroy();
+  });
+
+  it('takes the replacements of a Monaco event and replaces a text in place', () => {
+    let value = 'ab\ncd';
+    let contentCb: Parameters<MonacoCodeEditorLike['onDidChangeModelContent']>[0] | null = null;
+    const applied: unknown[] = [];
+    const positionAt = (offset: number) => {
+      const before = value.slice(0, offset).split('\n');
+      return { lineNumber: before.length, column: before[before.length - 1].length + 1 };
+    };
+    const model = {
+      getValue: () => value,
+      setValue: (v: string) => {
+        value = v;
+      },
+      getPositionAt: positionAt,
+      applyEdits: (edits: readonly { range: unknown; text: string }[]) => {
+        applied.push(...edits);
+        value = 'ab\nXd';
+      },
+    };
+    const setValues: string[] = [];
+    const editor: MonacoCodeEditorLike = {
+      getValue: () => value,
+      setValue: (v) => {
+        setValues.push(v);
+        value = v;
+      },
+      getModel: () => model,
+      updateOptions: () => {},
+      deltaDecorations: () => [],
+      revealRangeInCenter: () => {},
+      setPosition: () => {},
+      onDidChangeModelContent: (cb) => {
+        contentCb = cb;
+        return { dispose: () => {} };
+      },
+      onDidChangeCursorPosition: () => ({ dispose: () => {} }),
+      dispose: () => {},
+    };
+    const monaco: MonacoLike = { editor: { create: () => editor } };
+    const adapter = createMonacoTextEditorAdapter(monaco, {} as HTMLElement);
+
+    const seen: Array<{ text: string; changes?: readonly TextChange[] }> = [];
+    adapter.onDidChangeContent((text, changes) => seen.push({ text, changes }));
+    // Two cursors: both replacements are placed in the text before the event.
+    value = 'Xab\nYcd';
+    contentCb?.({
+      changes: [
+        { rangeOffset: 0, rangeLength: 0, text: 'X' },
+        { rangeOffset: 3, rangeLength: 0, text: 'Y' },
+      ],
+    });
+    expect(seen[0].text).toBe('Xab\nYcd');
+    expect(seen[0].changes).toEqual([
+      { offset: 3, length: 0, text: 'Y' },
+      { offset: 0, length: 0, text: 'X' },
+    ]);
+    expect(applyTextChanges('ab\ncd', seen[0].changes ?? [])).toBe('Xab\nYcd');
+    // An event without its changes: only the text.
+    contentCb?.();
+    expect(seen[1].changes).toBeUndefined();
+
+    // A newer text: one edit of the part that differs, made on the model.
+    value = 'ab\ncd';
+    adapter.replaceValue?.('ab\nXd');
+    expect(applied).toEqual([
+      { range: { startLineNumber: 2, startColumn: 1, endLineNumber: 2, endColumn: 2 }, text: 'X' },
+    ]);
+    expect(setValues).toEqual([]);
+    adapter.dispose();
+  });
+});
+

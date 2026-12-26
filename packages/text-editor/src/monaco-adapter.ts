@@ -1,5 +1,6 @@
 import { isPositionInReadOnlyRange } from './core.js';
 import type {
+  TextChange,
   TextDecorationItem,
   TextEditorBackendAdapter,
   TextLineRange,
@@ -37,6 +38,8 @@ export interface MonacoModelDeltaDecoration {
 export interface MonacoModelLike {
   getValue(): string;
   setValue(val: string): void;
+  getPositionAt?(offset: number): { lineNumber: number; column: number };
+  applyEdits?(edits: readonly { readonly range: MonacoRangeLike; readonly text: string }[]): unknown;
 }
 
 export interface MonacoMouseEventLike {
@@ -79,7 +82,15 @@ export interface MonacoCodeEditorLike {
     readonly run: (editor: MonacoCodeEditorLike) => void;
   }): { dispose(): void };
   getTargetAtClientPoint?(clientX: number, clientY: number): MonacoMouseEventLike['target'] | null;
-  onDidChangeModelContent(cb: () => void): { dispose(): void };
+  onDidChangeModelContent(
+    cb: (ev?: {
+      readonly changes?: readonly {
+        readonly rangeOffset: number;
+        readonly rangeLength: number;
+        readonly text: string;
+      }[];
+    }) => void,
+  ): { dispose(): void };
   onDidChangeCursorPosition(
     cb: (ev: { position: { lineNumber: number; column: number } }) => void,
   ): { dispose(): void };
@@ -176,7 +187,7 @@ export function createMonacoTextEditorAdapter(
   let revealDecorationIds: string[] = [];
   let readOnlyRanges: readonly TextLineRange[] = [];
   let latestDecorations: readonly TextDecorationItem[] = [];
-  let contentListener: ((text: string) => void) | null = null;
+  let contentListener: ((text: string, changes?: readonly TextChange[]) => void) | null = null;
   let cursorListener: ((pos: TextPosition) => void) | null = null;
   let lastValidText = '';
 
@@ -197,9 +208,15 @@ export function createMonacoTextEditorAdapter(
     }
   }
 
-  const contentSub = editor.onDidChangeModelContent(() => {
+  const contentSub = editor.onDidChangeModelContent((ev) => {
     lastValidText = editor.getValue();
-    contentListener?.(lastValidText);
+    // The changes of one event are all placed in the text before it: made from the end, each fits.
+    const changes = ev?.changes
+      ? [...ev.changes]
+          .sort((x, y) => y.rangeOffset - x.rangeOffset)
+          .map((c) => ({ offset: c.rangeOffset, length: c.rangeLength, text: c.text }))
+      : undefined;
+    contentListener?.(lastValidText, changes);
   });
 
   const cursorSub = editor.onDidChangeCursorPosition((ev) => {
@@ -296,6 +313,39 @@ export function createMonacoTextEditorAdapter(
       if (editor.getValue() === text) return;
       lastValidText = text;
       editor.setValue(text);
+    },
+    replaceValue(text: string): void {
+      const before = editor.getValue();
+      if (before === text) return;
+      const model = editor.getModel();
+      if (!model?.applyEdits || !model.getPositionAt) {
+        lastValidText = text;
+        editor.setValue(text);
+        return;
+      }
+      // One edit of the part that differs: the cursor and the view outside it stay where they are.
+      let start = 0;
+      const max = Math.min(before.length, text.length);
+      while (start < max && before[start] === text[start]) start += 1;
+      let end = 0;
+      while (end < max - start && before[before.length - 1 - end] === text[text.length - 1 - end]) {
+        end += 1;
+      }
+      const from = model.getPositionAt(start);
+      const to = model.getPositionAt(before.length - end);
+      lastValidText = text;
+      model.applyEdits([
+        {
+          range: {
+            startLineNumber: from.lineNumber,
+            startColumn: from.column,
+            endLineNumber: to.lineNumber,
+            endColumn: to.column,
+          },
+          text: text.slice(start, text.length - end),
+        },
+      ]);
+      if (editor.getValue() !== text) editor.setValue(text);
     },
     getValue(): string {
       return editor.getValue();
@@ -431,7 +481,9 @@ export function createMonacoTextEditorAdapter(
       const p = target?.position;
       return p ? { line: p.lineNumber, col: p.column } : null;
     },
-    onDidChangeContent(listener: (text: string) => void): () => void {
+    onDidChangeContent(
+      listener: (text: string, changes?: readonly TextChange[]) => void,
+    ): () => void {
       contentListener = listener;
       return () => {
         if (contentListener === listener) contentListener = null;

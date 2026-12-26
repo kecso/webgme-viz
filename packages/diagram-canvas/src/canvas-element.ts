@@ -20,6 +20,7 @@ import {
   type ScenePort,
   type WebGmeDragPayload,
 } from '@webgme-viz/diagram-core';
+import { fanTrunk, type FanTrunk } from './fan-trunk.js';
 import {
   computeLabelAnchor,
   computeSegmentCrossings,
@@ -237,12 +238,16 @@ const BADGE_TONE_STYLES: Record<
   NonNullable<SceneBadge['tone']>,
   { fill: string; stroke: string; text: string }
 > = {
+  mine: { fill: '#dbeafe', stroke: '#2563eb', text: '#1d4ed8' },
+  theirs: { fill: '#fee2e2', stroke: '#dc2626', text: '#b91c1c' },
   neutral: { fill: '#f1f5f9', stroke: '#cbd5e1', text: '#334155' },
   info: { fill: '#e0f2fe', stroke: '#7dd3fc', text: '#0369a1' },
   accent: { fill: '#cffafe', stroke: '#67e8f9', text: '#0e7490' },
   success: { fill: '#dcfce7', stroke: '#86efac', text: '#15803d' },
   warning: { fill: '#fef3c7', stroke: '#fcd34d', text: '#b45309' },
   danger: { fill: '#fee2e2', stroke: '#fca5a5', text: '#b91c1c' },
+  alert: { fill: '#dc2626', stroke: '#991b1b', text: '#ffffff' },
+  both: { fill: '#ede9fe', stroke: '#7c3aed', text: '#5b21b6' },
   muted: { fill: '#f8fafc', stroke: '#e2e8f0', text: '#64748b' },
 };
 
@@ -601,11 +606,21 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
         .node-group.hl-focus .selection-ring { stroke: var(--gme-focus-color, #2563eb); stroke-width: 3; fill: rgba(37,99,235,0.07); }
         .node-group.hl-cascade-drop .selection-ring { stroke: var(--gme-cascade-drop, #ea580c); stroke-width: 2.75; stroke-dasharray: 4,2; fill: rgba(234,88,12,0.10); }
         .node-group.hl-cascade-resolve .selection-ring { stroke: var(--gme-cascade-resolve, #16a34a); stroke-width: 2.75; fill: rgba(22,163,74,0.10); }
+        /* Which side changed it (merge): mine blue, theirs red, both purple. The status gives the line style. */
+        .node-group.side-mine .selection-ring { stroke: var(--gme-side-mine, #2563eb); fill: rgba(37,99,235,0.07); }
+        .node-group.side-theirs .selection-ring { stroke: var(--gme-side-theirs, #dc2626); fill: rgba(220,38,38,0.07); }
+        .node-group.side-both .selection-ring { stroke: var(--gme-side-both, #7c3aed); fill: rgba(124,58,237,0.07); }
+        .node-group.status-deleted.side-mine .selection-ring, .node-group.status-deleted.side-theirs .selection-ring, .node-group.status-deleted.side-both .selection-ring { stroke-dasharray: 5,3; stroke-width: 2.25; }
+        .node-group.status-conflicted.side-mine .selection-ring, .node-group.status-conflicted.side-theirs .selection-ring, .node-group.status-conflicted.side-both .selection-ring { stroke-width: 3.25; }
+        .node-group.status-conflicted { filter: drop-shadow(0 0 3px var(--gme-diff-conflicted-glow, #f59e0b)); }
+        .node-group.is-dropped .selection-ring { stroke-dasharray: 3,3; }
         .node-group.is-ghost { opacity: 0.55; }
         .node-group.drop-accept .selection-ring { stroke: var(--gme-valid-target, #16a34a); stroke-width: 2.5; fill: rgba(22,163,74,0.08); }
         .node-group.drop-reject .selection-ring { stroke: var(--gme-invalid-target, #dc2626); stroke-width: 2; stroke-dasharray: 4,2; fill: rgba(220,38,38,0.06); }
         .node-group.valid-conn-target .selection-ring { stroke: var(--gme-valid-target, #16a34a); stroke-width: 2.25; stroke-dasharray: 4,2; fill: rgba(22,163,74,0.06); }
         .node-diff-badge rect { stroke-width: 1; }
+        .node-diff-badge[data-gme-action] { cursor: pointer; }
+        .node-diff-badge[data-gme-action]:hover rect { stroke-width: 2; filter: brightness(0.95); }
         .node-diff-badge text { font-size: 7.5px; font-weight: 700; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; pointer-events: none; }
         .edge-group.status-added .edge-path, .edge-group.hl-added .edge-path { stroke: var(--gme-diff-added, #16a34a); stroke-width: 2; }
         .edge-group.status-modified .edge-path, .edge-group.hl-modified .edge-path { stroke: var(--gme-diff-modified, #0284c7); stroke-width: 2; }
@@ -616,6 +631,11 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
         .edge-group.hl-focus .edge-path { stroke: var(--gme-focus-color, #2563eb); stroke-width: 2.75; }
         .edge-group.hl-cascade-drop .edge-path { stroke: var(--gme-cascade-drop, #ea580c); stroke-dasharray: 4,2; stroke-width: 2.75; }
         .edge-group.hl-cascade-resolve .edge-path { stroke: var(--gme-cascade-resolve, #16a34a); stroke-width: 2.75; }
+        .edge-group.side-mine .edge-path { stroke: var(--gme-side-mine, #2563eb); stroke-width: 2.5; }
+        .edge-group.side-theirs .edge-path { stroke: var(--gme-side-theirs, #dc2626); stroke-width: 2.5; }
+        .edge-group.side-both .edge-path { stroke: var(--gme-side-both, #7c3aed); stroke-width: 2.5; }
+        .edge-group.is-dropped .edge-path, .edge-group.status-deleted .edge-path { stroke-dasharray: 5,3; }
+        .edge-group.status-conflicted { filter: drop-shadow(0 0 2.5px var(--gme-diff-conflicted-glow, #f59e0b)); }
         .edge-group.is-ghost { opacity: 0.5; }
         .port-pin { cursor: crosshair; transition: r 0.1s ease; }
         .port-pin.valid-target { stroke: var(--gme-valid-target, #16a34a) !important; fill: #bbf7d0 !important; stroke-width: 2.5 !important; }
@@ -1633,9 +1653,29 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
       .filter((n) => n.data?.['isDiagramFrame'] !== true && n.isContainer !== true)
       .map((n) => ({ x: n.x, y: n.y, w: n.w, h: n.h }));
 
+    // Edges of one fan group (`data.fanGroup`, e.g. the branches of a retyped part) leave their box on one shared run.
+    const fans = new Map<string, FanTrunk>();
+    const fanGroups = new Map<string, { id: string; points: Point[] }[]>();
     for (const edge of edges) {
-      const pts = edge.routedPoints;
+      const group = edge.data?.['fanGroup'];
+      if (typeof group !== 'string' || !edge.routedPoints || edge.routedPoints.length < 3) continue;
+      const list = fanGroups.get(group) ?? [];
+      list.push({ id: edge.id, points: edge.routedPoints });
+      fanGroups.set(group, list);
+    }
+    for (const [group, list] of fanGroups) {
+      const fan = fanTrunk(list);
+      if (fan) fans.set(group, fan);
+    }
+    const drawnTrunks = new Set<FanTrunk>();
+
+    for (const edge of edges) {
+      let pts = edge.routedPoints;
       if (!pts || pts.length < 2) continue;
+      const groupKey = edge.data?.['fanGroup'];
+      const fan = typeof groupKey === 'string' ? fans.get(groupKey) : undefined;
+      const fanRoute = fan?.routes.get(edge.id);
+      if (fanRoute) pts = fanRoute.full;
 
       const edgeChannels = this.engine.getEntityHighlightChannels(edge.id);
       const edgeClasses = ['edge-group'];
@@ -1662,14 +1702,17 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
         g.appendChild(titleEl);
       }
 
-      const d = pointsToSvgPath(pts, {
+      const pathOptions = {
         bezier: edge.style?.lineType === 'bezier',
         cornerRadius: edge.style?.cornerRadius ?? (edge.style?.lineType === 'orthogonal' ? 5 : 0),
         crossings: edge.style?.jumpCrossings ? crossings.get(edge.id) : undefined,
-      });
+      };
+      const hitD = pointsToSvgPath(pts, pathOptions);
+      // The colour is drawn from the fork on; the run before it is drawn once, in the neutral colour.
+      const d = fanRoute ? pointsToSvgPath(fanRoute.branch, pathOptions) : hitD;
 
-      g.appendChild(svgEl('path', { class: 'edge-shadow', d }));
-      g.appendChild(svgEl('path', { class: 'edge-hit', d }));
+      g.appendChild(svgEl('path', { class: 'edge-shadow', d: hitD }));
+      g.appendChild(svgEl('path', { class: 'edge-hit', d: hitD }));
 
       const pathAttrs: Record<string, string | number> = {
         class: 'edge-path',
@@ -1678,8 +1721,26 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
         'stroke-width': edge.style?.width ?? 1.5,
       };
       if (edge.style?.dashArray) pathAttrs['stroke-dasharray'] = edge.style.dashArray;
-      if (edge.style?.startMarker && edge.style.startMarker !== 'none') {
+      if (edge.style?.startMarker && edge.style.startMarker !== 'none' && !fanRoute) {
         pathAttrs['marker-start'] = `url(#marker-${edge.style.startMarker})`;
+      }
+      if (fan && fanRoute && !drawnTrunks.has(fan)) {
+        drawnTrunks.add(fan);
+        const trunkG = svgEl('g', { class: 'edge-group edge-fan-trunk', 'pointer-events': 'none' });
+        const trunkAttrs: Record<string, string | number> = {
+          class: 'edge-path',
+          d: pointsToSvgPath(fan.trunk, { bezier: false, cornerRadius: 0 }),
+          stroke: 'var(--gme-edge-color, #1f2937)',
+          'stroke-width': edge.style?.width ?? 1.5,
+        };
+        if (edge.style?.startMarker && edge.style.startMarker !== 'none') {
+          trunkAttrs['marker-start'] = `url(#marker-${edge.style.startMarker})`;
+        }
+        trunkG.appendChild(svgEl('path', trunkAttrs));
+        trunkG.appendChild(
+          svgEl('circle', { cx: fan.fork.x, cy: fan.fork.y, r: 3, fill: 'var(--gme-edge-color, #1f2937)' }),
+        );
+        this.edgesLayer.appendChild(trunkG);
       }
       if (edge.style?.endMarker && edge.style.endMarker !== 'none') {
         pathAttrs['marker-end'] = `url(#marker-${edge.style.endMarker})`;
@@ -2076,11 +2137,14 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
         for (let bIdx = node.badges.length - 1; bIdx >= 0; bIdx--) {
           const badge = node.badges[bIdx]!;
           const tone = BADGE_TONE_STYLES[badge.tone ?? 'neutral'];
-          const w = Math.max(15, badge.text.length * 4.9 + 8);
+          const big = badge.strong === true;
+          const w = big ? Math.max(20, badge.text.length * 6.6 + 10) : Math.max(15, badge.text.length * 4.9 + 8);
+          const h = big ? 16 : 12.5;
           rightCursor -= w;
           const bg = svgEl('g', {
             class: 'node-diff-badge',
-            transform: `translate(${rightCursor} -7)`,
+            transform: `translate(${rightCursor} ${big ? -9 : -7})`,
+            ...(badge.action ? { 'data-gme-action': badge.action } : {}),
           });
           if (badge.title) {
             const titleEl = svgEl('title');
@@ -2092,17 +2156,18 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
               x: 0,
               y: 0,
               width: w,
-              height: 12.5,
-              rx: 6.25,
+              height: h,
+              rx: h / 2,
               fill: tone.fill,
               stroke: tone.stroke,
             }),
           );
           const txt = svgEl('text', {
             x: w / 2,
-            y: 8.8,
+            y: big ? 11.8 : 8.8,
             'text-anchor': 'middle',
-            'font-size': 7.5,
+            'font-size': big ? 10 : 7.5,
+            ...(big ? { style: 'font-size:10px;font-weight:800' } : {}),
             fill: tone.text,
           });
           txt.textContent = badge.text;
@@ -2172,6 +2237,7 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
       'data-node-id': node.id,
       'data-port-id': port.id,
       opacity: port.unused ? 0.35 : 1,
+      ...(port.action ? { 'data-gme-action': port.action, style: 'cursor:pointer' } : {}),
     });
 
     const title = svgEl('title');
@@ -2211,36 +2277,64 @@ export class GmeDiagramCanvasElement extends BaseHTMLElement implements ModalHos
 
     if (!usedCustomTemplate) {
       if (port.data?.['shape'] === 'square' || node.data?.['isDiagramFrame'] === true) {
+        // A port that is not there (gone from the merge): an empty dashed red square with a cross.
+        const goneSquare = port.ghost === true;
         pg.appendChild(
           svgEl('rect', {
             class: pinClasses.join(' '),
-            x: -5.5,
-            y: -5.5,
-            width: 11,
-            height: 11,
+            x: goneSquare ? -6.5 : -5.5,
+            y: goneSquare ? -6.5 : -5.5,
+            width: goneSquare ? 13 : 11,
+            height: goneSquare ? 13 : 11,
             rx: 1,
             fill: '#ffffff',
-            stroke: 'var(--gme-port-stroke, #0f172a)',
+            stroke: goneSquare ? '#b91c1c' : 'var(--gme-port-stroke, #0f172a)',
             'stroke-width': 1.5,
+            ...(goneSquare ? { 'stroke-dasharray': '2.5,2' } : {}),
             'data-node-id': node.id,
             'data-port-id': port.id,
           }),
         );
+        if (goneSquare) {
+          pg.appendChild(
+            svgEl('path', {
+              d: 'M -3 -3 L 3 3 M 3 -3 L -3 3',
+              stroke: '#b91c1c',
+              'stroke-width': 1.6,
+              fill: 'none',
+              'pointer-events': 'none',
+            }),
+          );
+        }
       } else {
         const r = port.kind === 'fixed' ? 5 : 4.5;
+        // A port that is not there (gone from the merge): an empty dashed red pin with a cross.
+        const gone = port.ghost === true;
         pg.appendChild(
           svgEl('circle', {
             class: pinClasses.join(' '),
             cx: 0,
             cy: 0,
-            r,
-            fill: port.kind === 'fixed' ? '#fef08a' : 'var(--gme-port-fill, #fff)',
-            stroke: 'var(--gme-port-stroke, #1f2937)',
+            r: gone ? 6 : r,
+            fill: gone ? '#ffffff' : port.kind === 'fixed' ? 'var(--gme-port-fixed-fill, #fef08a)' : 'var(--gme-port-fill, #fff)',
+            stroke: gone ? '#b91c1c' : 'var(--gme-port-stroke, #1f2937)',
             'stroke-width': 1.5,
+            ...(gone ? { 'stroke-dasharray': '2.5,2' } : {}),
             'data-node-id': node.id,
             'data-port-id': port.id,
           }),
         );
+        if (gone) {
+          pg.appendChild(
+            svgEl('path', {
+              d: 'M -3 -3 L 3 3 M 3 -3 L -3 3',
+              stroke: '#b91c1c',
+              'stroke-width': 1.6,
+              fill: 'none',
+              'pointer-events': 'none',
+            }),
+          );
+        }
       }
 
       // Smart inward/above port label unless hidden by compression or drawn inside an embedded fixed SVG slot

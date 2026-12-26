@@ -57,23 +57,52 @@ export interface TextProjection {
   readonly decorations?: readonly TextDecorationItem[];
 }
 
+/** One replacement: `length` characters from `offset` (0-based, in the text before it) became `text`. */
+export interface TextChange {
+  readonly offset: number;
+  readonly length: number;
+  readonly text: string;
+}
+
+/** What the editor knows about a text it saves, next to the text itself. */
+export interface TextEditContext {
+  /** The provider's text the editing started from. */
+  readonly baseText: string;
+  /** The places of the nodes in `baseText`. */
+  readonly baseSpans: readonly TextNodeSpan[];
+  /**
+   * The replacements that led from `baseText` to the saved text, in the order they were made.
+   * Absent when the editor could not follow them (a backend that reports only the text, a text
+   * set by a program, a merge with a newer text of the provider).
+   */
+  readonly changes?: readonly TextChange[];
+}
+
 export interface ITextDocumentProvider {
   readonly id: string;
   resolvePatterns(activeObjectId: string | null, client: GmeClientLike): TerritoryPatterns;
+  /**
+   * The document for the active object. A provider that cannot answer at once returns a promise:
+   * the editor keeps what it shows until the answer arrives, and drops an answer that a later
+   * projection has overtaken.
+   */
   project(
     activeObjectId: string | null,
     client: GmeClientLike,
     loadedIds: ReadonlySet<string>,
-  ): TextProjection;
+  ): TextProjection | Promise<TextProjection>;
   applyEdit?(
     nextText: string,
     activeObjectId: string | null,
     client: GmeClientLike,
+    edit?: TextEditContext,
   ): Promise<void> | void;
 }
 
 export interface TextEditorBackendAdapter {
   setValue(text: string): void;
+  /** A newer text of the document shown: cursor and view stay where they are, when the backend can. */
+  replaceValue?(text: string): void;
   getValue(): string;
   setLanguage(language: string): void;
   setReadOnly(readOnly: boolean): void;
@@ -83,7 +112,8 @@ export interface TextEditorBackendAdapter {
   revealPosition?(line: number, col?: number): void;
   getPositionAtClientPoint?(clientX: number, clientY: number): TextPosition | null;
   focus?(): void;
-  onDidChangeContent(listener: (text: string) => void): () => void;
+  /** `changes`: the replacements that gave `text`, in order, when the backend knows them. */
+  onDidChangeContent(listener: (text: string, changes?: readonly TextChange[]) => void): () => void;
   onDidChangeCursorPosition(listener: (pos: TextPosition) => void): () => void;
   dispose(): void;
 }
@@ -104,4 +134,11 @@ export interface TextEditorState {
   readonly cursor: TextPosition;
   readonly lastReveal: TextNodeSpan | null;
   readonly errorMessage?: string;
+  /**
+   * The provider's text changed at the places edited here: the edited text is kept and cannot
+   * be saved; reverting shows the provider's text.
+   */
+  readonly outdated?: boolean;
+  /** A save is waiting for its answer: until then the text is not edited, saved or reverted. */
+  readonly saving?: boolean;
 }

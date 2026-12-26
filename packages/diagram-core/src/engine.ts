@@ -760,7 +760,9 @@ export class DiagramEngine {
     if (
       this.readOnly &&
       intent.type !== 'openNode' &&
-      intent.type !== 'selectTab'
+      intent.type !== 'selectTab' &&
+      // The merge view is read-only, and its badges still navigate.
+      !(intent.type === 'nodeAction' && intent.action.startsWith('diff:'))
     ) {
       return;
     }

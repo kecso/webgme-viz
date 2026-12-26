@@ -6,6 +6,7 @@ import {
   PRESET_META_CARD,
   PRESET_META_DOC_NOTE,
   RenderFnShapeEngine,
+  ModelRegistryShapeProvider,
   ServerAssetShapeProvider,
   ShapeEngineRegistry,
   ShapeResolver,
@@ -24,6 +25,7 @@ import {
   parseSvgTransform,
   patchSvgDom,
   renderDefaultModelBoxSvg,
+  templateTextKey,
   renderMetaClassCardSvg,
   resolveShapeAndPorts,
   sampleNativeSvgGeometry,
@@ -1123,3 +1125,24 @@ describe('@webgme-viz/svg-shapes: Headless Print-Ready SVG Export', () => {
   });
 });
 
+describe('template cache keys', () => {
+  const longPrefix = '<svg xmlns="http://www.w3.org/2000/svg"><text x="1" y="2">attribute takeoffMassG</text><text>';
+  const a = `${longPrefix}1040.0</text></svg>`;
+  const b = `${longPrefix}1055.0</text></svg>`;
+
+  it('differ for texts of one length that differ after the first characters', () => {
+    expect(a.length).toBe(b.length);
+    expect(a.slice(0, 64)).toBe(b.slice(0, 64));
+    expect(templateTextKey(a)).not.toBe(templateTextKey(b));
+    expect(templateTextKey(a)).toBe(templateTextKey(`${a}`));
+  });
+
+  it('keep an edited model template from resolving to the old key', () => {
+    const provider = new ModelRegistryShapeProvider();
+    const ctx = (svg: string) => ({ id: '/a/b', reg: () => svg }) as never;
+    const first = provider.resolveSync(ctx(a));
+    const second = provider.resolveSync(ctx(b));
+    expect(first?.kind === 'svg-markup' && second?.kind === 'svg-markup').toBe(true);
+    expect((first as { key: string }).key).not.toBe((second as { key: string }).key);
+  });
+});

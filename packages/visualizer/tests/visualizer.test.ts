@@ -904,6 +904,249 @@ describe('@webgme-viz/visualizer: TerritoryController & Pluggable INodeScope', (
     ctrl.destroy();
   });
 
+  it('merge view badges: conflicts inside are loud and go to their element, an opposing edit goes there', async () => {
+    const calls: Array<[string, string]> = [];
+    const client = new MockGmeClient() as MockGmeClient & {
+      isDiffMergeActive?: () => boolean;
+      diffBadgeAction?: (nodeId: string, action: string) => void;
+    };
+    client.isDiffMergeActive = () => true;
+    client.diffBadgeAction = (nodeId, action) => calls.push([nodeId, action]);
+    client.put({
+      ...createMockNode('/root', { name: 'Root', children: ['/a', '/b'] }),
+      getDiffStatus: () => 'unchanged',
+    });
+    client.put({
+      ...createMockNode('/a', { parentId: '/root', name: 'A' }),
+      getDiffStatus: () => 'unchanged',
+      getSubtreeDiffSummary: () => ({ descendantChanges: 2, descendantConflicts: 2, byStatus: {} }),
+      getOpposingEdits: () => ['/b', '/elsewhere'],
+    });
+    client.put({
+      ...createMockNode('/b', { parentId: '/root', name: 'B' }),
+      getDiffStatus: () => 'unchanged',
+      getOpposingEdits: () => ['/a'],
+    });
+    const scope: INodeScope = {
+      id: 'badge-scope',
+      resolvePatterns: (ctx) => (ctx.activeObjectId ? { [ctx.activeObjectId]: { children: 1 } } : {}),
+      project: (_ctx, _client, loadedIds) => ({
+        nodes: loadedIds.has('/a')
+          ? [
+              { id: '/a', x: 0, y: 0, w: 80, h: 40, label: 'A', ports: [] },
+              { id: '/b', x: 120, y: 0, w: 80, h: 40, label: 'B', ports: [] },
+            ]
+          : [],
+        edges: [],
+      }),
+      applyIntent: () => {},
+    };
+    const viz = new WebGMEVisualizer({
+      client,
+      flavor: {
+        id: 'badge-flavor',
+        scope,
+        capabilities: { allowRotation: false, connectToConnection: false, allowDragCopy: false, editableTabs: false, nodeDragMode: 'disabled' },
+        defaultLayout: { id: 'none', layout: (_s) => ({ nodes: _s.nodes, edges: _s.edges }) } as unknown as ILayoutEngine,
+        autoLayout: false,
+        persistLayout: false,
+      },
+      initialContext: { activeObjectId: '/root' },
+    });
+    viz.start();
+    await Promise.resolve();
+    const badges = viz.engine.getNodes().find((n) => n.id === '/a')?.badges ?? [];
+    const inside = badges.find((b) => b.text === '▼2');
+    const opposing = badges.find((b) => b.text === '⇄2');
+    expect(inside).toMatchObject({ tone: 'alert', strong: true, action: 'diff:descendants' });
+    expect(opposing).toMatchObject({ tone: 'both', strong: true, action: 'diff:opposing' });
+
+    viz.engine.dispatchIntent({ type: 'nodeAction', nodeId: '/a', action: 'diff:opposing', trigger: 'action' });
+    await Promise.resolve();
+    expect(calls).toEqual([['/a', 'diff:opposing']]);
+    viz.destroy();
+  });
+
+  it('merge view badges: a conflict with its choice is quiet and the tooltip says which side was picked', async () => {
+    const client = new MockGmeClient() as MockGmeClient & { isDiffMergeActive?: () => boolean };
+    client.isDiffMergeActive = () => true;
+    client.put({ ...createMockNode('/root', { name: 'Root', children: ['/a', '/b'] }), getDiffStatus: () => 'unchanged' });
+    client.put({
+      ...createMockNode('/a', { parentId: '/root', name: 'A' }),
+      getDiffStatus: () => 'unchanged',
+      getSubtreeDiffSummary: () => ({
+        directConflicts: 0, descendantConflicts: 2, softViolations: 0, addedDescendants: 0, modifiedDescendants: 0,
+        deletedDescendants: 0, droppedCount: 0, decidedConflicts: 2, decidedChoices: ['mine', 'mine'],
+      }),
+      getOpposingEdits: () => ['/b'],
+      getOpposingCount: () => 1,
+      getOpposingDecision: () => ({ decided: true, choices: ['none'] }),
+    });
+    client.put({
+      ...createMockNode('/b', { parentId: '/root', name: 'B' }),
+      getDiffStatus: () => 'unchanged',
+      getSubtreeDiffSummary: () => ({
+        directConflicts: 0, descendantConflicts: 3, softViolations: 0, addedDescendants: 0, modifiedDescendants: 0,
+        deletedDescendants: 0, droppedCount: 0, decidedConflicts: 1, decidedChoices: ['theirs'],
+      }),
+      getOpposingEdits: () => ['/a'],
+      getOpposingCount: () => 1,
+      getOpposingDecision: () => ({ decided: false, choices: [] }),
+    });
+    const scope: INodeScope = {
+      id: 'decided-badge-scope',
+      resolvePatterns: (ctx) => (ctx.activeObjectId ? { [ctx.activeObjectId]: { children: 1 } } : {}),
+      project: (_ctx, _client, loadedIds) => ({
+        nodes: loadedIds.has('/a')
+          ? [
+              { id: '/a', x: 0, y: 0, w: 80, h: 40, label: 'A', ports: [] },
+              { id: '/b', x: 120, y: 0, w: 80, h: 40, label: 'B', ports: [] },
+            ]
+          : [],
+        edges: [],
+      }),
+      applyIntent: () => {},
+    };
+    const viz = new WebGMEVisualizer({
+      client,
+      flavor: {
+        id: 'decided-badge-flavor',
+        scope,
+        capabilities: { allowRotation: false, connectToConnection: false, allowDragCopy: false, editableTabs: false, nodeDragMode: 'disabled' },
+        defaultLayout: { id: 'none', layout: (_s) => ({ nodes: _s.nodes, edges: _s.edges }) } as unknown as ILayoutEngine,
+        autoLayout: false,
+        persistLayout: false,
+      },
+      initialContext: { activeObjectId: '/root' },
+    });
+    viz.start();
+    await Promise.resolve();
+    const badgesOf = (id: string) => viz.engine.getNodes().find((n) => n.id === id)?.badges ?? [];
+    // All decided: muted, not strong, still a button; the tooltip says what was picked.
+    const inside = badgesOf('/a').find((b) => b.text === '▼2');
+    const opposing = badgesOf('/a').find((b) => b.text === '⇄1');
+    expect(inside).toMatchObject({ tone: 'muted', action: 'diff:descendants' });
+    expect(inside?.strong).toBeUndefined();
+    expect(inside?.title).toContain('Decided: keep mine.');
+    expect(opposing).toMatchObject({ tone: 'muted', action: 'diff:opposing' });
+    expect(opposing?.title).toContain('Decided: keep neither.');
+    // Partly decided: loud again, with the number still to decide.
+    const left = badgesOf('/b').find((b) => b.text === '▼2');
+    expect(left).toMatchObject({ tone: 'alert', strong: true });
+    expect(left?.title).toContain('1 of 3 decided');
+    expect(badgesOf('/b').find((b) => b.text === '⇄1')).toMatchObject({ tone: 'both', strong: true });
+    viz.destroy();
+  });
+
+  it('merge view badges: inside, then opposing, on an element with a status and on one without', async () => {
+    const client = new MockGmeClient() as MockGmeClient & { isDiffMergeActive?: () => boolean };
+    client.isDiffMergeActive = () => true;
+    client.put({ ...createMockNode('/root', { name: 'Root', children: ['/a', '/b'] }), getDiffStatus: () => 'unchanged' });
+    const both = (status: 'unchanged' | 'modified') => ({
+      getDiffStatus: () => status,
+      getSubtreeDiffSummary: () => ({
+        directConflicts: 0, descendantConflicts: 1, softViolations: 0, addedDescendants: 0, modifiedDescendants: 0,
+        deletedDescendants: 0, droppedCount: 0, decidedConflicts: 0, decidedChoices: [],
+      }),
+      getOpposingEdits: () => ['/other'],
+      getOpposingCount: () => 1,
+      getOpposingDecision: () => ({ decided: false, choices: [] }),
+    });
+    client.put({ ...createMockNode('/a', { parentId: '/root', name: 'A' }), ...both('unchanged') });
+    client.put({ ...createMockNode('/b', { parentId: '/root', name: 'B' }), ...both('modified') });
+    const scope: INodeScope = {
+      id: 'badge-order-scope',
+      resolvePatterns: (ctx) => (ctx.activeObjectId ? { [ctx.activeObjectId]: { children: 1 } } : {}),
+      project: (_ctx, _client, loadedIds) => ({
+        nodes: loadedIds.has('/a')
+          ? [
+              { id: '/a', x: 0, y: 0, w: 80, h: 40, label: 'A', ports: [] },
+              { id: '/b', x: 120, y: 0, w: 80, h: 40, label: 'B', ports: [] },
+            ]
+          : [],
+        edges: [],
+      }),
+      applyIntent: () => {},
+    };
+    const viz = new WebGMEVisualizer({
+      client,
+      flavor: {
+        id: 'badge-order-flavor',
+        scope,
+        capabilities: { allowRotation: false, connectToConnection: false, allowDragCopy: false, editableTabs: false, nodeDragMode: 'disabled' },
+        defaultLayout: { id: 'none', layout: (_s) => ({ nodes: _s.nodes, edges: _s.edges }) } as unknown as ILayoutEngine,
+        autoLayout: false,
+        persistLayout: false,
+      },
+      initialContext: { activeObjectId: '/root' },
+    });
+    viz.start();
+    await Promise.resolve();
+    const texts = (id: string) => (viz.engine.getNodes().find((n) => n.id === id)?.badges ?? []).map((b) => b.text).filter((x) => x === '▼1' || x === '⇄1');
+    expect(texts('/a')).toEqual(['▼1', '⇄1']);
+    expect(texts('/b')).toEqual(['▼1', '⇄1']);
+    viz.destroy();
+  });
+
+  it('merge view badges: a box that holds conflicts no diagram below shows gets one "!" that lists them all', async () => {
+    const client = new MockGmeClient() as MockGmeClient & { isDiffMergeActive?: () => boolean };
+    client.isDiffMergeActive = () => true;
+    client.put({ ...createMockNode('/root', { name: 'Root', children: ['/a', '/b', '/c'] }), getDiffStatus: () => 'unchanged' });
+    const conflict = (n: number, kind: string, summary: string) => ({
+      conflictId: 'c' + n, kind, position: n, total: 2, summary, primaryPath: '/x', allowedChoices: ['mine', 'theirs'] as const,
+    });
+    const holding = (status: 'unchanged' | 'modified', deeper: boolean, held: ReturnType<typeof conflict>[]) => ({
+      getDiffStatus: () => status,
+      hasDeeperDiagram: () => deeper,
+      getHeldConflicts: () => held,
+      getSubtreeDiffSummary: () => ({
+        directConflicts: 0, descendantConflicts: held.length, softViolations: 0, addedDescendants: 0, modifiedDescendants: 0,
+        deletedDescendants: 0, droppedCount: 0, decidedConflicts: 0, decidedChoices: [],
+      }),
+    });
+    const two = [conflict(1, 'OBSTRUCTION', 'Mine removes the port'), conflict(2, 'SET_DELETE', 'Theirs removes the port')];
+    client.put({ ...createMockNode('/a', { parentId: '/root', name: 'A' }), ...holding('unchanged', false, two) });
+    client.put({ ...createMockNode('/b', { parentId: '/root', name: 'B' }), ...holding('modified', false, [two[1]!]) });
+    client.put({ ...createMockNode('/c', { parentId: '/root', name: 'C' }), ...holding('unchanged', true, two) });
+    const scope: INodeScope = {
+      id: 'held-scope',
+      resolvePatterns: (ctx) => (ctx.activeObjectId ? { [ctx.activeObjectId]: { children: 1 } } : {}),
+      project: (_ctx, _client, loadedIds) => ({
+        nodes: loadedIds.has('/a')
+          ? ['/a', '/b', '/c'].map((id, i) => ({ id, x: i * 120, y: 0, w: 80, h: 40, label: id, ports: [] }))
+          : [],
+        edges: [],
+      }),
+      applyIntent: () => {},
+    };
+    const viz = new WebGMEVisualizer({
+      client,
+      flavor: {
+        id: 'held-flavor',
+        scope,
+        capabilities: { allowRotation: false, connectToConnection: false, allowDragCopy: false, editableTabs: false, nodeDragMode: 'disabled' },
+        defaultLayout: { id: 'none', layout: (_s) => ({ nodes: _s.nodes, edges: _s.edges }) } as unknown as ILayoutEngine,
+        autoLayout: false,
+        persistLayout: false,
+      },
+      initialContext: { activeObjectId: '/root' },
+    });
+    viz.start();
+    await Promise.resolve();
+    const badgesOf = (id: string) => viz.engine.getNodes().find((n) => n.id === id)?.badges ?? [];
+    // Both clashes on one badge, each named in the tooltip.
+    const a = badgesOf('/a').filter((b) => b.text.startsWith('!'));
+    expect(a).toHaveLength(1);
+    expect(a[0]?.text).toBe('!1,2/2');
+    expect(a[0]?.title).toContain('Conflict 1/2 · OBSTRUCTION: Mine removes the port');
+    expect(a[0]?.title).toContain('Conflict 2/2 · SET_DELETE: Theirs removes the port');
+    // An element with a status keeps it and gets the conflicts beside it.
+    expect(badgesOf('/b').map((x) => x.text)).toEqual(expect.arrayContaining(['~', '!2/2']));
+    // Where going inside opens a diagram, the badge of the conflicts inside speaks, not this one.
+    expect(badgesOf('/c').map((x) => x.text)).toEqual(['▼2']);
+    viz.destroy();
+  });
+
   it('supports Layer 1 protectedMode, transient highlights, reproject, focusNode/fitToContent, and Aim 2 diff enrichment', async () => {
     let diffActive = true;
     const client = new MockGmeClient() as MockGmeClient & { isDiffMergeActive?: () => boolean };

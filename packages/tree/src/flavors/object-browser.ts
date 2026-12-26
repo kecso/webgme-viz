@@ -141,16 +141,30 @@ export function buildObjectBrowserTree(
         ghost = true;
         badges.push({ text: '-', tone: 'danger', title: 'Deleted (ghost)' });
       } else if (diffStatus === 'moved') badges.push({ text: 'M', tone: 'accent', title: 'Moved' });
-      else if (diffStatus === 'conflicted') badges.push({ text: '!', tone: 'danger', title: 'Conflicted' });
+      else if (diffStatus === 'conflicted') {
+        const own = gmeNode.getConflicts?.() ?? [];
+        const choices = own.map((c) => c.choice ?? c.currentChoice ?? null);
+        const decided = own.length > 0 && choices.every(Boolean);
+        badges.push(
+          decided
+            ? { text: '!', tone: 'muted', title: `Conflicted. Decided: keep ${[...new Set(choices)].map((x) => (x === 'none' ? 'neither' : x)).join(', ')}.` }
+            : { text: '!', tone: 'danger', title: 'Conflicted' },
+        );
+      }
       else if (diffStatus === 'soft-warning') badges.push({ text: '!', tone: 'warning', title: 'Soft warning' });
 
       const summary = gmeNode.getSubtreeDiffSummary?.();
       if (summary && summary.descendantConflicts > 0) {
         descendantConflicts = summary.descendantConflicts;
+        const decided = summary.decidedConflicts ?? 0;
+        const allDecided = decided >= summary.descendantConflicts;
+        const words = [...new Set(summary.decidedChoices ?? [])].map((x) => (x === 'none' ? 'neither' : x)).join(', ');
         badges.push({
-          text: `▼${summary.descendantConflicts}`,
-          tone: 'danger',
-          title: `${summary.descendantConflicts} descendant conflict(s)`,
+          text: `▼${allDecided ? summary.descendantConflicts : summary.descendantConflicts - decided}`,
+          tone: allDecided ? 'muted' : 'danger',
+          title: allDecided
+            ? `${summary.descendantConflicts} descendant conflict(s), all decided: keep ${words}`
+            : `${summary.descendantConflicts - decided} descendant conflict(s) to decide${decided > 0 ? ` (${decided} of ${summary.descendantConflicts} decided)` : ''}`,
         });
       }
     }

@@ -85,18 +85,26 @@ export type SceneDiffStatus =
   | 'soft-warning';
 
 export type SceneBadgeTone =
+  | 'mine'
+  | 'theirs'
   | 'neutral'
   | 'info'
   | 'accent'
   | 'success'
   | 'warning'
   | 'danger'
+  | 'alert'
+  | 'both'
   | 'muted';
 
 export interface SceneBadge {
   text: string;
   tone?: SceneBadgeTone;
   title?: string;
+  /** A click on the badge runs this node action (e.g. `diff:descendants`); the badge is drawn as a button. */
+  action?: string;
+  /** Larger, bold letters: a badge that must not be missed. */
+  strong?: boolean;
 }
 
 export interface ScenePort {
@@ -127,6 +135,8 @@ export interface ScenePort {
   tooltip?: string;
   status?: SceneDiffStatus;
   ghost?: boolean;
+  /** A click on the port runs this node action (a merge: go to what removed it). */
+  action?: string;
   opacity?: number;
   badges?: readonly SceneBadge[];
   cssClass?: string;

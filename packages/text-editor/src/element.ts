@@ -64,6 +64,7 @@ export class GmeTextEditorElement extends BaseHTMLElement {
   private readonly shadow: ShadowRoot;
   private headerEl!: HTMLElement;
   private badgesEl!: HTMLElement;
+  private errorEl!: HTMLElement;
   private saveBtn!: HTMLButtonElement;
   private revertBtn!: HTMLButtonElement;
   private monacoHostEl!: HTMLElement;
@@ -142,6 +143,17 @@ export class GmeTextEditorElement extends BaseHTMLElement {
           color: #ffffff;
         }
         .te-actions button:disabled { opacity: 0.45; cursor: default; }
+        .te-error {
+          padding: 4px 10px;
+          background: #fef2f2;
+          border-bottom: 1px solid #fecaca;
+          color: #991b1b;
+          font-size: 12px;
+          white-space: pre-wrap;
+          max-height: 5.5em;
+          overflow: auto;
+        }
+        .te-error[hidden] { display: none; }
         .te-body { position: relative; flex: 1; display: flex; min-height: 0; }
         .te-monaco-host { flex: 1; min-height: 0; width: 100%; height: 100%; display: none; overflow: hidden; }
         .te-monaco-overflow {
@@ -280,6 +292,7 @@ export class GmeTextEditorElement extends BaseHTMLElement {
           <button type="button" class="te-save primary" disabled>Save</button>
         </div>
       </div>
+      <div class="te-error" role="alert" hidden></div>
       <div class="te-body">
         <div class="te-monaco-host"></div>
         <div class="te-monaco-overflow monaco-editor"></div>
@@ -294,6 +307,7 @@ export class GmeTextEditorElement extends BaseHTMLElement {
 
     this.headerEl = this.shadow.querySelector('.te-title')!;
     this.badgesEl = this.shadow.querySelector('.te-badges')!;
+    this.errorEl = this.shadow.querySelector('.te-error')!;
     this.revertBtn = this.shadow.querySelector('.te-revert')!;
     this.saveBtn = this.shadow.querySelector('.te-save')!;
     this.monacoHostEl = this.shadow.querySelector('.te-monaco-host')!;
@@ -681,6 +695,7 @@ export class GmeTextEditorElement extends BaseHTMLElement {
     if (!state) {
       this.headerEl.textContent = 'No document loaded';
       this.badgesEl.innerHTML = '';
+      this.errorEl.hidden = true;
       this.revertBtn.disabled = true;
       this.saveBtn.disabled = true;
       this.textareaEl.value = '';
@@ -691,8 +706,13 @@ export class GmeTextEditorElement extends BaseHTMLElement {
 
     const title = `${state.filePath ?? state.activeObjectId ?? 'Untitled'} (${state.language})${state.dirty ? ' *' : ''}`;
     this.headerEl.textContent = title;
-    this.revertBtn.disabled = !state.dirty || state.readOnly;
-    this.saveBtn.disabled = !state.dirty || state.readOnly;
+    const saving = Boolean(state.saving);
+    this.revertBtn.disabled = !state.dirty || state.readOnly || saving;
+    this.saveBtn.disabled = !state.dirty || state.readOnly || Boolean(state.outdated) || saving;
+    this.saveBtn.textContent = saving ? 'Saving…' : 'Save';
+    // What a refused save or a failed projection said.
+    this.errorEl.textContent = state.errorMessage ?? '';
+    this.errorEl.hidden = !state.errorMessage;
 
     const counts = countDecorationsBySeverity(state.decorations);
     const pills: string[] = [];
@@ -718,7 +738,7 @@ export class GmeTextEditorElement extends BaseHTMLElement {
       if (this.textareaEl.value !== state.text) {
         this.textareaEl.value = state.text;
       }
-      this.textareaEl.readOnly = state.readOnly;
+      this.textareaEl.readOnly = state.readOnly || saving;
       const lines = state.text.split(/\r?\n/);
       const roLines = new Set<number>();
       for (const r of state.readOnlyRanges) {

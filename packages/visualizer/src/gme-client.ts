@@ -98,6 +98,18 @@ export interface GmeNodeLike {
   // Optional Aim 2 Diff/Merge Annotation getters (`AnnotateDiffMergeCore` / `GMENode`)
   getDiffStatus?(): DiffMergeStatus;
   getDiffAttribution?(): DiffMergeAttribution;
+  /** A merge's ghost: an element of another version, drawn beside the tree (not part of the model). */
+  isGhost?(): boolean;
+  /** Merge view: ids of the elements that hold the opposing edit(s) of the conflict(s) this element is in. */
+  getOpposingEdits?(): string[];
+  /** How many operations oppose this element (a connection with its ends is one); undefined when not known */
+  getOpposingCount?(): number | undefined;
+  /** The choices made on the conflicts this element opposes in: `decided` when every one has a choice. */
+  getOpposingDecision?(): { readonly decided: boolean; readonly choices: readonly MergeChoice[] } | undefined;
+  /** False when going into the element opens no diagram that shows what is inside it */
+  hasDeeperDiagram?(): boolean;
+  /** Merge view: what the sides made of this usage's type: each target with who holds it. */
+  getTypeAlternatives?(): Array<{ target: string; holders: Array<'base' | 'mine' | 'theirs'> }>;
   getSubtreeDiffSummary?(): SubtreeDiffSummary;
   getMoveInfo?(): MoveInfo | null;
   getAttributeDiff?(name: string): PropertyDiffInfo;
@@ -111,6 +123,8 @@ export interface GmeNodeLike {
   getMetaDiff?(family: string): PropertyDiffInfo & { entries?: PropertyDiffInfo[] };
   getChangedMetaFamilies?(): string[];
   getConflicts?(): ConflictInfo[];
+  /** The conflicts of the elements this one holds (its ports, attributes, parts), counting what it is an instance of. */
+  getHeldConflicts?(): ConflictInfo[];
   getConflictingNodeIds?(): string[];
 }
 
@@ -136,6 +150,8 @@ export interface DiffMergeAttribution {
   readonly deletedBy?: 'mine' | 'theirs' | 'target' | null;
   readonly shadowOf?: string | null;
   readonly originalPath?: string | null;
+  /** The merge dropped every change to this element (it is shown as a ghost of what a side did). */
+  readonly dropped?: boolean;
 }
 
 export interface SubtreeDiffSummary {
@@ -146,6 +162,9 @@ export interface SubtreeDiffSummary {
   readonly modifiedDescendants: number;
   readonly deletedDescendants: number;
   readonly droppedCount: number;
+  /** How many of `descendantConflicts` have a choice, and which choices. */
+  readonly decidedConflicts?: number;
+  readonly decidedChoices?: readonly MergeChoice[];
 }
 
 export interface MoveInfo {
@@ -199,6 +218,9 @@ export interface ConflictPairEdge {
 export interface ConflictInfo {
   readonly conflictId: string;
   readonly kind: string;
+  /** Where it is in the merge's list (from 1) and how many there are, so a badge can be matched to its entry. */
+  readonly position?: number;
+  readonly total?: number;
   readonly severity?: 'REAL' | 'SOFT' | string;
   readonly vizHint?: string | null;
   readonly summary: string;
@@ -208,6 +230,8 @@ export interface ConflictInfo {
   readonly allowedChoices: readonly MergeChoice[];
   readonly currentChoice?: MergeChoice | null;
   readonly resolved?: boolean;
+  /** The choice made, when the host calls it so (`currentChoice` otherwise). */
+  readonly choice?: MergeChoice | null;
 }
 
 export interface DroppedOpSummary {
@@ -364,6 +388,11 @@ export interface GmeClientLike {
     commitHash: string | null | undefined,
     callback?: (err: unknown, forkName?: string) => void,
   ): void;
+  selectBranch?(
+    branchName: string,
+    hashUpdateHandler?: unknown,
+    callback?: (err: unknown) => void,
+  ): void;
   notifyUser?(
     notification: string | { message: string; severity?: string; [k: string]: unknown },
   ): void;
@@ -472,6 +501,8 @@ export interface GmeClientLike {
   ): void;
   endDiffMerge?(callback?: (err: unknown) => void): void;
   isDiffMergeActive?(): boolean;
+  /** Merge view: a diff badge was clicked (`diff:descendants`, `diff:opposing`); the host navigates. */
+  diffBadgeAction?(nodeId: string, action: string): void;
   getDiffMergeMode?(): DiffMergeMode | null;
   getMergePerspective?(): MergePerspective | null;
   getAllConflicts?(): ConflictInfo[];

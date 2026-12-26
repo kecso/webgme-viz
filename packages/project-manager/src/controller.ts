@@ -808,6 +808,8 @@ export class ProjectManagerController {
       this.fail('Cannot merge a branch into itself.');
       return null;
     }
+    const handler = this.config.mergeHandler;
+    if (handler && (await handler({ projectId, from: mine, into: theirs })) === true) return null;
     this.patch({ merge: { mine, theirs, status: 'running', result: null } });
     const result = await this.run(`Merging ${mine} into ${theirs}…`, () => svc.merge!(projectId, mine, theirs));
     if (!result) {

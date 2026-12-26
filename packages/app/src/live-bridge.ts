@@ -471,8 +471,21 @@ export function attachWorkspaceStatusHouse(
               return;
             }
             const forkName = await workspace.forkCurrentBranch();
+            // The local commits are on the fork: the work goes on there.
+            const opened = Boolean(forkName && client.selectBranch);
+            if (opened) {
+              await new Promise<void>((resolve, reject) => {
+                client.selectBranch!(forkName!, null, (err) =>
+                  err ? reject(err instanceof Error ? err : new Error(String(err))) : resolve(),
+                );
+              });
+            }
             workspace.pushNotification({
-              message: forkName ? `Forked branch '${forkName}'.` : 'Forked current branch.',
+              message: opened
+                ? `Forked branch '${forkName}' and opened it.`
+                : forkName
+                  ? `Forked branch '${forkName}'.`
+                  : 'Forked current branch.',
               severity: 'success',
               source: 'branch',
             });
