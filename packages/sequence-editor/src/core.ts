@@ -6,12 +6,17 @@ import {
   type ScopeContext,
   type WorkspaceEditorLike,
   type WorkspaceEditorSelection,
+  type DiffTarget,
+  annotateDiffNode,
+  sideAnnotation,
 } from '@webgme-viz/visualizer';
 import { computeSequenceLayout } from './layout.js';
 import { GenericSequenceScope, type ISequenceScope } from './scope.js';
 import { renderSequenceSvg } from './svg.js';
 import type {
+  SequenceBadge,
   SequenceDiagramModel,
+  SequenceDiffMarks,
   SequenceEditorState,
   SequenceIntent,
   SequenceLayoutOptions,
@@ -266,11 +271,47 @@ export class SequenceEditorController implements WorkspaceEditorLike {
     });
   }
 
+  /** A badge of a merge was clicked: the host goes where the diagrams' badge would. */
+  badgeAction(nodeId: string, action: string): void {
+    this.client.diffBadgeAction?.(nodeId, action);
+  }
+
+  /** In a merge: the side, ghost look and badges of each lifeline and message (what the diagrams' boxes get). */
+  private withDiffMarks(model: SequenceDiagramModel): SequenceDiagramModel {
+    const client = this.client;
+    if (!client.isDiffMergeActive?.()) return model;
+    const marksOf = (nodeId: string | undefined, status: string | undefined): SequenceDiffMarks | undefined => {
+      const g = nodeId ? client.getNode(nodeId) : null;
+      if (!g || !nodeId) return undefined;
+      const target: DiffTarget = { id: nodeId, badges: [], data: {}, ...(status && status !== 'unchanged' ? { status: status as DiffTarget['status'] } : {}) };
+      annotateDiffNode(target, g);
+      const side = sideAnnotation(g.getDiffAttribution?.());
+      const badges = (target.badges ?? []) as readonly SequenceBadge[];
+      const sideName = side ? (side.classes[0]!.slice('side-'.length) as 'mine' | 'theirs' | 'both') : undefined;
+      if (!sideName && !target.ghost && badges.length === 0) return undefined;
+      return {
+        ...(sideName ? { side: sideName } : {}),
+        ...(target.ghost ? { ghost: true } : {}),
+        ...(side?.dropped ? { dropped: true } : {}),
+        ...(badges.length > 0 ? { badges } : {}),
+      };
+    };
+    return {
+      ...model,
+      lifelines: model.lifelines.map((l) => {
+        const diff = marksOf(l.nodeId ?? l.id, l.status);
+        return diff ? { ...l, diff } : l;
+      }),
+      messages: model.messages.map((m) => {
+        const diff = marksOf(m.nodeId ?? m.id, m.status);
+        return diff ? { ...m, diff } : m;
+      }),
+    };
+  }
+
   private refreshModel(loadedIds: ReadonlySet<string>): void {
-    const model = this.scope.project(
-      { activeObjectId: this.activeObjectId, activeTabId: null },
-      this.client,
-      loadedIds,
+    const model = this.withDiffMarks(
+      this.scope.project({ activeObjectId: this.activeObjectId, activeTabId: null }, this.client, loadedIds),
     );
     const layout = computeSequenceLayout(model, this.layoutOptions);
     this.modelReadOnly = Boolean(model.readOnly);

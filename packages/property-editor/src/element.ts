@@ -455,6 +455,17 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
         .pe-diff-chip.mine { background: #dcfce7; color: #166534; }
         .pe-diff-chip.theirs { background: #e0f2fe; color: #075985; }
         .pe-diff-chip.conflict { background: #fee2e2; color: #991b1b; font-weight: 700; font-family: inherit; }
+        .pe-diff3 { display: flex; flex-direction: column; gap: 3px; margin-top: 5px; }
+        .pe-d3 { display: flex; align-items: baseline; gap: 8px; min-width: 0; padding: 2px 6px; border-radius: 4px; border: 1px solid #cbd5e1; background: #f8fafc; }
+        .pe-d3-h { flex: 0 0 74px; font-size: 9px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: #64748b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .pe-d3-v { flex: 1 1 auto; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: #0f172a; overflow-wrap: anywhere; }
+        .pe-d3.base .pe-d3-v { color: #64748b; text-decoration: line-through; text-decoration-color: #94a3b8; }
+        .pe-d3.mine { border-color: #2563eb; background: #eff6ff; }
+        .pe-d3.mine .pe-d3-h { color: #1d4ed8; }
+        .pe-d3.theirs { border-color: #dc2626; background: #fef2f2; }
+        .pe-d3.theirs .pe-d3-h { color: #b91c1c; }
+        .pe-d3-note { font-size: 10px; color: #475569; }
+        .pe-d3-note.conflict { color: #991b1b; font-weight: 700; }
         .pe-set-card {
           border: 1px solid #e2e8f0;
           border-radius: 6px;
@@ -1256,37 +1267,42 @@ export class GmePropertyEditorElement extends BaseHTMLElement {
     this.render();
   }
 
+  /**
+   * The three states of a property in a merge, one under the other: what it was (base), what mine made of it, what theirs made
+   * of it. Only what a side changed is a row of its own (a change by one side shows base and that side); where both
+   * changed it, all three are there, the two sides in the colours of the merge notation (mine blue, theirs red), and a
+   * conflict says so. Where both made the same change, one note says that.
+   */
   private renderDiffChips(diff: PropertyDiffMeta): HTMLDivElement {
     const chips = document.createElement('div');
-    chips.className = 'pe-diff-chips';
-    if (diff.before !== undefined) {
-      const b = document.createElement('span');
-      b.className = 'pe-diff-chip';
-      b.textContent = `Base: ${formatDiffVal(diff.before)}`;
-      chips.appendChild(b);
-    }
-    if (diff.mine !== undefined) {
-      const m = document.createElement('span');
-      m.className = 'pe-diff-chip mine';
-      const who = diff.authors?.['mine'] ? ` (${diff.authors['mine']})` : '';
-      m.textContent = `Mine${who}: ${formatDiffVal(diff.mine)}`;
-      chips.appendChild(m);
-    } else if (diff.after !== undefined && diff.theirs === undefined) {
-      const a = document.createElement('span');
-      a.className = 'pe-diff-chip mine';
-      a.textContent = `Target: ${formatDiffVal(diff.after)}`;
-      chips.appendChild(a);
-    }
-    if (diff.theirs !== undefined) {
-      const t = document.createElement('span');
-      t.className = 'pe-diff-chip theirs';
-      const who = diff.authors?.['theirs'] ? ` (${diff.authors['theirs']})` : '';
-      t.textContent = `Theirs${who}: ${formatDiffVal(diff.theirs)}`;
-      chips.appendChild(t);
+    chips.className = 'pe-diff3';
+    const bothSet = diff.mine !== undefined && diff.theirs !== undefined;
+    const cell = (cls: string, head: string, value: unknown, who?: string): HTMLDivElement => {
+      const c = document.createElement('div');
+      c.className = `pe-d3 ${cls}`;
+      const h = document.createElement('span');
+      h.className = 'pe-d3-h';
+      h.textContent = who ? `${head} (${who})` : head;
+      h.title = h.textContent;
+      const v = document.createElement('span');
+      v.className = 'pe-d3-v';
+      v.textContent = formatDiffVal(value);
+      c.append(h, v);
+      return c;
+    };
+    if (diff.before !== undefined) chips.appendChild(cell('base', 'Base', diff.before));
+    if (diff.mine !== undefined) chips.appendChild(cell('mine', 'Mine', diff.mine, diff.authors?.['mine']));
+    else if (diff.after !== undefined && diff.theirs === undefined) chips.appendChild(cell('mine', 'Target', diff.after));
+    if (diff.theirs !== undefined) chips.appendChild(cell('theirs', 'Theirs', diff.theirs, diff.authors?.['theirs']));
+    if (bothSet && JSON.stringify(diff.mine) === JSON.stringify(diff.theirs)) {
+      const same = document.createElement('div');
+      same.className = 'pe-d3-note';
+      same.textContent = 'Both sides made the same change';
+      chips.appendChild(same);
     }
     if (diff.conflictId) {
-      const c = document.createElement('span');
-      c.className = 'pe-diff-chip conflict';
+      const c = document.createElement('div');
+      c.className = 'pe-d3-note conflict';
       c.textContent = diff.vizHint ? `Conflict (${diff.vizHint})` : 'Conflict';
       chips.appendChild(c);
     }
