@@ -81,7 +81,7 @@ export interface ToolbarButtonItem extends ToolbarItemBase {
   readonly label: string;
   readonly active?: boolean;
   readonly badgeText?: string;
-  readonly variant?: 'default' | 'primary' | 'danger';
+  readonly variant?: 'default' | 'primary' | 'danger' | 'primary-solid' | 'danger-solid';
   readonly onClick: () => void | Promise<void>;
 }
 

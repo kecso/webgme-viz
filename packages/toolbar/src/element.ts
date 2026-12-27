@@ -147,6 +147,20 @@ export class GmeToolbarElement extends BaseHTMLElement {
           border-color: #dc2626;
           color: #dc2626;
         }
+        .tb-btn.primary-solid {
+          background: #2563eb;
+          border-color: #1d4ed8;
+          color: #ffffff;
+          font-weight: 600;
+        }
+        .tb-btn.primary-solid:hover:not(:disabled) { background: #1d4ed8; border-color: #1e40af; color: #ffffff; }
+        .tb-btn.danger-solid {
+          background: #dc2626;
+          border-color: #b91c1c;
+          color: #ffffff;
+          font-weight: 600;
+        }
+        .tb-btn.danger-solid:hover:not(:disabled) { background: #b91c1c; border-color: #991b1b; color: #ffffff; }
         .tb-btn:disabled { opacity: 0.45; cursor: not-allowed; }
         .tb-btn.icon-only {
           padding: 4px 6px;
@@ -625,6 +639,7 @@ export class GmeToolbarElement extends BaseHTMLElement {
       if (item.active) btn.classList.add('active');
       if (item.variant === 'primary') btn.classList.add('primary');
       if (item.variant === 'danger') btn.classList.add('danger');
+      if (item.variant === 'primary-solid' || item.variant === 'danger-solid') btn.classList.add(item.variant);
       btn.disabled = Boolean(item.disabled);
       btn.setAttribute('aria-label', item.label);
       if (tooltip) btn.title = tooltip;
