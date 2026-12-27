@@ -473,6 +473,15 @@ describe('@webgme-viz/toolbar: Registry, Function Houses, Wiring & Multi-Editor 
     expect(reg.getConfig().displayMode).toBe('icon-only');
   });
 
+  it('keeps the solid button variants (a decision pair such as Finish / Abort)', () => {
+    const reg = new ToolbarRegistry();
+    reg.registerSource('src:decide', [
+      { id: 'btn:ok', kind: 'button', label: 'Finish', variant: 'primary-solid', onClick: () => {} },
+      { id: 'btn:no', kind: 'button', label: 'Abort', variant: 'danger-solid', onClick: () => {} },
+    ]);
+    expect(reg.getVisibleItems().map((i) => (i as { variant?: string }).variant)).toEqual(['primary-solid', 'danger-solid']);
+  });
+
   it('resolves configurable brand logo (default WebGME, false to hide, custom logoUrl replacement)', () => {
     const def = resolveToolbarBrand();
     expect(def).not.toBeNull();
