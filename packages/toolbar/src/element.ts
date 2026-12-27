@@ -189,12 +189,14 @@ export class GmeToolbarElement extends BaseHTMLElement {
         }
         .tb-dropdown {
           font-size: 11px;
-          padding: 3px 6px;
+          padding: 3px 22px 3px 6px;
           border-radius: 4px;
           border: 1px solid #94a3b8;
-          background: #ffffff;
+          background: #ffffff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23475569' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 7px center;
+          appearance: none;
           color: #0f172a;
           cursor: pointer;
+          field-sizing: content;
         }
         .tb-switch {
           display: inline-flex;
