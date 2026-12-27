@@ -1453,7 +1453,8 @@ const modelScope: INodeScope = {
   },
   executeDropAction(_action, payload, target) {
     const id = `/m/node_${Date.now()}`;
-    const label = payload.items[0]?.split('/').pop() ?? 'Block';
+    const dropped = payload.items[0] ? client.getNode(payload.items[0]) : null;
+    const label = String(dropped?.getAttribute('name') ?? 'Block');
     client.modelNodes.push({
       id,
       name: label,
